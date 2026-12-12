@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+output/
+mesh/
+fluent/
+runs/
+logs/
+target/
+row_layout.png
+*.msh
+*.pid

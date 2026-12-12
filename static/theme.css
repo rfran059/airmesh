@@ -1,0 +1,134 @@
+/* airmesh theme layer.
+   Dark stays the default; light is opt-in via <html data-theme="light">.
+   Loaded after styles.css, it re-expresses the handful of colours styles.css
+   hard-codes as tokens, so both themes stay in one place. */
+
+:root{
+  color-scheme: dark;
+  --t-hint:#7a8797;
+  --t-help:#7d8b9c;
+  --t-dash:#33414f;
+  --t-dot:#1f2833;
+  --t-track:#0b1017;
+  --t-inset:#0b1017;
+  --t-drop-bg:#0f151c;
+  --t-drop-over:#101c28;
+  --t-hover-line:#3a4756;
+  --t-hover-bg:#182230;
+  --t-card-line:#2e3a48;
+  --t-primary-bg:#1f6feb;
+  --t-primary-hover:#2f7df3;
+  --t-primary-line:#1f6feb;
+  --t-primary-fg:#ffffff;
+  --t-ok-line:#1f4429;
+  --t-bad-line:#4a1f1f;
+  --t-run-line:#28466b;
+  --t-log-fg:#9fb0c3;
+  --t-link:#9fc4ff;
+  --t-ph-line:#2b3a4a;
+  --t-img-bg:#0f1115;
+  --t-overlay:#000a;
+  --t-sel:rgba(76,154,255,.30);
+  --t-ring:rgba(76,154,255,.35);
+}
+
+html[data-theme="light"]{
+  color-scheme: light;
+  --bg:#f5f7fa;
+  --panel:#ffffff;
+  --panel2:#eff3f8;
+  --line:#d5dde7;
+  --ctl:#8a97a6;
+  --fg:#1b2430;
+  --muted:#4e5b6d;
+  --accent:#1a63d8;
+  --good:#14612f;
+  --warn:#8a5a00;
+  --bad:#c9252d;
+  --t-hint:#5a6779;
+  --t-help:#526074;
+  --t-dash:#b9c7d8;
+  --t-dot:#e2e8f0;
+  --t-track:#e8edf4;
+  --t-inset:#f7f9fc;
+  --t-drop-bg:#f8fafc;
+  --t-drop-over:#eaf2fe;
+  --t-hover-line:#a9b8ca;
+  --t-hover-bg:#eef3f9;
+  --t-card-line:#c3cede;
+  --t-primary-bg:#1a63d8;
+  --t-primary-hover:#1554ba;
+  --t-primary-line:#1554ba;
+  --t-primary-fg:#ffffff;
+  --t-ok-line:#b7e2c6;
+  --t-bad-line:#f2c4c4;
+  --t-run-line:#bcd6f7;
+  --t-log-fg:#445267;
+  --t-link:#0b57c2;
+  --t-ph-line:#c3cfdd;
+  --t-img-bg:#ffffff;
+  --t-overlay:rgba(23,32,45,.45);
+  --t-sel:rgba(26,99,216,.18);
+  --t-ring:rgba(26,99,216,.30);
+}
+
+.chip.ok{border-color:var(--t-ok-line)}
+.chip.bad{border-color:var(--t-bad-line)}
+/* depth is a surface step + hairline, not a drop shadow */
+.statuscard{border-color:var(--t-card-line)}
+.hint{color:var(--t-hint)}
+label span{color:var(--t-hint)}
+label .unit{color:var(--t-hint)}
+.help,.help.right{color:var(--t-help)}
+button:hover:not(:disabled){border-color:var(--t-hover-line);background:var(--t-hover-bg)}
+button.primary{background:var(--t-primary-bg);border-color:var(--t-primary-line);color:var(--t-primary-fg)}
+button.primary:hover:not(:disabled){background:var(--t-primary-hover);border-color:var(--t-primary-hover)}
+button.secondary{background:var(--panel2);border-color:var(--line);color:var(--fg)}
+button.iconbtn{background:transparent;border-color:transparent;color:var(--muted)}
+button.iconbtn:hover:not(:disabled){background:var(--panel2);border-color:var(--line);color:var(--fg)}
+.drop{border-color:var(--t-dash);background:var(--t-drop-bg)}
+.drop.over{background:var(--t-drop-over)}
+button.tiny.danger:hover:not(:disabled){border-color:var(--t-bad-line)}
+.readout div{border-bottom-color:var(--line)}
+.badge.running{border-color:var(--t-run-line)}
+.badge.done{border-color:var(--t-ok-line)}
+.badge.error{border-color:var(--t-bad-line)}
+.bar{background:var(--t-track)}
+#progress{background:var(--accent)}
+.histlegend em{color:var(--t-hint)}
+.elbtn.on{background:var(--t-primary-bg);border-color:var(--t-primary-line);color:var(--t-primary-fg)}
+.cropwrap img{background:var(--t-img-bg)}
+.phbox{border-color:var(--t-ph-line);background:var(--t-inset)}
+.phbox span{color:var(--t-hint)}
+.log{background:var(--t-inset);color:var(--t-log-fg)}
+.artifacts a{color:var(--t-link)}
+.modal{background:var(--t-overlay)}
+.fslist button:hover:not(:disabled){background:var(--t-hover-bg)}
+::selection{background:var(--t-sel)}
+::placeholder{color:var(--t-hint);opacity:1}
+
+/* keyboard focus is visible in both themes; pointer clicks stay quiet */
+button:focus-visible,.theme-toggle:focus-visible,a:focus-visible,[role=switch]:focus-visible{
+  outline:2px solid var(--accent);outline-offset:2px}
+input:focus-visible,select:focus-visible{border-color:var(--accent);
+  box-shadow:0 0 0 3px var(--t-ring)}
+
+/* ---- header theme switch ---- */
+.theme-toggle{display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:32px;padding:0;flex:none;border-radius:8px;
+  background:var(--panel);border:1px solid var(--line);color:var(--muted)}
+.theme-toggle:hover{color:var(--fg);border-color:var(--t-hover-line)}
+.theme-toggle svg{display:none;width:16px;height:16px;
+  fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.theme-toggle .i-sun{display:block}
+html[data-theme="light"] .theme-toggle .i-sun{display:none}
+html[data-theme="light"] .theme-toggle .i-moon{display:block}
+
+/* ---- state change polish (never animate for reduced-motion users) ---- */
+@media (prefers-reduced-motion: no-preference){
+  body,header,section,.chip,.log,.phbox,.metrics div,.modalbox,
+  button,input,select,.file,.el,.drop,.artifacts a{
+    transition:background-color .16s ease,border-color .16s ease,color .16s ease;
+  }
+  #progress{transition:width .2s ease}
+}

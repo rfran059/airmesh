@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>airmesh — 2D airfoil mesher</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+<meta name="color-scheme" content="dark light" />
+<meta name="theme-color" id="themeColor" content="#0d1117" />
+<link rel="stylesheet" href="/static/styles.css?v=16" />
+<link rel="stylesheet" href="/static/theme.css?v=3" />
+<script src="/static/theme.js?v=1"></script>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+      <path d="M3 16.2c4.2-7 12.4-9.2 26-4.6-13.6 2.2-13.6 11.4-22 9.4C5 20.6 3.6 18.6 3 16.2Z"/>
+      <path d="M3 16.2c4.6 1.8 7.4-.3 10.3-3.2"/>
+    </svg>
+    <span class="name">airmesh</span>
+    <span class="sub">multi-element 2D mesher · Gmsh 4.15 → Fluent MSH 2.2</span>
+  </div>
+  <div class="head-right">
+    <span id="health" class="chip" aria-live="polite">connecting…</span>
+    <span id="outChip" class="chip mono" title="output folder">no output folder</span>
+    <button id="themeToggle" class="theme-toggle" type="button" role="switch"
+            aria-checked="false" aria-label="Light theme" title="Switch to light theme">
+      <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="4.2"/>
+        <path d="M12 2.4v2.3M12 19.3v2.3M2.4 12h2.3M19.3 12h2.3M5 5l1.7 1.7M17.3 17.3 19 19M19 5l-1.7 1.7M6.7 17.3 5 19"/>
+      </svg>
+      <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M20.2 14.6A8.4 8.4 0 1 1 9.4 3.8a6.9 6.9 0 0 0 10.8 10.8Z"/>
+      </svg>
+    </button>
+  </div>
+</header>
+
+<main>
+  <!-- ================= LEFT: settings rail ================= -->
+  <div class="col left">
+
+    <section class="logcard">
+      <h2>Log</h2>
+      <pre id="log" class="log" aria-live="polite">Ready</pre>
+      <div id="artifacts" class="artifacts"></div>
+    </section>
+
+    <section>
+      <h2>1 · Coordinates <span class="hint">1–5 files · any chord scale · LE- or TE-first</span></h2>
+      <div id="drop" class="drop">
+        <strong>Drop airfoil files</strong>
+        <span>.dat · .txt · .csv · .tsv · 2 or 3 columns</span>
+        <input id="fileInput" type="file" multiple accept=".dat,.txt,.csv,.tsv" hidden />
+        <button class="ghost" id="pickFiles" type="button">Choose files…</button>
+      </div>
+      <div id="files" class="filelist"></div>
+    </section>
+
+    <section>
+      <h2>2 · Elements <span class="hint">each element has its own chord, angle and position</span></h2>
+      <div class="row unitrow">
+        <label class="inline" for="offsetUnit">Position offsets in
+          <select id="offsetUnit">
+            <option value="chord">fraction of main chord</option>
+            <option value="mm">millimetres</option>
+          </select>
+        </label>
+      </div>
+      <div class="row unitrow">
+        <label class="inline" for="orientation">Section orientation
+          <select id="orientation">
+            <option value="auto">auto — invert camber for downforce</option>
+            <option value="asdrawn">as drawn in the file</option>
+            <option value="invert">force inverted (downforce)</option>
+          </select>
+        </label>
+      </div>
+      <p class="help">Each element is positioned <b>absolute</b> (offsets move its rotation centre
+        away from the main element’s: x = chordwise, y = vertical, negative = below) or
+        <b>relative</b> to the element before it (gaps along that element’s chord and normal,
+        anchored leading-edge-to-leading-edge or tail-to-leading-edge). A relative element’s
+        AoA is added to the previous element’s, so incidence changes carry through the stack.</p>
+      <div id="elements" class="elements"><p class="empty">Upload coordinates to add elements.</p></div>
+    </section>
+
+    <section>
+      <h2>3 · Flow &amp; boundary layer</h2>
+      <div class="grid2">
+        <label for="U">Freestream U (m/s)<input id="U" type="number" value="30" step="0.5"></label>
+        <label for="rho">Density ρ (kg/m³)<input id="rho" type="number" value="1.225" step="0.005"></label>
+        <label for="Tc">Temperature (°C)<input id="Tc" type="number" value="15" step="1"></label>
+        <label for="layers">Layers<input id="layers" type="number" value="16" min="1" max="60"></label>
+        <label for="growth">Growth rate<input id="growth" type="number" value="1.2" step="0.01" min="1.01" max="3"></label>
+        <label for="mode">Sizing mode
+          <select id="mode">
+            <option value="yplus">target y⁺ → first layer</option>
+            <option value="height">first layer → y⁺</option>
+          </select>
+        </label>
+        <label id="wrapYplus" for="yplus">Target y⁺<input id="yplus" type="number" value="1" step="0.1" min="0.1"></label>
+        <label for="wallCells">Wall cells per surface (blank = auto)<input id="wallCells" type="number" value="" placeholder="auto"></label>
+      </div>
+      <div class="grid2 hidden" id="firstLayerFields"></div>
+      <div class="readout" id="sizingOut"></div>
+      <canvas id="blCanvas" width="1240" height="300" aria-label="Boundary layer stack, first cells at the wall"></canvas>
+    </section>
+
+    <section>
+      <h2>4 · Mesh</h2>
+      <div class="fieldrow">
+        <label for="topology">Topology
+          <select id="topology">
+            <option value="quad" selected>quad BL + quad core</option>
+            <option value="tri">tri core + quad BL</option>
+            <option value="cgrid">C-grid + triangular core</option>
+            <option value="cgrid_quad">C-grid + quad-dominant core</option>
+            <option value="cgrid_blocks">Structured quads (single airfoil)</option>
+          </select>
+        </label>
+        <p class="help right" id="topologyHelp"></p>
+      </div>
+      <div class="fieldrow" id="splineRow">
+        <label for="splineDensity">Spline density (0 = off)<input id="splineDensity" type="number" value="4" min="0" max="20" step="1"></label>
+        <p class="help right" id="splineHelp"></p>
+      </div>
+      <div class="grid2">
+        <label for="maxSize">Max size (mm)<input id="maxSize" type="number" value="30" step="any" min="0.000001" required></label>
+        <label for="minSize">Min size (mm · blank = ½ dy₁)<input id="minSize" type="number" value="" placeholder="auto"></label>
+        <label for="curvature">Curvature pts<input id="curvature" type="number" value="24" step="2"></label>
+        <label for="teTrim">TE layer cutoff (% chord · 0 = wrap)<input id="teTrim" type="number" value="0" step="0.05" min="0" max="2"></label>
+        <div id="channelSizeRow" class="size-pair">
+          <label for="channelSize">Channel cell size (0 = off)<input id="channelSize" type="number" value="0" step="any" min="0"></label>
+          <select id="channelSizeUnit" aria-label="Channel cell size unit"><option value="mm">mm</option><option value="pct">% of max</option></select>
+        </div>
+        <label id="channelReachRow" for="channelReach" title="How far past the forward trailing edge refinement follows the facing side of the next element, in main chords. Stops at its trailing edge.">Channel reach (× chord)<input id="channelReach" type="number" value="1" step="0.25" min="0.25" max="4"></label>
+        <label id="aspectCapRow" class="hidden" for="aspectCap" title="Caps every core quad's longest/shortest edge by moving core nodes only; the layers, the fan and the box stay put. 8 = the usual limit; 0 turns it off.">Core aspect cap (0 = off)<input id="aspectCap" type="number" value="8" step="1" min="0" max="40"></label>
+        <label id="layeredCoreRow" class="inline hidden"><input id="layeredCore" type="checkbox" checked> Geometry layers</label>
+        <label id="cgridColumnsRow" class="hidden" for="cgridColumns">TE fan sectors (even)<input id="cgridColumns" type="number" value="10" step="2" min="4" max="80" required aria-describedby="topologyHelp"></label>
+        <label id="cgridBlockRowsRow" class="hidden" for="cgridBlockRows">Core rows per block<input id="cgridBlockRows" type="number" value="56" step="1" min="8" max="160" aria-describedby="topologyHelp"></label>
+        <label id="coreFirstRowRow" class="hidden" for="coreFirstRow">First core row (× last layer)<input id="coreFirstRow" type="number" value="1.5" step="0.1" min="1" max="6" aria-describedby="topologyHelp"></label>
+
+        <label for="wake">Wake refinement
+          <select id="wake"><option value="off">off</option><option value="on">on (experimental)</option></select>
+        </label>
+        <div class="grid2 span2" id="wakeRows">
+          <label for="wakeLen">Wake length (× chord)<input id="wakeLen" type="number" value="2" step="0.5"></label>
+          <label for="wakeWidth">Wake width (× chord)<input id="wakeWidth" type="number" value="0.25" step="0.05"></label>
+          <div class="size-pair">
+            <label for="wakeRatio">Wake cell size<input id="wakeRatio" type="number" value="20" step="any" min="0.000001" required></label>
+            <select id="wakeSizeUnit" aria-label="Wake cell size unit"><option value="pct">% of max</option><option value="mm">mm</option></select>
+          </div>
+          <label for="wakeShift">Wake shift (deg off chord)<input id="wakeShift" type="number" value="0" step="1" min="-30" max="30"></label>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>5 · Domain</h2>
+      <div class="row unitrow">
+        <label class="inline" for="domainUnit">Distances in
+          <select id="domainUnit">
+            <option value="chord">multiples of chord</option>
+            <option value="mm">millimetres</option>
+          </select>
+        </label>
+      </div>
+      <div class="grid2">
+        <label for="inlet">Inlet <span class="unit" data-domain-unit>× chord</span><input id="inlet" type="number" value="2" step="0.5"></label>
+        <label for="outlet">Outlet <span class="unit" data-domain-unit>× chord</span><input id="outlet" type="number" value="4" step="0.5"></label>
+        <label for="topc">Top <span class="unit" data-domain-unit>× chord</span><input id="topc" type="number" value="2" step="0.5"></label>
+        <label for="bottomc">Bottom <span class="unit" data-domain-unit>× chord</span><input id="bottomc" type="number" value="2" step="0.5"></label>
+      </div>
+    </section>
+
+    <section>
+      <h2>6 · Parametric sweep <span class="hint">optional · one case per step</span></h2>
+      <div class="grid2">
+        <label for="knob">Knob
+          <select id="knob">
+            <option value="stack_aoa">stack AoA (all elements)</option>
+            <option value="last_aoa">last element AoA</option>
+          </select>
+        </label>
+        <label for="step">Step (deg)<input id="step" type="number" value="2.5" step="0.5"></label>
+        <label for="start">Start (deg)<input id="start" type="number" value="0" step="1"></label>
+        <label for="stop">Stop (deg)<input id="stop" type="number" value="10" step="1"></label>
+      </div>
+      <p class="help">Runs the mesh once per angle into <span class="mono">mesh/&lt;sweep label&gt;</span> (and <span class="mono">fluent/&lt;sweep label&gt;</span>) with a manifest.</p>
+    </section>
+
+    <section>
+      <h2>7 · Output</h2>
+      <label class="lbl" for="outDir">Output folder</label>
+      <div class="row">
+        <input id="outDir" class="mono grow" placeholder="choose a folder" />
+        <button class="ghost" id="browse" type="button">Browse…</button>
+      </div>
+      <div class="grid2 outgrid">
+        <label for="baseName">Case name (auto from files · editable)<input id="baseName" class="mono" value="wing"></label>
+      </div>
+      <p class="help">Results go to <span class="mono">&lt;folder&gt;/mesh</span> and <span class="mono">&lt;folder&gt;/fluent</span>; a sweep gets its own labelled folder inside each.</p>
+    </section>
+
+  </div>
+
+  <!-- ================= RIGHT: run card + previews ================= -->
+  <section class="statuscard" aria-label="Run status">
+    <div class="statusline"><span id="statusBadge" class="badge">idle</span><span id="statusMsg" aria-live="polite">nothing running</span></div>
+    <div class="bar"><div id="progress" role="progressbar" aria-label="Mesh progress"
+         aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
+    <div class="actions statusactions">
+      <button id="run" class="primary" type="button">Generate mesh</button>
+      <button id="openGmsh" class="secondary" type="button" disabled title="Generate a successful mesh first">Open in Gmsh</button>
+      <button id="exportFluent" class="secondary" type="button" disabled title="Generate a successful mesh first">Export .msh</button>
+      <button id="sweep" class="secondary" type="button">Run sweep</button>
+      <button id="sweepFluent" class="secondary" type="button">Run sweep · Fluent</button>
+    </div>
+    <div class="hist" id="hist" title="scaled-Jacobian distribution"></div>
+    <div class="histlegend" id="histLegend"></div>
+    <div class="metrics" id="metrics">
+      <div><b>—</b><span>cells</span></div>
+      <div><b>—</b><span>Minimum scaled Jacobian</span></div>
+      <div><b>—</b><span>zones</span></div>
+      <div><b>—</b><span>gates</span></div>
+    </div>
+  </section>
+
+  <div class="col right previews">
+
+    <section class="previewsec">
+      <h2>Placement <span class="hint">coordinates only · no mesh · updates as you edit</span></h2>
+      <div class="outlinerow">
+        <button class="ghost" id="pickOutline" type="button">Choose outline…</button>
+        <input id="outlineFile" class="hidden" type="file" accept=".txt,.dat,.csv,.out">
+        <span id="outlineName" class="mono">no outline</span>
+        <button class="ghost tiny hidden" id="outlineClear" type="button">clear</button>
+        <span id="outlineLift" class="hint hidden" aria-live="polite" title="Thin-airfoil estimate for an isolated 2D section at small angles. Positive means downforce. The no-downforce angle uses the same sign as Outline AoA. Does not predict stall or peak downforce."></span>
+        <label class="switch"><input id="outlineShow" type="checkbox" checked> show</label>
+        <label class="switch"><input id="outlineCamber" type="checkbox" disabled> camber line</label>
+      </div>
+      <div class="grid4 hidden" id="outlineCtl">
+        <label for="outlineChord">Outline chord (mm)<input id="outlineChord" type="number" step="1" value="240.5"></label>
+        <label for="outlineDx">Outline offset x (mm)<input id="outlineDx" type="number" step="1" value="0"></label>
+        <label for="outlineDy">Outline offset y (mm)<input id="outlineDy" type="number" step="1" value="0"></label>
+        <label for="outlineAoa">Outline AoA (deg)<input id="outlineAoa" type="number" step="0.5" value="0"></label>
+      </div>
+      <figure class="cropwrap">
+        <div id="phPlace" class="phbox">Placement<br><span>coordinates only · no mesh</span></div>
+        <div id="svgPlace" class="svgwrap hidden"></div>
+        <figcaption id="placeCap">Upload coordinates or an outline to begin</figcaption>
+      </figure>
+      <!-- the background size field is a planning view: available before any mesh -->
+      <div class="row toolsrow">
+        <button class="ghost" id="sizeMap" type="button">Show size map</button>
+      </div>
+      <figure class="cropwrap hidden" id="mapFig">
+        <img id="imgMap" class="ph" alt="size field" />
+        <figcaption>background size field · coarse core, stack and wake</figcaption>
+      </figure>
+    </section>
+
+    <section class="previewsec hidden" id="meshSec">
+      <h2>Mesh preview <span class="hint">first rows, then stack + core</span></h2>
+      <div class="preview-tools">
+        <div class="elpick">
+          <span class="picklabel">Element (trailing edge)</span>
+          <div id="elButtons" class="elbuttons"><span class="empty">mesh first</span></div>
+        </div>
+        <label class="zoom" for="window">Zoom <span class="mono" id="windowOut">2.00 %c</span>
+          <input id="window" type="range" min="0" max="1000" step="5" value="500">
+        </label>
+        <button class="ghost" id="refreshCrop" type="button">Refresh</button>
+      </div>
+      <figure class="cropwrap">
+        <div id="phCrop" class="phbox">Wall crop · first rows + stack<br><span>generate a mesh to see the boundary layer</span></div>
+        <img id="imgCrop" class="ph" alt="wall crop" />
+        <figcaption id="cropCap">no mesh yet</figcaption>
+      </figure>
+    </section>
+
+    <section class="previewsec hidden" id="overSec">
+      <figure class="cropwrap">
+        <div id="phOver" class="phbox">Domain overview<br><span>appears after the first mesh</span></div>
+        <img id="imgOver" class="ph" alt="domain overview" />
+        <figcaption>full domain · axes in mm</figcaption>
+      </figure>
+    </section>
+  </div>
+</main>
+
+<div id="fsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fsTitle">
+  <div class="modalbox">
+    <header>
+      <h3 id="fsTitle">Choose output folder</h3>
+      <button class="iconbtn" id="fsClose" type="button" aria-label="Close folder picker">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div class="path mono" id="fsPath"></div>
+    <ul id="fsList" class="fslist"></ul>
+    <footer>
+      <button class="secondary" id="fsUp" type="button">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+        Up one level
+      </button>
+      <button class="primary" id="fsPick" type="button">Use this folder</button>
+    </footer>
+  </div>
+</div>
+
+<script src="/static/app.js?v=21"></script>
+<!-- Open in Gmsh: standalone so it stays out of app.js's run/poll code -->
+<script src="/static/open-gmsh.js?v=2"></script>
+<script src="/static/export-fluent.js?v=2"></script>
+</body>
+</html>
