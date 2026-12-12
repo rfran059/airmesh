@@ -19,6 +19,7 @@ def entry():
     return runpy.run_path(ENTRY, {"__name__": "airmesh_entry"})
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows creation flags only exist on Windows Python")
 def test_detached_launcher_uses_no_console_process_flags(entry, monkeypatch):
     monkeypatch.setattr(os, "name", "nt")
     kwargs = entry["_detached_kwargs"](None)
@@ -27,6 +28,21 @@ def test_detached_launcher_uses_no_console_process_flags(entry, monkeypatch):
     assert flags & subprocess.CREATE_NEW_PROCESS_GROUP
     assert kwargs["stdin"] is subprocess.DEVNULL
     assert kwargs["startupinfo"] is None
+
+
+def test_detached_kwargs_fallback_when_windows_constants_absent(entry, monkeypatch):
+    """Regression: simulating os.name='nt' on a Python without the Windows
+    subprocess constants (POSIX) must not crash — getattr fallbacks supply
+    the documented Win32 values (DETACHED_PROCESS 0x8 |
+    CREATE_NEW_PROCESS_GROUP 0x200 = 0x208). Platform-independent: runs on
+    Windows and POSIX alike, with scoped monkeypatching (no leak)."""
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.delattr(subprocess, "DETACHED_PROCESS", raising=False)
+    monkeypatch.delattr(subprocess, "CREATE_NEW_PROCESS_GROUP", raising=False)
+    kwargs = entry["_detached_kwargs"](None)
+    assert kwargs["creationflags"] == 0x00000208
+    assert kwargs["startupinfo"] is None
+    assert "start_new_session" not in kwargs
 
 
 def test_detached_launcher_uses_new_session_on_posix(entry, monkeypatch):

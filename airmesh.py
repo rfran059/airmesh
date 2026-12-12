@@ -54,8 +54,11 @@ def _detached_kwargs(log_handle) -> dict:
     if os.name == "nt":
         # Detached Process: no inherited console.  CREATE_NEW_PROCESS_GROUP
         # prevents a closing console from sending Ctrl-C to the host.
+        # getattr fallbacks: the constants exist only on Windows Python;
+        # values are the documented Win32 creation flags.
         kwargs["creationflags"] = (
-            subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+            getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200))
         kwargs["startupinfo"] = None
     else:
         kwargs["start_new_session"] = True
