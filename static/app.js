@@ -170,6 +170,28 @@ function showPlacementPlaceholder(text) {
   $("#placeCap").textContent = text;
 }
 
+/* Placement layout mode by RENDERED TEXT SIZE, not raw width: side-by-side
+   ticks are 8 units in a 1120-unit viewBox, so at host width W they render
+   at 8*W/1120 px. Require ≥9px: stacked (760-unit, 11-unit ticks ->
+   11*W/760 px) whenever W < 1260. At 1920 (host ~1352) side-by-side ticks
+   render ~9.7px; at a 1050 viewport (host ~1018) stacked ticks render
+   ~14.7px. Single definition for the render path and the resize observer. */
+const PLACEMENT_STACK_MAX_HOST_PX = 1260;
+function placementStackedFor(hostW) { return hostW < PLACEMENT_STACK_MAX_HOST_PX; }
+
+/* Keep --status-h (used for the placement card's sticky offset in the
+   stacked shell) equal to the measured status-card height, so the two
+   pinned cards abut exactly instead of overlapping or gapping when the
+   card's content changes height. */
+function syncStatusHeightVar() {
+  const card = $(".statuscard");
+  if (!card) return;
+  document.documentElement.style.setProperty("--status-h", `${card.offsetHeight}px`);
+}
+if ("ResizeObserver" in window) {
+  new ResizeObserver(syncStatusHeightVar).observe($(".statuscard"));
+}
+
 async function drawPlacement(seq) {
   const reference = outlinePayload();
   if (!state.elements.length && !reference) {
@@ -179,6 +201,8 @@ async function drawPlacement(seq) {
   let body;
   try { body = payload(); } catch { return; }
   body.outline = reference;
+  const hostW = $("#svgPlace").parentElement?.clientWidth || window.innerWidth;
+  body.stacked = placementStackedFor(hostW);
   $("#placeCap").textContent = "rendering placement…";
   const request = state.previewRequest = new AbortController();
   try {
@@ -267,6 +291,23 @@ $("#outlineCamber").onchange = () => schedulePreview(0);
 ["outlineChord", "outlineDx", "outlineDy", "outlineAoa"].forEach((id) => {
   $(`#${id}`).oninput = () => schedulePreview();
 });
+
+/* Re-render the placement SVG when the preview column crosses the stacked
+   threshold (window resize / shell reflow). Guarded by the last rendered
+   layout so a resize storm cannot loop: schedulePreview re-renders with the
+   newly measured width, and only an actual crossing triggers a new one. */
+if ("ResizeObserver" in window) {
+  let lastStacked = null;
+  new ResizeObserver(() => {
+    const hostW = $("#svgPlace").parentElement?.clientWidth || window.innerWidth;
+    const stacked = placementStackedFor(hostW);
+    if (lastStacked === null) { lastStacked = stacked; return; }
+    if (stacked !== lastStacked) {
+      lastStacked = stacked;
+      if (state.elements.length || state.outline) schedulePreview(0);
+    }
+  }).observe($("#svgPlace").parentElement);
+}
 
 function renderFiles() {
   $("#files").innerHTML = state.elements.map((el, i) => {
@@ -711,6 +752,34 @@ function renderHistogram(r) {
   };
 }
 
+/* Shared preview-image lifecycle: EVERY result/sweep transition resets both
+   preview images through here — handlers cleared, src removed, placeholder
+   restored — BEFORE any new load starts, so a pending or previous job's
+   image can never be revealed by a stale callback, and a failed load falls
+   back to the placeholder instead of a broken icon. Reveal happens only in
+   the onload installed by loadPreviewImage for the CURRENT transition. */
+function resetPreviewImage(imgSel, phSel) {
+  const img = $(imgSel);
+  img.onload = null;
+  img.onerror = null;
+  img.classList.add("ph");
+  img.removeAttribute("src");
+  const ph = $(phSel); if (ph) ph.style.display = "";
+}
+function loadPreviewImage(imgSel, phSel, url) {
+  // Reset first, unconditionally: the previous image is hidden and the
+  // placeholder restored BEFORE the replacement request starts, so a stale
+  // reveal is structurally impossible on any transition path.
+  resetPreviewImage(imgSel, phSel);
+  const img = $(imgSel);
+  img.onload = () => {
+    img.classList.remove("ph");
+    const ph = $(phSel); if (ph) ph.style.display = "none";
+  };
+  img.onerror = () => resetPreviewImage(imgSel, phSel);
+  img.src = url;
+}
+
 function showResult(jobId, r) {
   const ok = r.passed !== false;
   renderHistogram(r);
@@ -726,10 +795,9 @@ function showResult(jobId, r) {
   renderElementButtons(r);
   const win = windowC();
   const bust = Date.now();
-  $("#imgCrop").src = `/api/preview/${jobId}?station=1&element=${state.selElement}`
+  const cropUrl = `/api/preview/${jobId}?station=1&element=${state.selElement}`
     + `&window=${win}&t=${bust}`;
-  $("#imgCrop").classList.remove("ph");
-  const ph1 = $("#phCrop"); if (ph1) ph1.style.display = "none";
+  loadPreviewImage("#imgCrop", "#phCrop", cropUrl);
   $("#cropCap").textContent =
     `element ${state.selElement + 1} trailing edge · window ${(win * 100).toFixed(2)} %c `
     + `(${(win * num((r.element_chord || [])[state.selElement] || 100, 100)).toFixed(2)} mm) · `
@@ -739,13 +807,18 @@ function showResult(jobId, r) {
     + (r.cgrid_slot_rows ? ` · ${r.cgrid_slot_rows} slot rows` : "")
     + (r.cgrid_far_ratio > 1 ? ` · far-field width step ${r.cgrid_far_ratio.toFixed(2)}x` : "")
     + (failed.length ? ` · ${failed.length} gate(s) failed: ${failed.map((g) => g.name).join(", ")}` : " · gates pass");
+  // Overview lifecycle reset on EVERY result transition (shared routine):
+  // a previous job's overview can never remain displayed for a new mesh (or
+  // linger after a result that has none). Registry authorizes the owned
+  // basename (or the "overview" key) — NOT the previews/<name> disk path,
+  // which 404s — so request the basename and reveal only on load.
+  resetPreviewImage("#imgOver", "#phOver");
   if (r.overview) {
-    $("#imgOver").src = `/api/file/${jobId}/previews/${seg(basename(r.overview))}?t=${bust}`;
-    $("#imgOver").classList.remove("ph");
-    const ph2 = $("#phOver"); if (ph2) ph2.style.display = "none";
+    loadPreviewImage("#imgOver", "#phOver",
+      `/api/file/${jobId}/${seg(basename(r.overview))}?t=${bust}`);
   }
   const names = [r.fluent_msh, r.msh, r.params_json, r.script].filter(Boolean).map(basename);
-  names.push(...[r.crop, r.overview].filter(Boolean).map((p) => `previews/${basename(p)}`));
+  names.push(...[r.crop, r.overview].filter(Boolean).map(basename));
   $("#artifacts").replaceChildren(...names.map((name) => artifactLink(jobId, name)));
   $("#meshSec").classList.remove("hidden");
   if (r.overview) $("#overSec").classList.remove("hidden");
@@ -774,12 +847,18 @@ function addArtifact(jobId, name) {
 }
 
 function showSweep(r) {
-  /* A sweep has no single mesh to crop: drop the previous mesh result so zoom,
-     refresh and Open/Export cannot fall back to an older job. */
+  /* A sweep has no single mesh to crop: retire the previous mesh result so
+     zoom, refresh and Open/Export cannot fall back to an older job. The
+     preview sections stay VISIBLE with their placeholders (the same empty
+     state as before the first mesh) instead of vanishing from the layout. */
   state.lastRun = null;
   state.resultJobId = null;
-  $("#meshSec").classList.add("hidden");
-  $("#overSec").classList.add("hidden");
+  // Same shared reset as showResult: handlers cleared too, so a load still
+  // in flight from the previous mesh cannot reveal its image after the sweep.
+  resetPreviewImage("#imgCrop", "#phCrop");
+  resetPreviewImage("#imgOver", "#phOver");
+  $("#cropCap").textContent = "sweep run — generate a single mesh to preview";
+  $("#elButtons").innerHTML = '<span class="empty">mesh first</span>';
   state.paintedJob = state.job;
   $("#metrics").innerHTML = `
     <div><b>${r.cases.length}</b><span>cases</span></div>
@@ -1087,6 +1166,7 @@ window.airmesh = {
   schedulePreview(0);
   autoName();              // blank when nothing is loaded
   checkHealth();           // the only health probe; the chip reports its result
+  syncStatusHeightVar();   // initial --status-h before first sticky placement
   window.addEventListener("resize", () => {
     // always redraw: zeroing the backing store without redrawing leaves a blank canvas
     drawBL(state.lastDy1 || 0.0105, num($("#growth").value, 1.2), num($("#layers").value, 16));

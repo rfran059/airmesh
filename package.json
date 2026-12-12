@@ -1,0 +1,9 @@
+{
+  "name": "airmesh-ui-regression",
+  "private": true,
+  "type": "module",
+  "description": "Dev-only browser regression harness (tests/ui_regression.mjs, tests/e2e_overview.mjs). Not part of the application runtime.",
+  "devDependencies": {
+    "playwright-core": "^1.65.0"
+  }
+}

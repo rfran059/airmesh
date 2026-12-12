@@ -510,7 +510,8 @@ def post_placement_preview(payload: dict[str, Any]) -> FileResponse:
         if not elements and outline is None:
             raise ValueError("no elements or outline to preview")
         svg, meta = placement_preview.svg(elements, mesh=payload.get("mesh", {}),
-                                          outline=outline)
+                                          outline=outline,
+                                          stacked=bool(payload.get("stacked")))
     except (ValueError, FileNotFoundError, KeyError, TypeError) as exc:
         raise HTTPException(400, str(exc)) from exc
 

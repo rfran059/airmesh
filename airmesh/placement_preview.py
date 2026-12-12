@@ -121,8 +121,13 @@ def _label(v: float) -> str:
 
 def _panel(panel_id: str, ox: float, oy: float, w: float, h: float,
            lim: tuple[float, float, float, float],
-           title: str) -> tuple[str, object, object]:
-    """One framed axes group; returns (markup, project_x, project_y) in local coords."""
+           title: str, fs: float = 8.0) -> tuple[str, object, object]:
+    """One framed axes group; returns (markup, project_x, project_y) in local coords.
+
+    ``fs`` is the base text size in viewBox units (ticks/labels); the title
+    scales with it. Narrow stacked renders pass a larger fs so glyphs stay
+    legible after the CSS downscale to panel width.
+    """
     x0, x1, y0, y1 = lim
     pad = 38.0
     span_x = max(x1 - x0, 1e-9)
@@ -139,22 +144,22 @@ def _panel(panel_id: str, ox: float, oy: float, w: float, h: float,
     out = [f'<g transform="translate({ox:.1f},{oy:.1f})">',
            f'<rect x="0" y="0" width="{w:.1f}" height="{h:.1f}" rx="6" '
            f'fill="{PANEL}" stroke="{GRID}"/>',
-           f'<text x="12" y="18" fill="{FG}" font-size="10.5">{title}</text>']
+           f'<text x="12" y="18" fill="{FG}" font-size="{fs * 1.31:.1f}">{title}</text>']
     for v in _ticks(x0, x1):
         tx = px(v)
         out.append(f'<line x1="{tx:.1f}" y1="{h - pad:.1f}" x2="{tx:.1f}" '
                    f'y2="{h - pad + 4:.1f}" stroke="{GRID}"/>')
         out.append(f'<text x="{tx:.1f}" y="{h - pad + 16:.1f}" fill="{MUTED}" '
-                   f'font-size="8" text-anchor="middle">{_label(v)}</text>')
+                   f'font-size="{fs:.1f}" text-anchor="middle">{_label(v)}</text>')
     for v in _ticks(y0, y1):
         ty = py(v)
         out.append(f'<line x1="{pad - 4:.1f}" y1="{ty:.1f}" x2="{pad:.1f}" '
                    f'y2="{ty:.1f}" stroke="{GRID}"/>')
         out.append(f'<text x="{pad - 7:.1f}" y="{ty + 3:.1f}" fill="{MUTED}" '
-                   f'font-size="8" text-anchor="end">{_label(v)}</text>')
+                   f'font-size="{fs:.1f}" text-anchor="end">{_label(v)}</text>')
     out.append(f'<text x="{w - 8:.1f}" y="{h - 6:.1f}" fill="{MUTED}" '
-               f'font-size="8" text-anchor="end">x [mm]</text>')
-    out.append(f'<text x="12" y="32" fill="{MUTED}" font-size="8">y [mm]</text>')
+               f'font-size="{fs:.1f}" text-anchor="end">x [mm]</text>')
+    out.append(f'<text x="12" y="32" fill="{MUTED}" font-size="{fs:.1f}">y [mm]</text>')
     out.append(f'<clipPath id="{panel_id}_clip"><rect x="{pad:.1f}" y="26" '
                f'width="{w - 2 * pad:.1f}" height="{h - pad - 30:.1f}"/></clipPath>')
     out.append(f'<g clip-path="url(#{panel_id}_clip)">')
@@ -176,8 +181,13 @@ def _polyline(pts: np.ndarray, px, py, color: str, dash: str = "",
 
 def svg(elements: list[np.ndarray], *, mesh: dict | None = None,
         outline: np.ndarray | None = None, width: int = 1120,
-        height: int = 500) -> tuple[str, dict]:
-    """Return (svg_markup, meta). Responsive: viewBox + width=100%."""
+        height: int = 500, stacked: bool = False) -> tuple[str, dict]:
+    """Return (svg_markup, meta). Responsive: viewBox + width=100%.
+
+    ``stacked`` draws the two panels one above the other at panel width with
+    larger type — the client selects it when the preview column is narrow,
+    where side-by-side panels would shrink axis text below legibility.
+    """
     shapes_from = elements or ([outline] if outline is not None else [])
     if not shapes_from:
         raise ValueError("no elements to preview")
@@ -201,19 +211,36 @@ def svg(elements: list[np.ndarray], *, mesh: dict | None = None,
     zoom = (float(xmin - pad_x), float(xmax + pad_x), float(ymin - pad_y), float(ymax + pad_y))
 
     gap, left, right, top, bottom = 14.0, 8.0, 8.0, 26.0, 8.0
-    pw = (width - left - right - gap) / 2.0
-    ph = height - top - bottom
+    if stacked:
+        # One panel per row at full width; taller canvas, larger type.
+        width = 760
+        ph = 420.0
+        height = int(top + 2 * ph + gap + bottom)
+        pw = width - left - right
+        p2_ox = left
+        p2_oy = top + ph + gap
+        fs = 11.0
+        el_fs = 12.5
+        head_fs = 15.0
+    else:
+        pw = (width - left - right - gap) / 2.0
+        ph = height - top - bottom
+        p2_ox = left + pw + gap
+        p2_oy = top
+        fs = 8.0
+        el_fs = 9.0
+        head_fs = 11.5
 
     head = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
             f'width="100%" role="img" aria-label="placement preview">'
             f'<rect width="{width}" height="{height}" fill="{BG}"/>'
-            f'<text x="{left}" y="16" fill="{FG}" font-size="11.5">'
+            f'<text x="{left}" y="16" fill="{FG}" font-size="{head_fs}">'
             f'placement preview · coordinates only, no mesh</text>')
 
     p1, px1, py1 = _panel("p_full", left, top, pw, ph, full,
-                          "full domain · axes in mm")
-    p2, px2, py2 = _panel("p_zoom", left + pw + gap, top, pw, ph, zoom,
-                          "stack region")
+                          "full domain · axes in mm", fs=fs)
+    p2, px2, py2 = _panel("p_zoom", p2_ox, p2_oy, pw, ph, zoom,
+                          "stack region", fs=fs)
 
     # far-field rectangle, clipped to the full-domain panel's plot area
     x_a, x_b = sorted((px1(full[0]), px1(full[1])))
@@ -229,14 +256,14 @@ def svg(elements: list[np.ndarray], *, mesh: dict | None = None,
         shapes.append(f'<circle cx="{px1(lead[0]):.1f}" cy="{py1(lead[1]):.1f}" '
                       f'r="2.6" fill="{color}"/>')
         shapes.append(f'<text x="{px1(lead[0]) + 5:.1f}" y="{py1(lead[1]) - 5:.1f}" '
-                      f'fill="{color}" font-size="9">E{i + 1}</text>')
+                      f'fill="{color}" font-size="{el_fs}">E{i + 1}</text>')
         shapes.append("</g>")
     if outline is not None and len(outline):
         lead = outline[int(np.argmin(outline[:, 0]))]
         shapes.append('<g class="outline-el">')
         shapes.append(_polyline(outline, px1, py1, OUTLINE, dash="4 3", sw=1.2))
         shapes.append(f'<text x="{px1(lead[0]) + 5:.1f}" y="{py1(lead[1]) + 11:.1f}" '
-                      f'fill="{OUTLINE}" font-size="8.5">outline (visual only)</text>')
+                      f'fill="{OUTLINE}" font-size="{el_fs - 0.5:.1f}">outline (visual only)</text>')
         shapes.append("</g>")
     marker = '<g clip-path="url(#p_full_clip)">'
     p1 = p1.replace(marker, marker + "\n" + "\n".join(shapes), 1)
@@ -249,7 +276,7 @@ def svg(elements: list[np.ndarray], *, mesh: dict | None = None,
         zshapes.append(f'<circle cx="{px2(lead[0]):.1f}" cy="{py2(lead[1]):.1f}" '
                        f'r="2.6" fill="{color}"/>')
         zshapes.append(f'<text x="{px2(lead[0]) + 5:.1f}" y="{py2(lead[1]) - 5:.1f}" '
-                       f'fill="{color}" font-size="9">E{i + 1}</text>')
+                       f'fill="{color}" font-size="{el_fs}">E{i + 1}</text>')
     if outline is not None and len(outline):
         zshapes.append(_polyline(outline, px2, py2, OUTLINE, dash="4 3", sw=1.2))
     marker2 = '<g clip-path="url(#p_zoom_clip)">'

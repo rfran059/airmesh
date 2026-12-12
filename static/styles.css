@@ -11,6 +11,10 @@
   --good:#3fb950; --warn:#d29922; --bad:#f85149;
   --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
   --head-h:56px;
+  /* Live-measured height of the sticky status card (set from app.js); the
+     placement card's sticky offset derives from it so the two pinned cards
+     can never overlap, whatever the status card's content height. */
+  --status-h:158px;
   --ctl-h:32px;
   --r-ctl:8px; --r-card:12px; --r-nest:8px;
 }
@@ -39,12 +43,38 @@ header{display:flex;justify-content:space-between;align-items:center;gap:16px;
 .chip.bad{color:var(--bad);border-color:#4a1f1f}
 
 /* ---------------------------------------------------------------- shell */
+/* main layout */
 main{display:grid;grid-template-columns:minmax(380px,520px) minmax(0,1fr);
-  grid-template-areas:"left status" "left previews";
-  grid-template-rows:auto minmax(0,1fr);
+  grid-template-areas:"left status" "left place" "left previews";
+  grid-template-rows:auto auto minmax(0,1fr);
   gap:16px;padding:16px;align-items:start}
-@media (max-width:1100px){
-  main{grid-template-columns:minmax(0,1fr);grid-template-areas:"status" "left" "previews"}
+#placeSec{grid-area:place}
+/* Below 1320 the rail would be crushed against the preview column, so the
+   shell stacks: status first (sticky), then settings, then previews. */
+@media (max-width:1320px){
+  main{grid-template-columns:minmax(0,1fr);grid-template-areas:"status" "place" "left" "previews"}
+  /* Live placement stays pinned beneath the sticky status card while the
+     settings form scrolls: editing any field keeps its preview on screen.
+     top derives from the MEASURED status-card height (--status-h, set by
+     app.js) + the 16px grid gap, so the pinned cards always abut instead
+     of overlapping. Height reserves an explicit 240px of viewport for the
+     settings below the pinned card (100vh minus header, status card, both
+     gaps, and the reservation), and the card scrolls internally rather
+     than shrinking the SVG (which would defeat the stacked-mode font
+     sizes). When that reservation would leave the preview uselessly small
+     (short viewports — see the max-height media query below) pinning is
+     disabled entirely and the card scrolls with content. */
+  #placeSec{position:sticky;top:calc(var(--head-h) + var(--status-h) + 16px);z-index:15;
+    max-height:calc(100vh - var(--head-h) - var(--status-h) - 32px - 240px);overflow:auto}
+  #placeSec .phbox{min-height:120px}
+}
+/* Short stacked viewports: pinning placement under the status card would
+   leave almost no room for the settings it previews, so it scrolls away
+   with the page instead (it returns right after the status card). The
+   1100px cutoff is where the reserved-height cap above drops the pinned
+   card below ~300px (card header + controls + a useful slice of SVG). */
+@media (max-width:1320px) and (max-height:1099px){
+  #placeSec{position:static;max-height:none;overflow:visible}
 }
 .col{display:flex;flex-direction:column;gap:16px;min-width:0}
 .col.left{grid-area:left}
@@ -56,7 +86,7 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:var(-
    scrolls away while the previews move. */
 .statuscard{grid-area:status;position:sticky;top:calc(var(--head-h) + 16px);z-index:20;
   align-self:start;border-radius:var(--r-card)}
-@media (max-width:1100px){
+@media (max-width:1320px){
   .statuscard{top:var(--head-h)}
 }
 
@@ -146,7 +176,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .help.wrap{white-space:normal;overflow-wrap:anywhere;margin:4px 0 12px;max-width:100%}
 .help b{color:var(--fg);font-weight:500}
 .fieldrow{display:grid;grid-template-columns:minmax(170px,210px) minmax(0,1fr);gap:16px;
-  align-items:end;margin-bottom:8px}
+  align-items:start;margin-bottom:8px}
 #topologyHelp.invalid{color:var(--warn)}
 
 /* ---------------------------------------------------------------- sizing */
@@ -188,12 +218,12 @@ canvas{width:100%;display:block;background:var(--panel2);border:1px solid var(--
 .histlegend i{width:8px;height:8px;border-radius:2px;display:inline-block}
 .histlegend em{margin-left:auto;font-style:normal;color:var(--muted);
   font-family:var(--mono);font-variant-numeric:tabular-nums}
-.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.metrics div{background:var(--panel2);border:1px solid var(--line);border-radius:var(--r-nest);
-  padding:8px;min-width:0}
-.metrics b{display:block;font-size:16px;font-weight:500;font-family:var(--mono);
-  font-variant-numeric:tabular-nums;line-height:1.3}
-.metrics span{font-size:12px;color:var(--muted);line-height:1.3;display:block}
+.metrics{display:flex;flex-wrap:wrap;gap:6px}
+.metrics div{display:inline-flex;align-items:baseline;gap:6px;background:var(--panel2);
+  border:1px solid var(--line);border-radius:999px;padding:3px 12px;min-width:0}
+.metrics b{font-size:14px;font-weight:600;font-family:var(--mono);
+  font-variant-numeric:tabular-nums;line-height:1.3;white-space:nowrap}
+.metrics span{font-size:12px;color:var(--muted);line-height:1.3;white-space:nowrap}
 
 /* ---------------------------------------------------------------- previews */
 .previewsec figure{margin:12px 0 0}
@@ -225,6 +255,8 @@ html[data-theme="light"] .svgwrap{
   color:var(--muted);aspect-ratio:1200/560;display:flex;flex-direction:column;
   justify-content:center;align-items:center;gap:4px;font-size:12px;text-align:center;
   padding:16px}
+.phbox.tall{aspect-ratio:1000/620;max-height:340px;width:100%}
+.phbox.stack{min-height:220px}
 .phbox span{font-size:12px;color:var(--muted)}
 figcaption{color:var(--muted);font-size:12px;margin-top:8px;font-family:var(--mono);
   font-variant-numeric:tabular-nums;line-height:1.5}
@@ -275,6 +307,16 @@ figcaption{color:var(--muted);font-size:12px;margin-top:8px;font-family:var(--mo
   border-top:1px solid var(--line)}
 
 /* ---------------------------------------------------------------- narrow */
+/* The rail's own width drives its forms: at ≤560 the two-column grids and
+   side-by-side help rows collapse to one column, whatever the viewport. */
+.col.left{container-type:inline-size}
+@container (max-width:560px){
+  .col.left .grid2{grid-template-columns:minmax(0,1fr)}
+  .col.left .fieldrow{grid-template-columns:minmax(0,1fr)}
+  .col.left .fieldrow .help.right{text-align:left;margin:0}
+  .col.left .grid4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .col.left .readout{grid-template-columns:minmax(0,1fr)}
+}
 @media (max-width:720px){
   body main{padding:12px 12px 24px;gap:12px}
   header{gap:8px;padding:8px 12px}

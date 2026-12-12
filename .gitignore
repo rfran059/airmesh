@@ -10,3 +10,4 @@ target/
 row_layout.png
 *.msh
 *.pid
+node_modules/

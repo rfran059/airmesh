@@ -7,7 +7,7 @@
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
 <meta name="color-scheme" content="dark light" />
 <meta name="theme-color" id="themeColor" content="#0d1117" />
-<link rel="stylesheet" href="/static/styles.css?v=16" />
+<link rel="stylesheet" href="/static/styles.css?v=18" />
 <link rel="stylesheet" href="/static/theme.css?v=3" />
 <script src="/static/theme.js?v=1"></script>
 </head>
@@ -227,9 +227,7 @@
     </div>
   </section>
 
-  <div class="col right previews">
-
-    <section class="previewsec">
+    <section class="previewsec" id="placeSec">
       <h2>Placement <span class="hint">coordinates only · no mesh · updates as you edit</span></h2>
       <div class="outlinerow">
         <button class="ghost" id="pickOutline" type="button">Choose outline…</button>
@@ -261,7 +259,9 @@
       </figure>
     </section>
 
-    <section class="previewsec hidden" id="meshSec">
+  <div class="col right previews">
+
+    <section class="previewsec" id="meshSec">
       <h2>Mesh preview <span class="hint">first rows, then stack + core</span></h2>
       <div class="preview-tools">
         <div class="elpick">
@@ -280,9 +280,9 @@
       </figure>
     </section>
 
-    <section class="previewsec hidden" id="overSec">
+    <section class="previewsec" id="overSec">
       <figure class="cropwrap">
-        <div id="phOver" class="phbox">Domain overview<br><span>appears after the first mesh</span></div>
+        <div id="phOver" class="phbox tall">Domain overview<br><span>appears after the first mesh</span></div>
         <img id="imgOver" class="ph" alt="domain overview" />
         <figcaption>full domain · axes in mm</figcaption>
       </figure>
@@ -310,7 +310,7 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=21"></script>
+<script src="/static/app.js?v=23"></script>
 <!-- Open in Gmsh: standalone so it stays out of app.js's run/poll code -->
 <script src="/static/open-gmsh.js?v=2"></script>
 <script src="/static/export-fluent.js?v=2"></script>

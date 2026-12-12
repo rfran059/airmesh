@@ -41,6 +41,143 @@ def test_svg_panels_are_independent_and_well_formed():
     assert panels[0].get('transform') != panels[1].get('transform')
 
 
+def test_svg_stacked_panels_stack_vertically_with_larger_type():
+    import xml.etree.ElementTree as ET
+
+    from airmesh import placement_preview
+
+    contour = np.array([[10., 0.], [0., 0.], [5., 2.], [10., 0.]])
+    svg, _ = placement_preview.svg([contour], stacked=True)
+    root = ET.fromstring(svg)
+    # stacked canvas: single column, ~1.16:1 tall, panels share x origin
+    assert root.get('viewBox') == '0 0 760 888'
+    panels = root.findall('{http://www.w3.org/2000/svg}g')
+    assert len(panels) == 2
+    t0, t1 = panels[0].get('transform'), panels[1].get('transform')
+    assert t0 != t1
+    # both panels start at the left margin (x=8); the zoom panel sits below
+    assert t0.startswith('translate(8.0,') and t1.startswith('translate(8.0,')
+    assert float(t1.split(',')[1].rstrip(')')) > float(t0.split(',')[1].rstrip(')'))
+    # tick labels use the larger stacked size (11 units, not 8)
+    assert 'font-size="11.0"' in svg
+    assert 'font-size="12.5"' in svg
+
+
+def test_self_intersects_matches_pairwise_reference():
+    """The vectorized spline simplicity check must agree with the original
+    pairwise _segments_cross algorithm on randomized + adversarial inputs
+    (collinear runs, touching/backtracking segments, multiple scales)."""
+    from airmesh import spline as sp
+
+    def reference(pts, closed):
+        n = len(pts)
+        if n < 4:
+            return False
+        eps = 1e-12 * max(sp._chord(pts) ** 2, 1e-30)
+        segs = [(pts[i], pts[i + 1]) for i in range(n - 1)]
+        if closed:
+            segs.append((pts[-1], pts[0]))
+        m = len(segs)
+        for i in range(m):
+            a, b = segs[i]
+            for j in range(i + 2, m):
+                if closed and i == 0 and j == m - 1:
+                    continue
+                c, d = segs[j]
+                if sp._segments_cross(a, b, c, d, eps):
+                    return True
+        return False
+
+    rng = np.random.default_rng(7)
+    for trial in range(200):
+        n = int(rng.integers(4, 40))
+        pts = rng.normal(size=(n, 2)) * rng.choice([1.0, 100.0, 0.01])
+        r = trial % 4
+        if r == 1:
+            ang = np.sort(rng.uniform(0, 2 * np.pi, n))
+            rad = 1 + rng.random(n) * 0.3
+            pts = np.column_stack([rad * np.cos(ang), rad * np.sin(ang)])
+        elif r == 2:
+            pts = np.array([[0., 0.], [1., 0.], [2., 0.], [2., 1.],
+                            [1., 1.], [1., 0.], [0., 1.]])
+            n = len(pts)
+        elif r == 3:
+            pts[:3] = [[0., 0.], [2., 0.], [1., 0.]]
+        for closed in (True, False):
+            assert sp._self_intersects(pts, closed) == reference(pts, closed), \
+                f"trial {trial} closed={closed}"
+
+
+def test_self_intersects_multichunk_matches_reference():
+    """Multi-chunk paths: with a tiny chunk budget the loop iterates many
+    chunks — chunk indexing, cross-chunk exclusions and detection of an
+    intersection that only appears in a later chunk must all agree with
+    the pairwise reference."""
+    from airmesh import spline as sp
+
+    def reference(pts, closed):
+        n = len(pts)
+        if n < 4:
+            return False
+        eps = 1e-12 * max(sp._chord(pts) ** 2, 1e-30)
+        segs = [(pts[i], pts[i + 1]) for i in range(n - 1)]
+        if closed:
+            segs.append((pts[-1], pts[0]))
+        m = len(segs)
+        for i in range(m):
+            a, b = segs[i]
+            for j in range(i + 2, m):
+                if closed and i == 0 and j == m - 1:
+                    continue
+                c, d = segs[j]
+                if sp._segments_cross(a, b, c, d, eps):
+                    return True
+        return False
+
+    rng = np.random.default_rng(11)
+    for trial in range(120):
+        n = int(rng.integers(12, 30))
+        pts = rng.normal(size=(n, 2))
+        if trial % 3 == 1:
+            ang = np.sort(rng.uniform(0, 2 * np.pi, n))
+            rad = 1 + rng.random(n) * 0.3
+            pts = np.column_stack([rad * np.cos(ang), rad * np.sin(ang)])
+        elif trial % 3 == 2:
+            # crossing pair buried late in the polyline
+            pts[-3:] = [[0., 0.], [2., 2.], [0., 2.]]
+            pts[-1] = [2., 0.]
+        for closed in (True, False):
+            # budget 8 pairs/chunk -> chunk size 1 for these m: worst case
+            assert sp._self_intersects(pts, closed, chunk_budget=8) == \
+                reference(pts, closed), f"trial {trial} closed={closed}"
+
+
+def test_self_intersects_late_chunk_and_closed_adjacency():
+    """Deterministic multi-chunk cases: (a) a crossing whose lower segment
+    index falls in a later chunk than the budget allows in one block;
+    (b) a clean closed loop whose first/last segments share only the
+    closing vertex (must NOT be flagged); (c) a closed loop where the
+    closing segment crosses an early segment (must be flagged)."""
+    from airmesh import spline as sp
+
+    # (a) long clean chain, then a bowtie at the very end: (40,0)->(42,2)
+    # crosses (40,2)->(42,0) two segments later (non-adjacent pair)
+    pts = [[float(i), 3.0] for i in range(40)]
+    pts += [[40., 0.], [42., 2.], [40., 2.], [42., 0.]]
+    poly = np.array(pts)
+    assert sp._self_intersects(poly, False, chunk_budget=16)
+    assert sp._self_intersects(poly, True, chunk_budget=16)
+
+    # (b) clean closed square-ish loop: first/last adjacency is innocent
+    loop = np.array([[0., 0.], [1., 0.], [1., 1.], [0., 1.]])
+    assert not sp._self_intersects(loop, True, chunk_budget=4)
+    assert not sp._self_intersects(loop, False, chunk_budget=4)
+
+    # (c) closing segment runs back across the first segment
+    bad = np.array([[0., 0.], [2., 0.], [2., 1.], [1., -1.]])
+    assert sp._self_intersects(bad, True, chunk_budget=4)
+
+
 def test_outline_defaults_to_origin_and_unit_chord(tmp_path):
     f = _wing(tmp_path / "wing.txt")
     pts = placement_preview.outline_points(f)

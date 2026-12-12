@@ -90,26 +90,71 @@ def _segments_cross(p1, p2, p3, p4, eps: float) -> bool:
     return False
 
 
-def _self_intersects(pts: np.ndarray, closed: bool) -> bool:
-    """Segment-by-segment simplicity check (not a bounding-box proxy)."""
+def _self_intersects(pts: np.ndarray, closed: bool,
+                     chunk_budget: int = 2_000_000) -> bool:
+    """Segment-by-segment simplicity check (not a bounding-box proxy).
+
+    Vectorized form of the pairwise ``_segments_cross`` test: identical
+    semantics (strict crossing plus collinear-touch cases, same eps), but
+    segment pairs are evaluated with numpy broadcasting in chunks instead
+    of a Python double loop — an 800-point outline is ~325k pairs, which
+    took seconds in pure Python on every live preview. Adjacent segments
+    (sharing a vertex) and, when closed, the first/last pair are excluded
+    exactly as before.
+    """
     n = len(pts)
     if n < 4:
         return False
     scale = _chord(pts)
     eps = 1e-12 * max(scale * scale, 1e-30)
-    segs = [(pts[i], pts[i + 1]) for i in range(n - 1)]
+    a = pts[:-1]
+    b = pts[1:]
     if closed:
-        segs.append((pts[-1], pts[0]))
-    m = len(segs)
-    for i in range(m):
-        a, b = segs[i]
-        # skip the segment itself and the one immediately after it (shared vertex)
-        for j in range(i + 2, m):
-            if closed and i == 0 and j == m - 1:
-                continue                       # shared vertex only when closed
-            c, d = segs[j]
-            if _segments_cross(a, b, c, d, eps):
-                return True
+        a = np.vstack([a, pts[-1:]])
+        b = np.vstack([b, pts[:1]])
+    m = len(a)
+    ab = b - a
+    # Chunk over i so the (chunk, m) temporaries stay bounded for large m.
+    # chunk_budget (segment pairs per chunk) is injectable so tests can force
+    # the multi-chunk paths without huge inputs.
+    chunk = max(1, int(chunk_budget // max(m, 1)))
+    for s in range(0, m, chunk):
+        e = min(m, s + chunk)
+        ai, bi, abi = a[s:e, None, :], b[s:e, None, :], ab[s:e, None, :]
+        c, d = a[None, :, :], b[None, :, :]
+        cd = d - c
+        # Orientations: d1 = cross(c,d,a) etc. — same signs as _segments_cross.
+        d1 = cd[..., 0] * (ai[..., 1] - c[..., 1]) - cd[..., 1] * (ai[..., 0] - c[..., 0])
+        d2 = cd[..., 0] * (bi[..., 1] - c[..., 1]) - cd[..., 1] * (bi[..., 0] - c[..., 0])
+        d3 = abi[..., 0] * (c[..., 1] - ai[..., 1]) - abi[..., 1] * (c[..., 0] - ai[..., 0])
+        d4 = abi[..., 0] * (d[..., 1] - ai[..., 1]) - abi[..., 1] * (d[..., 0] - ai[..., 0])
+        proper = (((d1 > eps) & (d2 < -eps)) | ((d1 < -eps) & (d2 > eps))) & \
+                 (((d3 > eps) & (d4 < -eps)) | ((d3 < -eps) & (d4 > eps)))
+
+        def _on(p, lo, hi):  # p collinear with segment lo-hi: inside its box?
+            return ((np.minimum(lo[..., 0], hi[..., 0]) - eps <= p[..., 0]) &
+                    (p[..., 0] <= np.maximum(lo[..., 0], hi[..., 0]) + eps) &
+                    (np.minimum(lo[..., 1], hi[..., 1]) - eps <= p[..., 1]) &
+                    (p[..., 1] <= np.maximum(lo[..., 1], hi[..., 1]) + eps))
+
+        touch = ((np.abs(d1) <= eps) & _on(ai, c, d)) | \
+                ((np.abs(d2) <= eps) & _on(bi, c, d)) | \
+                ((np.abs(d3) <= eps) & _on(c, ai, bi)) | \
+                ((np.abs(d4) <= eps) & _on(d, ai, bi))
+        hit = proper | touch
+        ii = np.arange(s, e)[:, None]
+        jj = np.arange(m)[None, :]
+        # Exclude self, the following segment (shared vertex), and — when
+        # closed — the (first, last) pair which also shares a vertex.
+        excl = (jj == ii) | (jj == ii + 1)
+        if closed:
+            excl |= (ii == 0) & (jj == m - 1)
+        # Only j > i matters beyond the exclusions; j < i-1 duplicates pairs
+        # already covered when their turn as i comes, but `hit` is symmetric,
+        # so restricting to j > i loses nothing.
+        excl |= jj <= ii
+        if np.any(hit & ~excl):
+            return True
     return False
 
 
