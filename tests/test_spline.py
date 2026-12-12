@@ -179,6 +179,27 @@ def test_n_smaller_than_knots_is_refused():
         spline.resample(raw, n=10)
 
 
+def test_output_over_the_validation_budget_is_refused():
+    """An outline larger than the checks can certify must not be returned.
+
+    The old code silently skipped the fold/deviation checks above 4001/5000
+    points and handed back an unvalidated outline; now it fails closed.
+    """
+    raw = _section(30)
+    with pytest.raises(ValueError, match="4001") as ei:
+        spline.resample(raw, n=4002)
+    assert "5000" in str(ei.value)                 # both thresholds documented
+    with pytest.raises(ValueError, match="validation budget"):
+        spline.resample(raw, samples_per_edge=200)  # ~29 * 200 >> budget
+
+
+def test_a_budget_sized_outline_still_validates():
+    raw = _section(30)
+    out = spline.resample(raw, n=3900)             # under the 4001-point budget
+    assert len(out) <= spline.MAX_SELF_INTERSECT_POINTS
+    assert not _self_intersects(out[:-1])
+
+
 # --------------------------------------------------------------------------
 # (d) open contour -> exactly one straight bridge
 # --------------------------------------------------------------------------

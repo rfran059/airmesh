@@ -1,3 +1,9 @@
+> **HISTORICAL / SUPERSEDED.** This plan is kept for the design record only.
+> It describes modules and behaviours that are **not** in the shipped code
+> (it names `cgrid_stack` / `cgrid_channels`, which do not exist in
+> `airmesh/`). Do not treat any claim here as current — read the code and the
+> README for the actual contract.
+
 # Channel blocking for overlapping flaps — design (next step)
 
 Status: **superseded** by [shared structured stack](2026-12-02-shared-structured-stack.md).

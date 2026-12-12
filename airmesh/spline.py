@@ -359,6 +359,25 @@ def _check_simple_input(pts: np.ndarray, closed: bool) -> None:
 # --------------------------------------------------------------------------
 # public API
 # --------------------------------------------------------------------------
+# Validation budgets.  Both outline checks (self-intersection and deviation from
+# the input polyline) are O(n^2-ish) Python loops, so the contract is: refuse to
+# produce more points than the checks can certify, rather than returning an
+# unchecked outline.  A caller that needs more must validate it itself.
+MAX_SELF_INTERSECT_POINTS = 4001   # self-intersection budget
+MAX_DEVIATION_POINTS = 5000        # chord-deviation budget (closed outlines)
+
+
+def _check_output_budget(planned: int) -> None:
+    """Reject an output larger than the outline validation can certify."""
+    if planned > MAX_SELF_INTERSECT_POINTS:
+        raise ValueError(
+            f"requested {planned} output points exceeds the outline validation "
+            f"budget of {MAX_SELF_INTERSECT_POINTS} points (self-intersection "
+            f"check) / {MAX_DEVIATION_POINTS} points (deviation check); the "
+            "spline will not return an outline it cannot validate — lower n or "
+            "samples_per_edge")
+
+
 def resample(contour, n: int | None = None, samples_per_edge: int = 1,
              closed: bool | None = None) -> np.ndarray:
     """Return a smooth outline through every input point.
@@ -482,6 +501,11 @@ def resample(contour, n: int | None = None, samples_per_edge: int = 1,
         per_surface = [a + b for a, b in zip(per_surface, np.split(counts, split))]
     # If n is None, use the leading-edge distribution computed above.
 
+    # Refuse before allocating: an outline larger than the validation budget would
+    # otherwise be returned having silently skipped its fold/deviation checks.
+    planned = int(sum(int(c.sum()) for c in per_surface)) + (1 if closed else 2)
+    _check_output_budget(planned)
+
     pieces: list[np.ndarray] = []
     for k, (spline, tk, sp) in enumerate(surfaces):
         piece = _sample_surface(spline, tk, per_surface[k], exact=sp)
@@ -502,12 +526,12 @@ def resample(contour, n: int | None = None, samples_per_edge: int = 1,
     # unlucky overshoot, must fail loudly here instead of producing a mesh.
     # The repeated endpoint is implicit (closed=True adds the closing segment),
     # which for an open input is exactly the bridge.
-    if len(out) <= 4001 and _self_intersects(out[:-1], True):
+    if len(out) <= MAX_SELF_INTERSECT_POINTS and _self_intersects(out[:-1], True):
         raise ValueError(
             "spline outline self-intersects; the input is too irregular for a "
             "per-surface arclength cubic (try more, or better distributed, "
             "points)")
-    if closed and len(out) <= 5000:
+    if closed and len(out) <= MAX_DEVIATION_POINTS:
         dev = _max_deviation(out, pts)
         if dev > 0.01 * _chord(pts):
             raise ValueError(

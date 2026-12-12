@@ -1,3 +1,9 @@
+> **HISTORICAL / SUPERSEDED.** This plan is kept for the design record only.
+> It describes modules and behaviours that are **not** in the shipped code
+> (it names `cgrid_stack` / `cgrid_channels`, which do not exist in
+> `airmesh/`). Do not treat any claim here as current — read the code and the
+> README for the actual contract.
+
 # Structured core for multi-element stacks — design and final build
 
 Status: **shipped** as `airmesh/cgrid_stack.py` (five blocks: one slot + four far-field).

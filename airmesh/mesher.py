@@ -583,7 +583,12 @@ def inspect(msh_path: str | Path) -> dict:
                 counts[et] += len(tags)
         m = quality.from_gmsh(gmsh, 2)
         node_tags, _, _ = gmsh.model.mesh.getNodes()
+        # Cell counts are reported per element type *and* as a total so a caller
+        # (the script worker) can cross-check the quality scorer against the file
+        # it just wrote instead of trusting an empty metrics dict.
         return {"zones": zones, "triangles": counts[2], "quads": counts[3],
+                "cells": counts[2] + counts[3],
+                "element_counts": {"triangle": counts[2], "quad": counts[3]},
                 "nodes": int(len(node_tags)), **{k: v for k, v in m.items()
                                                  if k not in ("quads", "tris", "cells", "nodes")}}
     finally:

@@ -1,6 +1,7 @@
 """The core aspect cap: a pinched column is widened, and the pinned nodes do not move."""
 
 import numpy as np
+import pytest
 
 from airmesh import cgrid_aspect, quality
 
@@ -41,3 +42,56 @@ def test_apply_to_grid_leaves_a_conforming_mesh_untouched_when_it_already_passes
     out, info = cgrid_aspect.apply_to_grid(xy, quads, len(quads), (0., 0., 4., 4.), 8.0)
     assert out.shape == xy.shape
     assert quality.quad_aspect(out, quads).max() <= 8.0 + 1e-6
+
+
+class _FakeMesh:
+    """The two gmsh calls ``quality.from_gmsh`` makes, nothing more."""
+
+    def __init__(self, etypes, enodes, node_tags):
+        self._etypes = etypes
+        self._enodes = enodes
+        self._tags = node_tags
+
+    def getElements(self, dim=2):
+        return self._etypes, None, self._enodes
+
+    def getNodes(self):
+        xyz = [float(t) for t in self._tags] * 3
+        return self._tags, xyz, None
+
+
+class _FakeModel:
+    def __init__(self, mesh):
+        self.mesh = mesh
+
+
+class _FakeGmsh:
+    def __init__(self, mesh):
+        self.model = _FakeModel(mesh)
+
+
+def test_from_gmsh_refuses_a_block_with_unknown_node_tags():
+    """Fail closed: a tag that getNodes() never returned must raise, not skip.
+
+    The old code swallowed the KeyError and scored only the blocks it could
+    index, which reports a clean quality for a mesh it never fully saw.
+    """
+    import pytest
+
+    # a quad block referencing node 99 that getNodes() does not list
+    quads = np.array([[0, 1, 2, 99]], dtype=np.int64)
+    fake = _FakeGmsh(_FakeMesh([3], [quads.ravel()], [0, 1, 2, 3]))
+    with pytest.raises(ValueError, match="absent from getNodes"):
+        quality.from_gmsh(fake, 2)
+
+
+def test_from_gmsh_scores_a_complete_block():
+    xy = np.array([[0., 0.], [1., 0.], [1., 1.], [0., 1.]])
+    quads = np.array([[0, 1, 2, 3]], dtype=np.int64)
+    xyz = np.column_stack([xy, np.zeros(len(xy))]).ravel()   # gmsh returns flat xyz
+    # getNodes returns (tags, flat xyz, None)
+    class Mesh(_FakeMesh):
+        def getNodes(self):
+            return (np.arange(4), xyz, None)
+    m = quality.from_gmsh(_FakeGmsh(Mesh([3], [quads.ravel()], np.arange(4))), 2)
+    assert m["quads"] == 1 and m["min_sj"] == pytest.approx(1.0)

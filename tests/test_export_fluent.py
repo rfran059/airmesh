@@ -48,6 +48,7 @@ def job(tmp_path, monkeypatch):
     done = runner.Job(id="fluentdone", kind="mesh", status="done")
     done.outdir, done.base = out, "wing"
     done.result = {"msh": str(msh)}
+    done.artifacts = {"msh": str(msh)}          # registry is the export source
     running = runner.Job(id="fluentrun", kind="mesh", status="running")
     running.outdir = out
     running.result = {"msh": str(msh)}
@@ -67,14 +68,17 @@ def test_export_writes_the_fluent_file_for_a_done_job(job):
     r = job.post("/api/export-fluent/fluentdone")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["artifact"] == "wing_fluent.msh"
+    assert body["artifact"].startswith("wing_fluent")
+    # registered copy is job-owned under .jobs/<jid>/; shared operator name beside it
     target = job.msh.with_name("wing_fluent.msh")
     assert target.is_file()
     text = target.read_text(encoding="ascii")
     assert text.startswith('(0 "airmesh')
     assert "(45 (2 fluid fluid)())" in text
     assert body["cached"] is False
-    assert runner.JOBS["fluentdone"].result["fluent_msh"] == str(target)
+    owned = Path(runner.JOBS["fluentdone"].result["fluent_msh"])
+    assert owned.is_relative_to(job.msh.parent / ".jobs" / "fluentdone")
+    assert owned.is_file() and owned.read_bytes() == target.read_bytes()
     again = job.post("/api/export-fluent/fluentdone").json()
     assert again["cached"] is True
 

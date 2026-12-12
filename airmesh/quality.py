@@ -207,14 +207,27 @@ def from_gmsh(gmsh, dim: int = 2) -> dict:
     quads = np.zeros((0, 4), dtype=int)
     tris = np.zeros((0, 3), dtype=int)
     for et, nd in zip(types, nodes):
-        try:
-            idx = np.array([index[int(t)] for t in nd], dtype=int)
-        except KeyError:                                  # ghost/high-order nodes
-            continue
+        # Fail closed: a node tag that getNodes() never returned means the report
+        # would silently score a subset of the mesh (or an empty one) and report a
+        # passing grade for cells it never saw.  Refuse the whole model instead.
+        missing = [int(t) for t in nd if int(t) not in index]
+        if missing:
+            raise ValueError(
+                f"gmsh model has {len(missing)} node tag(s) for element type {et} "
+                f"absent from getNodes() (first: {missing[0]}); cannot score the "
+                "mesh without every node — refusing to report a partial quality")
+        idx = np.array([index[int(t)] for t in nd], dtype=int)
         if et == 3:
             quads = idx.reshape(-1, 4)
         elif et == 2:
             tris = idx.reshape(-1, 3)
+        elif len(nd):
+            # Unsupported 2D element block (e.g. quadratic types 8/9/10): scoring
+            # only the supported subset and reporting a consistent total for it
+            # would certify a mesh never fully measured. Refuse, fail closed.
+            raise ValueError(
+                f"gmsh model contains element block of unsupported type {et} "
+                f"at dim={dim}; refusing a partial quality report")
     return metrics(coords, quads, tris)
 
 

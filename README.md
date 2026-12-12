@@ -11,11 +11,11 @@ named zones plus a regenerable script.
 | | |
 |---|---|
 | Python | 3.12 — `C:\Users\rbf70\AppData\Local\Programs\Python\Python312\python.exe` |
-| Packages | `gmsh` 4.15.2, `numpy`, `fastapi`, `uvicorn`, `matplotlib`, `pytest` |
+| Packages | `gmsh` 4.15.2, `numpy`, `fastapi`, `uvicorn`, `matplotlib`, `python-multipart`, `pytest` |
 | Fluent | not required to build meshes; exported `.msh` follows the Fluent binary/ASCII format spec (mixed quad/tri section) — Fluent import itself is **not yet verified**, see below |
 
 ```bash
-python -m pip install gmsh numpy scipy fastapi "uvicorn[standard]" matplotlib pytest
+python -m pip install gmsh numpy scipy fastapi "uvicorn[standard]" matplotlib python-multipart pytest
 ```
 
 ## Run
