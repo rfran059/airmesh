@@ -63,8 +63,7 @@ cells or changes the domain. The header's theme switch remembers light or dark m
 generation, **Open in Gmsh** opens that job's Gmsh-format export on the local desktop.
 
 Each run writes into the chosen folder (default `airmesh\output`), split by what the
-file is for, with renders kept out of the way in a `previews/` subfolder that keeps only
-the newest eight:
+file is for, with renders kept in a `previews/` subfolder:
 
 ```
 mesh/<base>.msh                MSH 2.2 ASCII · inlet outlet top bottom airfoil_N_wall fluid
@@ -189,11 +188,11 @@ grid leaves the nose and tail. The structured mode blends cosine spacing toward 
 Other topologies keep their original sampling.
 
 A run writes `<case>.msh` only: the Gmsh-format mesh in millimetres used for
-previews and Gmsh inspection. The Fluent copy is **opt-in** — press **Fluent .msh**
+previews and Gmsh inspection. The Fluent copy is **opt-in** — press **Export .msh**
 beside *Open in Gmsh* after a successful run and the app converts that job's mesh
 to native 2D Fluent format in metres (inlet/outlet velocity-inlet/pressure-outlet,
 top/bottom symmetry, each airfoil a wall). It never re-meshes, never writes a second
-copy of every run, and repeats only once the .msh changes.
+copy of every run, and repeats the conversion only once the .msh changes.
 
 Each element sizes its own inflation stack from its own chord Reynolds number, so a
 short flap is not forced to the main element's y⁺. At 30 m/s: 100 mm → Re 205,378,
@@ -331,9 +330,11 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 
 ## What is verified
 
-- 37 tests (`pytest`), including a real gmsh run that asserts **the first cell row is
-  dy₁ thick** (0.0105 mm measured against a 0.0105 mm y⁺=1 target) and that the exported
-  MSH re-opens with all seven zones.
+- 296 tests (`pytest -q -m "not slow"`), including a real gmsh run that asserts
+  **the first cell row is dy₁ thick** (0.0105 mm measured against a 0.0105 mm y⁺=1
+  target) and that the exported MSH re-opens with all seven zones, plus the
+  publication-hardening regressions (descriptor-bound downloads/conversions,
+  journaled rollback, migration provenance).
 - C-grid geometry, checked on the exported file: cell areas sum to the domain area minus
   the airfoil to 1e-9, every edge is shared by one or two cells and the single-sided set
   equals the declared zones exactly, no triangle touches either cusp, and the fan ring counts
@@ -346,7 +347,7 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
   inverted and tip sj 0.365–0.375 at the default 16 sectors.
   Browser end-to-end: upload → C-grid + quad core → 10 230 cells, 7 zones, gates pass, both
   previews rendered.
-- Parametric sweep: 3 AoA cases → 3 folders + `sweep_manifest.csv`, C-grid topology
+- Parametric sweep: 3 AoA cases → 3 folders + `<base>_manifest.csv`, C-grid topology
   carried through every case.
 - **Not verified: Fluent import.** `fluent 2ddp -g -t1` answers `Error: Null Domain
   Pointer` for the C-grid export, for the older quad meshes, and for a minimal textbook
@@ -379,16 +380,33 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 
 ```
 airmesh.py                    entry point (host/port/browser)
-airmesh/api.py            FastAPI: upload, sizing, mesh, batch, jobs, preview, fs
-airmesh/io_airfoil.py     parse / normalise / resample contours
-airmesh/placement.py      element transforms (chord, AoA, offsets, TE treatment)
-airmesh/sizing.py         y⁺ ↔ first layer, growth, totals
-airmesh/mesher.py         gmsh model, BL field, topologies, MSH export
-airmesh/quality.py        signed Jacobian + gates
-airmesh/topology.py       quad/tri/structured strategies
-airmesh/export_msh.py     MSH 2.2 writer/reader
-airmesh/runner.py         job manager: params → script → subprocess → results
-airmesh/preview.py        crop/overview rendering
-static/                   single-page UI (no build step)
-tests/                    pytest suite (unit + one real gmsh integration test)
+airmesh/api.py                FastAPI: upload, sizing, mesh, batch, jobs, preview, fs,
+                              downloads + on-demand Fluent export (registry-authorized)
+airmesh/output.py             output plans, publication primitives, journals, locks,
+                              descriptor-bound identity helpers, shared conventions
+airmesh/runner.py             job manager: params → script → subprocess → journaled
+                              publication → results; legacy history migration
+airmesh/io_airfoil.py         parse / normalise / resample contours
+airmesh/placement.py          element transforms (chord, AoA, offsets, TE treatment)
+airmesh/placement_preview.py  placement SVG + outline/camber reference geometry
+airmesh/sizing.py             y⁺ ↔ first layer, growth, totals
+airmesh/sizefield.py          background size field for previews
+airmesh/spline.py             smooth-outline interpolation (arclength cubic)
+airmesh/thin_airfoil.py       thin-airfoil outline lift estimate
+airmesh/mesher.py             gmsh model, BL field, topologies, MSH export
+airmesh/cgrid*.py             C-grid blocks, relaxation, aspect cap
+airmesh/block_tfi.py          transfinite block interpolation
+airmesh/channel_size.py       inter-element channel size field
+airmesh/quality.py            signed Jacobian + gates
+airmesh/topology.py           quad/tri/structured strategies
+airmesh/export_msh.py         MSH 2.2 writer/reader
+airmesh/export_fluent.py      native Fluent MSH writer
+airmesh/fluent_cli.py         subprocess converter for Fluent export
+airmesh/gmsh_open.py          Open-in-Gmsh desktop launch
+airmesh/script_emit.py        regenerable case script emission
+airmesh/preview.py            crop/overview rendering
+airmesh/preview_cli.py        preview subprocess entry
+airmesh/processes.py          subprocess/headless helpers
+static/                       single-page UI (no build step)
+tests/                        pytest suite (unit + gmsh integration + hardening)
 ```
