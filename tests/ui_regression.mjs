@@ -407,6 +407,65 @@ check("1050x1100 (boundary): placement sticky, abuts status, >=240px strip",
   boundary.vh - boundary.placeBottom >= 240,
   JSON.stringify(boundary));
 
+// ------------------------------------------------- mesh buttons beside the status
+// The five mesh actions sit in the statusline, right of the status message,
+// at metric-bubble size (same height as .metrics pills, pill radius).
+for (const [w, h] of [[1920, 1080], [1050, 1200]]) {
+  await page.setViewportSize({ width: w, height: h });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const btns = await page.evaluate(() => {
+    const msg = document.querySelector("#statusMsg").getBoundingClientRect();
+    const bubble = document.querySelector("#metrics div")?.getBoundingClientRect();
+    const list = [...document.querySelectorAll(".statusactions button")].map((b) => {
+      const r = b.getBoundingClientRect();
+      return { id: b.id, left: Math.round(r.left), right: Math.round(r.right),
+        top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height),
+        radius: getComputedStyle(b).borderTopLeftRadius };
+    });
+    const card = document.querySelector(".statuscard").getBoundingClientRect();
+    return { msgRight: Math.round(msg.right), msgTop: Math.round(msg.top),
+      bubbleH: bubble ? Math.round(bubble.height) : null, list,
+      cardLeft: Math.round(card.left), cardRight: Math.round(card.right),
+      docOverflow: document.documentElement.scrollWidth > window.innerWidth };
+  });
+  check(`${w}px: mesh buttons right of status message, same row`,
+    btns.list.length === 5 &&
+    btns.list.every((b) => b.left >= btns.msgRight - 2 && Math.abs(b.top - btns.msgTop) <= 14),
+    JSON.stringify(btns.list.map((b) => b.id + "@" + b.left)));
+  check(`${w}px: mesh buttons bubble-sized (height ~= metrics bubble, pill radius)`,
+    !!btns.bubbleH && btns.list.every((b) => Math.abs(b.h - btns.bubbleH) <= 4 && b.radius === "999px"),
+    `btnH=${btns.list[0]?.h} bubbleH=${btns.bubbleH} radius=${btns.list[0]?.radius}`);
+  check(`${w}px: button row inside card, no horizontal overflow`,
+    btns.list.every((b) => b.left >= btns.cardLeft && b.right <= btns.cardRight) && !btns.docOverflow,
+    `card ${btns.cardLeft}..${btns.cardRight} overflow=${btns.docOverflow}`);
+}
+
+// Constrained widths: the pill group wraps inside the statusline instead of
+// overflowing — every action stays fully visible within the card.
+for (const [w, h] of [[640, 900], [480, 800]]) {
+  await page.setViewportSize({ width: w, height: h });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const narrow = await page.evaluate(() => {
+    const card = document.querySelector(".statuscard").getBoundingClientRect();
+    const list = [...document.querySelectorAll(".statusactions button")].map((b) => {
+      const r = b.getBoundingClientRect();
+      return { id: b.id, left: Math.round(r.left), right: Math.round(r.right),
+        top: Math.round(r.top), h: Math.round(r.height), w: Math.round(r.width) };
+    });
+    return { cardLeft: Math.round(card.left), cardRight: Math.round(card.right),
+      msgW: Math.round(document.querySelector("#statusMsg").getBoundingClientRect().width),
+      docOverflow: document.documentElement.scrollWidth > window.innerWidth, list };
+  });
+  check(`${w}px: all five pills fully contained in card (wrap fallback)`,
+    narrow.list.length === 5 &&
+    narrow.list.every((b) => b.left >= narrow.cardLeft && b.right <= narrow.cardRight && b.w > 0 && b.h > 0),
+    JSON.stringify(narrow.list.map((b) => `${b.id}:${b.left}..${b.right}`)));
+  check(`${w}px: no document overflow at constrained width`, !narrow.docOverflow,
+    `overflow=${narrow.docOverflow} msgW=${narrow.msgW}`);
+}
+
 // the one intentional 404 (missing-overview stub) logs a resource error;
 // everything else must be clean
 const realErrors = consoleErrors.filter((e) => !e.includes("404"));

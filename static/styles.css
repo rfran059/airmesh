@@ -193,7 +193,7 @@ canvas{width:100%;display:block;background:var(--panel2);border:1px solid var(--
 /* ---------------------------------------------------------------- run card */
 .statusline{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted);
   min-width:0}
-.statusline #statusMsg{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.statusline #statusMsg{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .badge{font-size:12px;line-height:1;letter-spacing:0;border-radius:999px;
   padding:4px 8px;border:1px solid var(--line);color:var(--muted);flex:none}
 .badge.running{color:var(--accent);border-color:#28466b}
@@ -204,8 +204,15 @@ canvas{width:100%;display:block;background:var(--panel2);border:1px solid var(--
 #progress{height:100%;width:0;background:var(--accent);border-radius:2px;
   transition:width .2s ease}
 .actions{display:flex;gap:8px;flex-wrap:wrap}
-.statusactions{margin:0 0 16px}
-.statusactions button{flex:1 1 auto;min-width:112px}
+/* Mesh actions live in the statusline, right of the status message, sized
+   as metric bubbles (same 26px pill geometry as .metrics) instead of a
+   full-width button row. The group may shrink (min-width:0) and wrap its
+   pills onto extra rows at constrained widths — buttons stay bubble-sized
+   and fully inside the card at every width. */
+.statusactions{margin-left:auto;min-width:0;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.statusactions button{border-radius:999px;padding:3px 12px;height:auto;min-height:26px;
+  font-size:12px;line-height:1.3;flex:none}
+.statusactions button.primary{font-weight:600}
 .hist{display:flex;gap:0;align-items:flex-end;height:24px;margin:0 0 8px}
 .hist:empty,.histlegend:empty{display:none}
 .hbar{height:100%;width:var(--w);min-width:2px;background:var(--c);border-radius:0}
@@ -327,9 +334,6 @@ figcaption{color:var(--muted);font-size:12px;margin-top:8px;font-family:var(--mo
   .preview-tools .ghost{width:100%}
   .fieldrow{grid-template-columns:minmax(0,1fr)}
   .fieldrow .help.right{text-align:left;margin:0}
-  .statusactions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-  .statusactions button{min-width:0;width:100%}
-  .statusactions #run{grid-column:1 / -1}
   .grid4{grid-template-columns:repeat(2,minmax(0,1fr))}
   .readout{grid-template-columns:minmax(0,1fr)}
   .file{flex-direction:column;gap:4px}
