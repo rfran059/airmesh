@@ -6,6 +6,8 @@ mesh/
 fluent/
 runs/
 logs/
+.jobs/
+previews/
 target/
 row_layout.png
 *.msh
