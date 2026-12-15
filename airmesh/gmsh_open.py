@@ -21,8 +21,35 @@ from pathlib import Path
 MIN_INTERVAL_S = 2.0
 
 
+def _is_executable(path: Path) -> bool:
+    """Executable test for the local native candidate (separable for tests:
+    patching os.access globally would also break shutil.which)."""
+    return os.access(path, os.X_OK)
+
+
+def _local_native_gmsh() -> Path | None:
+    """Project-local native executable (r91/r93): ``gmsh/gmsh.exe`` on
+    Windows, ``gmsh/gmsh`` elsewhere. POSIX requires the execute bit
+    (os.access X_OK) — a plain regular file must not shadow a working
+    executable on PATH and make the GUI launch fail. On Windows os.access
+    X_OK is satisfied by an existing file."""
+    root = Path(__file__).resolve().parent.parent
+    exe = root / "gmsh" / ("gmsh.exe" if os.name == "nt" else "gmsh")
+    try:
+        if not exe.is_file():
+            return None
+        if not _is_executable(exe):
+            return None
+    except OSError:
+        return None
+    return exe
+
+
 def find_native_gmsh() -> str | None:
     """Return a real gmsh executable, ignoring Python console-script shims."""
+    local_exe = _local_native_gmsh()
+    if local_exe is not None:
+        return str(local_exe.resolve())
     names = ("gmsh.exe",) if os.name == "nt" else ("gmsh",)
     for name in names:
         found = shutil.which(name)

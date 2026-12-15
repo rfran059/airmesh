@@ -11,12 +11,46 @@ named zones plus a regenerable script.
 | | |
 |---|---|
 | Python | 3.12 — `C:\Users\rbf70\AppData\Local\Programs\Python\Python312\python.exe` |
-| Packages | `gmsh` 4.15.2, `numpy`, `fastapi`, `uvicorn`, `matplotlib`, `python-multipart`, `pytest` |
+| Packages | `numpy`, `fastapi`, `uvicorn`, `matplotlib`, `python-multipart`, `pytest` — Gmsh is **not bundled**; see below |
 | Fluent | not required to build meshes; exported `.msh` follows the Fluent binary/ASCII format spec (mixed quad/tri section) — Fluent import itself is **not yet verified**, see below |
 
 ```bash
-python -m pip install gmsh numpy scipy fastapi "uvicorn[standard]" matplotlib python-multipart pytest
+python -m pip install numpy scipy fastapi "uvicorn[standard]" matplotlib python-multipart pytest
 ```
+
+### Gmsh is not bundled — place the Gmsh folder in the airmesh folder
+
+This repository does **not** come with Gmsh. Before meshing, put your Gmsh
+folder immediately inside the airmesh project folder, beside `airmesh.py`.
+The Python interface needs **both** `gmsh.py` and the native Gmsh shared
+library in that folder (`gmsh.py` loads the library from beside itself):
+
+```text
+airmesh/
+  airmesh.py
+  gmsh/
+    gmsh.py             # the Gmsh Python API module
+    gmsh-4.15.dll       # Windows native library (libgmsh.so.4.15 on Linux,
+                        # libgmsh.4.15.dylib on macOS) — required
+    ...                 # the rest of that Gmsh folder's files
+```
+
+On Windows, for example, copy `gmsh.py` from your Python
+`Lib\site-packages\` and `gmsh-4.15.dll` from the same Python install's
+`Lib\` folder (or from a Gmsh download that ships `gmsh.py` with its
+library). In other words, the final layout must contain
+`airmesh\gmsh\gmsh.py` and `airmesh\gmsh\gmsh-4.15.dll`. airmesh puts that
+project-local `gmsh` folder first on the module search path when it starts
+(both `--foreground` and detached), so a correctly placed folder works even
+when the `gmsh` Python package is not installed with pip; `/api/health`
+reports the selected module's version. If you use the pip alternative
+instead, install it into the same Python 3.12 interpreter that runs airmesh:
+
+```bash
+python -m pip install gmsh==4.15.2
+```
+
+If both are present, the project-local `gmsh` folder takes precedence.
 
 ## Run
 
@@ -27,6 +61,59 @@ python airmesh.py --port 9000          # or any port
 python airmesh.py --host 127.0.0.1     # loopback alias -> the usual 127.0.0.1
 python airmesh.py --no-browser         # don't open a window
 ```
+
+### If a worker start is unresolved
+
+If a thread cannot be started (or any exception escapes at the thread-launch
+boundary), the request returns HTTP **503** with `... start ambiguous`. An
+ambiguous launch is never rolled back. **A 503 alone is not the recovery
+trigger**: the dispatched worker may still be running and may settle before or
+after the response arrives. The trigger is the job's CURRENT marker —
+`/api/jobs/{id}` still shows `"start_unresolved": true`, whatever the
+reported `status` is. While the marker is set, new mesh/sweep requests are
+refused (the error names the blocking job id) and the authenticated shutdown
+endpoint refuses. When the job settles, completion clears the marker and
+everything resumes.
+
+If `/api/jobs/{id}` keeps showing `"start_unresolved": true`, recovery is an
+**operator-directed termination** of the server, not a coordinated shutdown:
+
+1. Recheck the marker itself (`GET /api/jobs/{id}`): only
+   `"start_unresolved": true` being FALSE or absent means resolved. Do NOT
+   infer resolution from `status` — the snapshot can report
+   `"status": "error"` together with `"start_unresolved": true` while the
+   worker is still finalizing (the marker clears at worker completion, not
+   when a terminal status is recorded).
+2. **Foreground instance:** stop it where you started it — press Ctrl-C in
+   that terminal or close the console window. Any live work is interrupted.
+3. **Detached instance:** the authenticated stop refuses while the job is
+   unresolved (by design). To end the server from the operating system you
+   must first establish the process identity independently:
+   - read the recorded pid in `runs/airmesh.pid` (and, if your launcher
+     records instance files under `runs/instances/`, match the recorded
+     `pid` / `token` fingerprint there too);
+   - confirm that pid's **command line** is this `airmesh.py` with
+     `--foreground` and the expected `--host`/`--port` — on Windows, e.g.
+     `powershell -Command "Get-CimInstance Win32_Process -Filter 'ProcessId=<pid>' | Select-Object -ExpandProperty CommandLine"`;
+   - confirm the same pid owns the listening port, e.g.
+     `Get-NetTCPConnection -LocalPort 8090 -State Listen | Select-Object OwningProcess`;
+   - a stale pid can be reused by another Python process, and a pid or image
+     name alone does not prove launch identity. If the command line and port
+     do not match the server you launched, **do not kill that process** —
+     find the server by its listening port instead;
+   - only after the identity is confirmed, terminate the verified process
+     (e.g. `taskkill /PID <pid> /T /F`, or Ctrl-C/close its console when it
+     runs in the foreground).
+   Note: the `--stop` command in the launcher shipped alongside this build
+   performs exactly this forced pid termination (it does not check worker
+   state). It is NOT a substitute for the identity checks above — before
+   using it, verify both the command line and listener ownership as
+   described. The authenticated launcher refuses to stop while the job is
+   unresolved.
+4. Expect any in-flight mesh or sweep to be interrupted and staged files on
+   disk to be incomplete. Launch airmesh again (the unresolved job lived only
+   in memory), then inspect the output folder for partial files before
+   re-running.
 
 Port **1** is deliberately not the default: Chromium refuses to navigate to it
 (`ERR_UNSAFE_PORT`), so the UI would not load in a browser even though the OS allows

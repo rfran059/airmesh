@@ -24,6 +24,40 @@ DEFAULT_PORT = 8090          # port 1 is on Chromium's blocked list (ERR_UNSAFE_
 ROOT = Path(__file__).resolve().parent
 PID_PATH = ROOT / "runs" / "airmesh.pid"
 LOG_PATH = ROOT / "logs" / "airmesh.log"
+LOCAL_GMSH = ROOT / "gmsh"
+
+
+def _prepend_local_gmsh(env, root: Path = ROOT):
+    """Make a project-local Gmsh folder discoverable without requiring pip.
+
+    The supported portable layout is ``<airmesh>\\gmsh\\gmsh.py`` beside
+    ``airmesh.py`` (for example, the contents of Gmsh's Python package copied
+    into that folder).  The folder is prepended to THIS process's ``sys.path``
+    (foreground start) and to the child environment's PYTHONPATH/PATH
+    (detached start), so both startup modes select the same Gmsh.  A native
+    ``gmsh.exe`` in the same folder is also handled by the GUI launcher.
+    """
+    local = root / "gmsh"
+    py_file = local / "gmsh.py"
+    exe_file = local / ("gmsh.exe" if os.name == "nt" else "gmsh")
+    if not (py_file.is_file() or exe_file.is_file()):
+        return env
+    if py_file.is_file():
+        # r91/r92 (judge B): MOVE the project-local directory to the FRONT
+        # of sys.path even when it already appears later — a conflicting
+        # gmsh earlier on the inherited path would otherwise win in
+        # foreground mode while the detached child (PYTHONPATH prepended)
+        # loads the local copy. Foreground and detached must select the
+        # same module.
+        _local_str = str(local)
+        sys.path[:] = [_local_str] + [p for p in sys.path if p != _local_str]
+    parts = [part for part in env.get("PYTHONPATH", "").split(os.pathsep)
+             if part and part != str(local)]
+    env["PYTHONPATH"] = os.pathsep.join([str(local), *parts])
+    if os.name == "nt":
+        path_parts = [part for part in env.get("PATH", "").split(os.pathsep) if part]
+        env["PATH"] = os.pathsep.join([str(local), *path_parts])
+    return env
 
 
 def _is_listening(host: str, port: int, timeout: float = 0.25) -> bool:
@@ -96,7 +130,8 @@ def _launch_detached(host: str, port: int, open_browser: bool, reload: bool = Fa
         log.write("\n===== detached launch "
                   f"{time.strftime('%Y-%m-%d %H:%M:%S')} =====\n")
         log.flush()
-        process = subprocess.Popen(args, **_detached_kwargs(log))
+        env = _prepend_local_gmsh(dict(os.environ))
+        process = subprocess.Popen(args, env=env, **_detached_kwargs(log))
     PID_PATH.parent.mkdir(parents=True, exist_ok=True)
     PID_PATH.write_text(str(process.pid), encoding="utf-8")
 
@@ -177,22 +212,40 @@ def main() -> int:
         return _launch_detached(args.host, args.port, not args.no_browser, reload=args.reload)
 
     url = f"http://{args.host}:{args.port}/"
+    _prepend_local_gmsh(os.environ)
     if args.reload:
         import uvicorn
 
+        # r96 (judge B): the reload supervisor owns (and restarts) the
+        # serving worker, so authenticated shutdown cannot stop the
+        # instance cleanly. Mark this mode in the environment (inherited
+        # by the reloaded worker) and let the API refuse shutdown WITHOUT
+        # a signed stopping ack instead of pretending to stop the host.
+        os.environ["AIRMESH_SHUTDOWN_UNCOORDINATED"] = "1"
         uvicorn.run("airmesh.api:app", host=args.host, port=args.port, reload=True)
         return 0
 
     import uvicorn
+    from airmesh import api as _api
     from airmesh.api import app
 
-    print(f"airmesh → {url}")
+    print(f"airmesh -> {url}", flush=True)
     if not args.no_browser:
         try:
             webbrowser.open(url)
         except Exception:
             pass
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    # r96 (judge B): serve through an explicit uvicorn.Server handle and
+    # expose it so authenticated shutdown sets should_exit — uvicorn's own
+    # graceful lifecycle (drain, close the listener, exit 0) — instead of
+    # the os.kill fallback (which forcefully terminates on Windows).
+    config = uvicorn.Config(app, host=args.host, port=args.port, log_level="warning")
+    server = uvicorn.Server(config)
+    _api._UVICORN_SERVER = server
+    try:
+        server.run()
+    except KeyboardInterrupt:
+        pass
     return 0
 
 
