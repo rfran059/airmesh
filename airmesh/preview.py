@@ -19,7 +19,6 @@ BG = "#0f1115"
 FG = "#c9d1d9"
 WALL = "#ff7b72"
 CORE = "#58a6ff"
-INFL = "#3fb950"
 
 
 def _read(msh_path: str | Path):

@@ -10,11 +10,6 @@ import numpy as np
 
 from . import cgrid, cgrid_aspect, cgrid_relax, quality
 
-# The upper/wake block division. The curved rails carry any far-field layout, so this is
-# a fixed, measured-good split rather than a control the operator has to tune.
-_WAKE_SEAM = 0.6
-
-
 def _unit(v):
     return v / np.linalg.norm(v, axis=-1, keepdims=True)
 

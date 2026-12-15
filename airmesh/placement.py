@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from .io_airfoil import Airfoil, load, resample
+from .topology import MAX_ELEMENTS
 
 
 @dataclass
@@ -228,8 +229,8 @@ def prepare(spec: ElementSpec) -> Airfoil:
 
 def place(specs: list[ElementSpec], stack_aoa_deg: float = 0.0) -> list[np.ndarray]:
     """Return one (N, 2) array per element, in mm, in global coordinates."""
-    if not 1 <= len(specs) <= 5:
-        raise ValueError("airmesh supports 1-5 elements")
+    if not 1 <= len(specs) <= MAX_ELEMENTS:
+        raise ValueError(f"airmesh supports 1-{MAX_ELEMENTS} elements")
     foils = [prepare(s) for s in specs]
     main_chord = foils[0].chord
     main_pivot = np.array([specs[0].pivot_frac * main_chord, 0.0])

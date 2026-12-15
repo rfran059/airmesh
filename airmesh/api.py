@@ -5,7 +5,6 @@ from __future__ import annotations
 import hmac
 import ipaddress
 from collections import OrderedDict
-import json
 import os
 import re
 import shutil
@@ -27,6 +26,7 @@ from . import gmsh_open, io_airfoil as io
 from . import output as _output
 from . import runner, sizing, sizefield
 from .processes import headless_kwargs
+from .topology import MAX_ELEMENTS
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "static"
@@ -622,10 +622,6 @@ def _admit_work() -> _Admission:
     return _Admission()
 
 
-def _token_matches(token: str) -> bool:
-    return bool(INSTANCE_TOKEN) and hmac.compare_digest(token, INSTANCE_TOKEN)
-
-
 def _busy_jobs() -> list[str]:
     """Jobs that would make an immediate exit unsafe: admitted work, a live
     or UNRESOLVED worker (including terminal-but-still-persisting), or a
@@ -643,16 +639,6 @@ def _busy_jobs() -> list[str]:
     busy = [f"admitted work ({admitted} reservation(s) in flight)"] if admitted else []
     busy.extend(runner.busy_snapshot())
     return busy
-
-
-def _lock_held(lock) -> bool:
-    """True if another thread holds the lock (RLock has no locked())."""
-    if lock is None:
-        return False
-    if lock.acquire(blocking=False):
-        lock.release()
-        return False
-    return True
 
 
 def _signal_self(sig) -> None:
@@ -934,8 +920,8 @@ def _consume_nonce(nonce: str) -> bool:
 
 @app.post("/api/upload")
 async def upload(files: list[UploadFile] = File(...)) -> dict:
-    if not 1 <= len(files) <= 5:
-        raise HTTPException(400, "upload 1 to 5 coordinate files")
+    if not 1 <= len(files) <= MAX_ELEMENTS:
+        raise HTTPException(400, f"upload 1 to {MAX_ELEMENTS} coordinate files")
     batch = Path(tempfile.mkdtemp(dir=UPLOADS))
     out = []
     for f in files:

@@ -28,7 +28,6 @@ from pathlib import Path
 DEFAULT_HOST = "127.0.0.9"
 DEFAULT_PORT = 8090          # port 1 is on Chromium's blocked list (ERR_UNSAFE_PORT)
 ROOT = Path(__file__).resolve().parent
-LOCAL_GMSH = ROOT / "gmsh"
 
 
 def _prepend_local_gmsh(env, root: Path = ROOT):
@@ -74,15 +73,6 @@ def _is_listening(host: str, port: int, timeout: float = 0.25) -> bool:
             return True
     except OSError:
         return False
-
-
-def _wait_for_host(host: str, port: int, seconds: float = 15.0) -> bool:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if _is_listening(host, port, timeout=0.25):
-            return True
-        time.sleep(0.10)
-    return False
 
 
 def _detached_kwargs(log_handle) -> dict:
@@ -1316,9 +1306,6 @@ def _restrict_windows_acl(path: Path) -> None:
     _verify_windows_acl(path, require_owner=True)
 
 
-_RECORDS_DIR_FD_CACHE = {}
-
-
 def _open_records_dir(dirpath: Path):
     """Open the records directory descriptor-bound (POSIX): walk EVERY
     component from the anchor with O_DIRECTORY|O_NOFOLLOW dir_fd-relative
@@ -2212,7 +2199,11 @@ def _launch_locked(base_url, canon_host, port, open_browser, reload,
                 return 1
     elif _is_listening(canon_host, port):
         print(f"refusing to launch: {canon_host}:{port} is occupied by an "
-              f"unverified listener (no matching launch record)")
+              f"unverified listener (no matching launch record); another "
+              f"server (possibly an older airmesh host started outside the "
+              f"launcher) is using the port — stop it, or choose another "
+              f"--port; see README 'If a worker start is unresolved' for "
+              f"how to identify and terminate an old host safely")
         return 1
 
     exe = Path(sys.executable)
@@ -2388,15 +2379,6 @@ def _loopback_candidates(host: str, port: int):
     return [(_sock.AF_INET, (addr.compressed, port))]
 
 
-def _primary_candidate(host: str, port: int):
-    """The single concrete candidate for calibration/routing decisions.
-
-    localhost resolves to 127.0.0.1 (see _loopback_candidates); if even
-    that is unavailable the endpoint is inconclusive, never guessed."""
-    cands = _loopback_candidates(host, port)
-    return cands[0] if cands else None
-
-
 _DEAD_PORT_SIGNATURES: dict[tuple[int, str], str] = {}
 
 
@@ -2434,16 +2416,6 @@ def _dead_port_signature_addr(family: int, addr_text: str) -> str:
         sig = "unknown"
     _DEAD_PORT_SIGNATURES[key] = sig
     return sig
-
-
-def _dead_port_signature(host: str) -> str:
-    """Compatibility wrapper: a single signature only when EVERY candidate
-    for the host agrees; mixed/unknown calibration is "unknown"."""
-    cand = _primary_candidate(host, 0)
-    if cand is None:
-        return "unknown"
-    fam, sa = cand
-    return _dead_port_signature_addr(fam, sa[0])
 
 
 def _tcp_state_addr(family: int, sockaddr, timeout: float = 0.5) -> str:
@@ -3233,7 +3205,7 @@ def _stop_detached(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> int:
             _legacy_present = PID_PATH.is_file()
         except OSError as exc:
             # Stat denial is UNCERTAINTY, not absence: controlled refusal.
-            print(f"could not inspect the legacy pid file ({exc}); "
+            print(f"could not inspect the legacy launch record ({exc}); "
                   f"leaving {PID_PATH} untouched")
             return 1
         if _legacy_present:
@@ -3244,7 +3216,7 @@ def _stop_detached(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> int:
             # a stop for THIS endpoint with no modern record cannot
             # establish that a legacy instance stopped.
             print(f"no per-endpoint launch record exists for {host}:{port}; "
-                  f"a legacy pid file was found at {PID_PATH} and preserved "
+                  f"a legacy single-file launch record was found at {PID_PATH} and preserved "
                   f"(it authenticates nothing and was not signalled) — "
                   f"inspect or remove it manually")
             return 1
@@ -3262,7 +3234,7 @@ def _stop_detached(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> int:
         return 1
 
     if (_canonical_host(rec_host), rec_port) != (_canonical_host(host), port):
-        print(f"pid file records {rec_host}:{rec_port}, not {host}:{port}; "
+        print(f"launch record is for {rec_host}:{rec_port}, not {host}:{port}; "
               f"leaving the record untouched")
         return 1
 
@@ -3324,7 +3296,7 @@ def _stop_detached(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> int:
             print(_cerr)
             return 1
         if removed:
-            print("airmesh is not running (stale pid file removed)")
+            print("airmesh is not running (stale launch record removed)")
             return 0
         print("the launch record changed under us; a newer record survives")
         return 1

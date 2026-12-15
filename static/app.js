@@ -18,6 +18,8 @@ const TOPOLOGY_HELP = {
 const isCgridMode = (mode) => ["cgrid", "cgrid_quad", "cgrid_blocks"].includes(mode);
 const SPLINE_HELP = "0 samples the straight segments between file points. A positive value fits a smooth curve through the points, keeping the trailing-edge cusp. Even 1 can add wall stations near the nose; it does not mean the original count or exactly double. The station count is capped at 4× Surface pts per side.";
 
+/* Maximum number of airfoil elements accepted by the backend (/api/upload). */
+const MAX_ELEMENTS = 7;
 const state = { elements: [], job: null, poll: null, fsPath: null, lastRun: null,
   resultJobId: null, jobKind: null, running: false,
   baseDirty: false, selElement: 0, outline: null, previewSeq: 0, previewTimer: null,
@@ -88,8 +90,8 @@ drop.addEventListener("drop", (e) => upload(e.dataTransfer.files));
 async function upload(fileList) {
   const files = [...fileList];
   if (!files.length || state.uploading) return;
-  if (files.length + state.elements.length > 5) {
-    log("Only five airfoil elements can be loaded at once.");
+  if (files.length + state.elements.length > MAX_ELEMENTS) {
+    log(`At most ${MAX_ELEMENTS} airfoil elements can be loaded at once.`);
     return;
   }
   state.uploading = true;

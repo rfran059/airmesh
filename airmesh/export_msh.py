@@ -150,9 +150,3 @@ def verify(path: str | Path, expect=FAR_ZONES + ("fluid",)) -> dict:
             missing.append(z)
     return {"ok": not missing, "missing": missing, **info}
 
-
-def boundary_counts(path: str | Path) -> dict:
-    """Elements per 1D boundary zone — the acceptance check for named zones."""
-    info = read_msh22(path)
-    return {name: count for name, count in info["zones"].items()
-            if 1 in info["zone_dims"].get(name, set())}

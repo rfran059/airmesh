@@ -14,6 +14,7 @@ C-grid replaces it with a blocking that actually conforms.
 
 from __future__ import annotations
 
+MAX_ELEMENTS = 7
 CGRID_MODES = ("cgrid", "cgrid_quad", "cgrid_blocks")
 
 

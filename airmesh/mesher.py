@@ -21,7 +21,7 @@ import numpy as np
 from . import cgrid, cgrid_blocks, channel_size, export_fluent, export_msh, quality, topology
 
 TOPOLOGIES = topology.TOPOLOGIES
-DOMAINS = ("rect", "semicircle", "cdomain")
+DOMAINS = ("rect",)
 
 
 @dataclass
@@ -196,31 +196,6 @@ def _add_contour(geo, pts: np.ndarray, mode: str = "points",
     return lines, bl_lines
 
 
-def _wall_spacing_fields(gmsh, elements, per_element_curves, cells, max_size: float):
-    """One Threshold field per element, sized so the wall gets ~``cells`` nodes."""
-    fields = []
-    for pts, curves, n in zip(elements, per_element_curves, cells):
-        arclen = float(np.hypot(*np.diff(pts, axis=0).T).sum())
-        spacing = max(arclen / max(n, 8), 1e-6)
-        dist = gmsh.model.mesh.field.add("Distance")
-        gmsh.model.mesh.field.setNumbers(dist, "CurvesList", curves)
-        gmsh.model.mesh.field.setNumber(dist, "Sampling", 200)
-        thr = gmsh.model.mesh.field.add("Threshold")
-        gmsh.model.mesh.field.setNumber(thr, "InField", dist)
-        gmsh.model.mesh.field.setNumber(thr, "SizeMin", spacing)
-        gmsh.model.mesh.field.setNumber(thr, "SizeMax", max_size)
-        gmsh.model.mesh.field.setNumber(thr, "DistMin", 0.5 * spacing)
-        gmsh.model.mesh.field.setNumber(thr, "DistMax", 8.0 * spacing)
-        fields.append(thr)
-    if not fields:
-        return None
-    if len(fields) == 1:
-        return fields[0]
-    m = gmsh.model.mesh.field.add("Min")
-    gmsh.model.mesh.field.setNumbers(m, "FieldsList", fields)
-    return m
-
-
 def _rect_domain(geo, xmin, ymin, xmax, ymax):
     p1 = geo.addPoint(xmin, ymin, 0)
     p2 = geo.addPoint(xmax, ymin, 0)
@@ -280,8 +255,6 @@ def build(elements: list[np.ndarray], params: MeshParams,
         xmax, ymax = allp.max(axis=0)
 
         # ---- far field ---------------------------------------------------
-        if params.domain != "rect":
-            raise NotImplementedError(f"domain {params.domain!r} not implemented yet")
         box = (xmin - params.inlet_c * main_chord, ymin - params.bottom_c * main_chord,
                xmax + params.outlet_c * main_chord, ymax + params.top_c * main_chord)
         outer_loop, outer_groups = _rect_domain(geo, *box)
@@ -474,8 +447,8 @@ def _metrics(gmsh) -> dict:
 
 def _build_cgrid(elements, params, msh_path, fluent=False):
     topology.validate_element_count(params.topology, len(elements))
-    if not 1 <= len(elements) <= 5:
-        raise ValueError("C-grid requires 1 to 5 elements")
+    if not 1 <= len(elements) <= topology.MAX_ELEMENTS:
+        raise ValueError(f"C-grid requires 1 to {topology.MAX_ELEMENTS} elements")
     wall = elements[0]
     blocked = params.topology == "cgrid_blocks"
     main_chord = float(np.ptp(wall[:, 0]))

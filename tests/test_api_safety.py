@@ -213,16 +213,15 @@ def test_snapshot_is_a_plain_dict(client):
     assert r.status_code == 200 and r.json()["status"] == j.status
 
 
-def test_import_isolation_sentinel_history():
+def test_import_isolation_sentinel_history(tmp_path):
     """Fresh-subprocess proof: importing airmesh.api with a sentinel
     AIRMESH_HISTORY neither loads production jobs nor touches the
     production history file (collection-time behavior, not fixture time)."""
     import os
     import subprocess
     import sys
-    import tempfile
 
-    sentinel_dir = Path(tempfile.mkdtemp())
+    sentinel_dir = tmp_path
     sentinel = sentinel_dir / "jobs.json"
     sentinel.write_text("[]", encoding="utf-8")
     prod = Path(__file__).resolve().parents[1] / "runs" / "jobs.json"

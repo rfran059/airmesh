@@ -16,7 +16,6 @@ import sys
 import tempfile
 import threading
 import time
-import traceback
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -4713,7 +4712,6 @@ def _run_batch(job: Job, payload: dict) -> None:
             # job-owned immutable copy (registered), then the shared operator
             # name. A reused sweep folder can no longer rewrite an earlier
             # job's registered manifest or expose a partial file.
-            import tempfile as _tf
             stage_dir = _make_stage(job)   # same allocator+fallback as mesh jobs
             # r63 (judge A): primary-capturing boundary around the
             # ENTIRE staging body — a termination during manifest

@@ -1,9 +1,44 @@
 # airmesh
 
 Multi-element 2D airfoil mesher: **Gmsh 4.15 → Fluent MSH 2.2**, driven from a local
-browser UI. Upload 1–4 coordinate files, place the elements, set the boundary layer
-from y⁺ (or a first-layer height), pick a topology, and get a Fluent-ready mesh with
-named zones plus a regenerable script.
+browser UI. Upload 1–7 coordinate files (1–7 elements are supported), place the
+elements, set the boundary layer from y⁺ (or a first-layer height), pick a topology, and
+get a Fluent-ready mesh with named zones plus a regenerable script.
+
+
+## Quickstart (Windows)
+
+1. **Download the entire pack.** On GitHub choose **Code → Download ZIP** and extract
+   everything (or clone the repository). Keep `airmesh.py`, `airmesh.pyw`, `airmesh/`,
+   `static/` and the rest of the pack together in one folder — copying only `airmesh.py`
+   will not run.
+2. **Put Gmsh inside the airmesh folder.** Copy your Gmsh installation folder (the
+   folder containing `gmsh.py` and the native Gmsh library) into the airmesh folder
+   as `gmsh`, so the layout is:
+
+   ```text
+   airmesh/
+     airmesh.py
+     airmesh.pyw
+     gmsh/
+       gmsh.py             # Gmsh's Python API module
+       gmsh-4.15.dll       # native Gmsh library (Windows)
+       ...
+   ```
+
+   In other words, `airmesh\gmsh\gmsh.py` and `airmesh\gmsh\gmsh-4.15.dll` must exist.
+   (If you use the pip `gmsh` package instead, see [Requirements](#requirements).)
+3. **Double-click the Python script `airmesh.pyw`.** It starts airmesh without a
+   console window and opens `http://127.0.0.9:8090/` in your browser. If anything goes
+   wrong (for example the port is occupied or the Python packages are missing), a
+   message box explains what happened. From a terminal you can also run
+   `python airmesh.py`.
+
+On a fresh machine, install Python 3.12 and the packages once:
+
+```bash
+python -m pip install numpy scipy fastapi "uvicorn[standard]" matplotlib python-multipart pytest
+```
 
 
 ## Requirements
@@ -141,7 +176,7 @@ know nothing is serving that endpoint:
 
 ```bash
 python airmesh.py --clear-pending-record --host 127.0.0.9 --port 8090
-#   diagnostic only: prints the pending record and the exact command; modifies nothing
+#   reports the record path and the exact command; leaves the record unchanged
 python airmesh.py --clear-pending-record --host 127.0.0.9 --port 8090 --confirm
 #   clears the record ONLY when its state is "pending" AND the endpoint is
 #   affirmatively absent (connection refused); refused otherwise
@@ -153,7 +188,7 @@ above.
 
 ## Workflow
 
-1. **Coordinates** — drop 1–4 files (`.dat/.txt/.csv`; 2 or 3 columns, comma/space/tab,
+1. **Coordinates** — drop 1–7 files (`.dat/.txt/.csv`; 2 or 3 columns, comma/space/tab,
    any chord scale). Each file is normalised to unit chord (LE at 0,0, TE at 1,0), so a
    file in 0–100 units and one in 0–1 give identical geometry.
 2. **Elements** — main element + flap/slat: chord (mm), AoA, position, rotation centre
@@ -436,7 +471,7 @@ stay visible but disabled, with the reason in the tooltip, so the difference bet
 topologies is explained rather than hidden. Wall density comes from each element's
 **Surface pts** field, and the approximate size-map preview is not available for C-grid.
 
-1–5 elements are supported, each with its own layers and fan, joined to one
+1–7 elements are supported, each with its own layers and fan, joined to one
 shared core; five elements mesh in 1.7 s (tri core) / 2.2 s (quad core). Rectangular
 domains and a sharp, closed TE (included angle below 60°) are required. If the
 normal-offset layers fold, or two elements' outer blocks overlap, or the blocks reach the
@@ -449,7 +484,8 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 
 ## What is verified
 
-- 296 tests (`pytest -q -m "not slow"`), including a real gmsh run that asserts
+- 612 tests (`pytest -q`: 612 collected, 590 passed, 22 skipped on this Windows
+  Python 3.12 run), including a real gmsh run that asserts
   **the first cell row is dy₁ thick** (0.0105 mm measured against a 0.0105 mm y⁺=1
   target) and that the exported MSH re-opens with all seven zones, plus the
   publication-hardening regressions (descriptor-bound downloads/conversions,
@@ -491,9 +527,23 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
   at the tail is provided by C-grid's explicit wake patch rather than by a field option.
 - Worst-cell quality sits around 0.20–0.24 at a sharp trailing edge (99.9 % of quads are
   above 0.6) for the same reason.
-- The app accepts up to five elements in the non-mapped mesh modes. The mapped
-  structured mode accepts one airfoil only. Not every placement is meshable. 3D and solver
-  setup are out of scope.
+- Element limit is seven: upload, placement, and the browser UI accept up to seven elements
+  for every topology (they are topology-agnostic). `cgrid_blocks` (structured quad blocks)
+  mesh requests reject stacks with more than one element — that topology takes one
+  sharp-tailed airfoil. Seven-element meshing and export was verified end-to-end by a
+  four-topology matrix of real `/api/mesh` jobs on a seven-element synthetic stack
+  (NACA-like profiles, chords 100, 80, 55, 70, 90, 110, 65 mm, vertical offsets 2.2 chord
+  each, aoa 0): `cgrid` and `cgrid_quad` with default sizing; classic `quad` and classic
+  `tri` (`layered_core` off) with height-mode sizing (dy1 0.02 mm, 12 layers, growth 1.2).
+  All four jobs finished `done` (the enforced quality gates passed) and each reopened
+  MSH 2.2 had 118 boundary lines in every `airfoil_1_wall`..`airfoil_7_wall` zone plus a
+  non-empty 2D `fluid` zone. The browser harness uses its own synthetic seven-element
+  fixture and verifies only the UI default (`quad` + Geometry layers checked): it posts
+  `layered_core=true` and the completed job reports effective topology `cgrid_quad`
+  (positive `cgrid_core_quads` and wake rows/columns, seven wall zone names in job
+  metadata) without reading the MSH artifact. Classic `quad`/`tri` at the default y+1
+  16-layer sizing are not part of the verified matrix; not every placement is meshable.
+  3D and solver setup are out of scope.
 
 ## Layout
 

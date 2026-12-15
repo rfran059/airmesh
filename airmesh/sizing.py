@@ -149,14 +149,6 @@ def solve(
     )
 
 
-def check_clearance(total_mm: float, gap_mm: float, limit: float = 0.25) -> str | None:
-    """Warn when the inflation stack eats more than ``limit`` of the element gap."""
-    if gap_mm > 0 and total_mm > limit * gap_mm:
-        return (f"inflation thickness {total_mm:.2f} mm is {100 * total_mm / gap_mm:.0f}% "
-                f"of the {gap_mm:.2f} mm gap — layers may collide")
-    return None
-
-
 def solve_elements(flow: Flow, chords_mm: list[float], **kwargs) -> list[Sizing]:
     """Solve one inflation stack per element, each at its own chord Reynolds number.
 

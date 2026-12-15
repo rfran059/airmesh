@@ -18,7 +18,6 @@ from pathlib import Path
 import numpy as np
 
 _NUM = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
-_DELIMS = (",", ";", "\t", None)  # None = whitespace
 
 
 @dataclass

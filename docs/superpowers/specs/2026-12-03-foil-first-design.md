@@ -1,3 +1,0 @@
-# Airfoil-first mesh design
-
-Approved in chat: keep quad-dominant recombination but refine the shared inflation/core edges in the channel and follow the aft underside rather than a straight wake. Separately, replace the structured stack layout only when real near-field blocks work: build the gap between the two facing inflation arcs, wrap the two sections in local nose/surface/tail blocks, then connect to the outer boundary. Preserve wall-normal inflation heights and growth. Do not silently substitute the hybrid topology. For structured export, require exact seams, positive corners, and a maximum 8:1 core aspect excluding inflation. Reject field-only refinement as it cannot split a shared edge; reject using a direct ring-to-box map as a substitute for near-field blocks.
