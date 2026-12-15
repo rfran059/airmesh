@@ -104,12 +104,14 @@ If `/api/jobs/{id}` keeps showing `"start_unresolved": true`, recovery is an
    - only after the identity is confirmed, terminate the verified process
      (e.g. `taskkill /PID <pid> /T /F`, or Ctrl-C/close its console when it
      runs in the foreground).
-   Note: the `--stop` command in the launcher shipped alongside this build
-   performs exactly this forced pid termination (it does not check worker
-   state). It is NOT a substitute for the identity checks above — before
-   using it, verify both the command line and listener ownership as
-   described. The authenticated launcher refuses to stop while the job is
-   unresolved.
+   Note: the authenticated launcher's `airmesh.py --stop --host <h> --port <p>`
+   verifies the live instance's identity (challenge-response over the
+   per-launch token) and asks it to stop itself; it refuses while the job is
+   unresolved. Neither `--stop` nor `--clear-pending-record` is a substitute
+   for the identity checks above when a forced kill is actually required.
+   `--stop` also refuses (exit code 1) when no launch record exists but the
+   endpoint is not affirmatively absent — it never reports success for a
+   listener it could not authenticate.
 4. Expect any in-flight mesh or sweep to be interrupted and staged files on
    disk to be incomplete. Launch airmesh again (the unresolved job lived only
    in memory), then inspect the output folder for partial files before
@@ -118,6 +120,36 @@ If `/api/jobs/{id}` keeps showing `"start_unresolved": true`, recovery is an
 Port **1** is deliberately not the default: Chromium refuses to navigate to it
 (`ERR_UNSAFE_PORT`), so the UI would not load in a browser even though the OS allows
 the bind.
+
+### Stopping the detached host and orphaned launch records
+
+```bash
+python airmesh.py --stop --host 127.0.0.9 --port 8090   # authenticated stop
+```
+
+Each detached launch gets a per-endpoint launch record under
+`runs/instances/` and a per-launch token delivered to the server through the
+environment (`AIRMESH_INSTANCE_TOKEN`, never through the command line).
+`--stop` verifies the instance's identity before asking it to shut down
+gracefully, clears the record only when the instance is confirmably gone, and
+returns success (0) only on confirmed stop or an affirmatively absent
+endpoint.
+
+If a launcher crashed (or its child died before binding), an orphaned
+**pending** launch record can block relaunch. Recover explicitly, once you
+know nothing is serving that endpoint:
+
+```bash
+python airmesh.py --clear-pending-record --host 127.0.0.9 --port 8090
+#   diagnostic only: prints the pending record and the exact command; modifies nothing
+python airmesh.py --clear-pending-record --host 127.0.0.9 --port 8090 --confirm
+#   clears the record ONLY when its state is "pending" AND the endpoint is
+#   affirmatively absent (connection refused); refused otherwise
+```
+
+A record whose state is `running` is never cleared this way — stop that
+instance with `--stop` or follow the operator-directed termination steps
+above.
 
 ## Workflow
 
