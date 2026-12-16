@@ -963,6 +963,115 @@ def _mp_child_main(rec_path, result_q):
         result_q.put(removed)
 
 
+def test_restrict_windows_acl_scrubs_token_default_logon_sid(entry, tmp_path):
+    """A file created under Explorer's token carries the per-logon session
+    SID (S-1-5-5-0-<id>) as an EXPLICIT ACE from the token default DACL;
+    icacls /inheritance:r leaves it, so _restrict_windows_acl must remove it
+    before strict verification."""
+    if os.name != "nt":
+        pytest.skip("Windows ACL path")
+    import subprocess as _sp
+    rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
+    entry["_ensure_records_dir"](rec.parent)
+    leaf = rec.parent / ".tmp-logon-sid"
+    leaf.write_bytes(b"probe")
+    who = _sp.run(["whoami.exe", "/logonid"], capture_output=True, text=True)
+    logon = next((t for t in who.stdout.split() if t.startswith("S-1-5-5-0-")), "")
+    if not logon:
+        pytest.skip("whoami /logonid unavailable")
+    grant = _sp.run(["icacls", str(leaf), "/grant:r", f"*{logon}:F"],
+                    capture_output=True, text=True, timeout=60)
+    if grant.returncode != 0:
+        pytest.skip(f"icacls grant unavailable: {grant.stderr[:120]}")
+    assert logon in entry["_sddl_of"](leaf)
+    entry["_restrict_windows_acl"](leaf)
+    after = entry["_sddl_of"](leaf)
+    assert logon not in after, after
+    entry["_verify_windows_acl"](leaf, require_owner=True)
+    assert leaf.read_bytes() == b"probe"
+
+
+def test_restrict_windows_acl_scrubs_everyone_and_deny_ace(entry, tmp_path):
+    """Regression: an unexpected Everyone grant (serialized as the SDDL alias
+    WD) plus an unexpected deny ACE for the Users group are both removed by
+    _restrict_windows_acl, leaving a descriptor that verifies."""
+    if os.name != "nt":
+        pytest.skip("Windows ACL path")
+    import subprocess as _sp
+    rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
+    entry["_ensure_records_dir"](rec.parent)
+    leaf = rec.parent / ".tmp-acl-scrub-alias"
+    leaf.write_bytes(b"probe")
+    g1 = _sp.run(["icacls", str(leaf), "/grant:r", "*S-1-1-0:F"],
+                  capture_output=True, text=True, timeout=60)
+    if g1.returncode != 0:
+        pytest.skip(f"icacls grant unavailable: {g1.stderr[:120]}")
+    g2 = _sp.run(["icacls", str(leaf), "/deny", "*S-1-5-32-545:(W)"],
+                  capture_output=True, text=True, timeout=60)
+    if g2.returncode != 0:
+        pytest.skip(f"icacls deny unavailable: {g2.stderr[:120]}")
+    before = entry["_sddl_of"](leaf)
+    assert ";WD)" in before, before
+    assert "BU" in before or "S-1-5-32-545" in before, before
+    entry["_restrict_windows_acl"](leaf)
+    after = entry["_sddl_of"](leaf)
+    assert "WD" not in after, after
+    assert "BU" not in after and "S-1-5-32-545" not in after, after
+    entry["_verify_windows_acl"](leaf, require_owner=True)
+    assert leaf.read_bytes() == b"probe"
+
+
+def test_restrict_windows_acl_remove_g_failure_raises(entry, tmp_path, monkeypatch):
+    """Regression: if icacls /remove:g fails, _restrict_windows_acl raises an
+    OSError mentioning 'could not remove ACE'."""
+    if os.name != "nt":
+        pytest.skip("Windows ACL path")
+    import subprocess as _sp
+    rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
+    entry["_ensure_records_dir"](rec.parent)
+    leaf = rec.parent / ".tmp-acl-remove-fail"
+    leaf.write_bytes(b"probe")
+    g1 = _sp.run(["icacls", str(leaf), "/grant:r", "*S-1-1-0:F"],
+                  capture_output=True, text=True, timeout=60)
+    if g1.returncode != 0:
+        pytest.skip(f"icacls grant unavailable: {g1.stderr[:120]}")
+    assert "WD" in entry["_sddl_of"](leaf)
+
+    real_run = _sp.run
+
+    def fake_run(cmd, *a, **k):
+        if any(isinstance(x, str) and "/remove:g" in x for x in (cmd or [])):
+            return _sp.CompletedProcess(cmd, 7, "", "simulated")
+        return real_run(cmd, *a, **k)
+
+    monkeypatch.setattr(entry["subprocess"], "run", fake_run)
+    with pytest.raises(OSError, match="could not remove ACE"):
+        entry["_restrict_windows_acl"](leaf)
+
+
+def test_write_record_locked_restrict_failure_cleans_tmp(entry, tmp_path, monkeypatch):
+    """Regression: if _restrict_windows_acl raises while hardening the temp
+    record, _write_record_locked propagates and leaves no record and no
+    .tmp-* files behind."""
+    if os.name != "nt":
+        pytest.skip("Windows ACL path")
+    rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
+    entry["_ensure_records_dir"](rec.parent)
+    record = {"pid": 777099, "token": "a" * 32, "host": "127.0.0.9",
+              "port": 8090, "state": "running"}
+
+    g = entry["_write_record_locked"].__globals__
+
+    def boom(path):
+        raise OSError("injected restrict failure")
+
+    monkeypatch.setitem(g, "_restrict_windows_acl", boom)
+    with pytest.raises(OSError):
+        entry["_write_record_locked"](rec, record)
+    assert not rec.exists(), rec
+    assert not list(rec.parent.glob(".tmp-*")), list(rec.parent.iterdir())
+
+
 def test_sddl_synthetic_validation(entry):
     """Synthetic SDDL acceptance/rejection against the production parser:
     inherit-only grants don't count, deny ACEs reject, malformed content
@@ -993,12 +1102,14 @@ def test_sddl_synthetic_validation(entry):
     # 0x1200a9); they are valid SDDL and must parse.
     assert entry["_mask_value"]("0x1200a9") == 0x1200a9
     assert entry["_mask_value"]("0x1200A9") == 0x1200a9
+    assert entry["_mask_value"]("0x0") == 0x0
+    assert entry["_mask_value"]("0xFFFFFFFF") == 0xFFFFFFFF
     hex_aced = f"O:{owner}G:{owner}D:PAI(A;OICIID;FA;;;SY)(A;OICIID;0x1200a9;;;BA)" \
                f"(A;OICIID;FA;;;{sid})"
     hex_owner, hex_aces = entry["_parse_sddl"](hex_aced)
     assert hex_owner == owner and len(hex_aces) == 3
     assert verify(hex_aced) is True
-    for bad_mask in ("0x", "0xGG", "0x123456789", "0x12 34", "ZZ"):
+    for bad_mask in ("0x", "0xGG", "0x123456789", "0x100000000", "0x12 34", "ZZ"):
         try:
             entry["_mask_value"](bad_mask)
             raise AssertionError(f"bad mask accepted: {bad_mask!r}")

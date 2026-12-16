@@ -1302,15 +1302,43 @@ def _verify_windows_acl(path: Path, require_owner: bool = True) -> None:
 def _restrict_windows_acl(path: Path) -> None:
     """Restrict `path` to the current user's SID only; verify by listing the
     ACL afterwards (icacls prints qualified names, not SIDs, so accept an
-    ACE for our SID in either form). Raises on any uncertainty (fail closed)."""
+    ACE for our SID in either form). Raises on any uncertainty (fail closed).
+    """
     user, sid = _current_user()
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     result = subprocess.run(
         [_tool("icacls"), str(path), "/inheritance:r", "/grant:r", f"*{sid}:F"],
-        capture_output=True, text=True,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        capture_output=True, text=True, creationflags=creationflags)
     if result.returncode != 0:
         raise OSError(f"could not restrict ACL for {path}: "
                       f"{(result.stderr or result.stdout or '').strip()[:200]}")
+    # `/inheritance:r` only strips inherited ACEs. A file created in a
+    # protected directory takes the creating process's token default DACL
+    # as EXPLICIT ACEs (Explorer's token includes the per-logon session SID
+    # S-1-5-5-0-<id>), so scrub any explicit principal outside the
+    # verified allowlist before checking the resulting descriptor.
+    allowed = _ALLOWED_SDDL_SIDS | {sid}
+    _owner, aces = _parse_sddl(_sddl_of(path))
+    unexpected = {}
+    for ace_type, _flags, _mask, trustee in aces:
+        if trustee not in allowed:
+            # _parse_sddl resolves every supported alias (e.g. WD -> S-1-1-0)
+            # to a validated numeric SID before returning trustees; icacls
+            # only accepts the numeric form with the leading '*'.
+            if not trustee.startswith("S-1-"):
+                raise OSError(
+                    f"unexpected non-numeric ACL trustee {trustee!r} on {path}")
+            unexpected.setdefault(trustee, set()).add(ace_type)
+    for trustee, ace_types in unexpected.items():
+        for ace_type, flag in (("A", ":g"), ("D", ":d")):
+            if ace_type not in ace_types:
+                continue
+            rm = subprocess.run(
+                [_tool("icacls"), str(path), f"/remove{flag}", f"*{trustee}"],
+                capture_output=True, text=True, creationflags=creationflags)
+            if rm.returncode != 0:
+                raise OSError(f"could not remove ACE for {trustee} from {path}: "
+                              f"{(rm.stderr or rm.stdout or '').strip()[:200]}")
     _verify_windows_acl(path, require_owner=True)
 
 
