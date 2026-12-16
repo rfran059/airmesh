@@ -989,6 +989,21 @@ def test_sddl_synthetic_validation(entry):
             g["_sddl_of"], g["_current_user"] = orig_sddl, orig_user
 
     assert verify(good) is True
+    # Windows Get-Acl emits numeric hex masks on inherited ACEs (e.g.
+    # 0x1200a9); they are valid SDDL and must parse.
+    assert entry["_mask_value"]("0x1200a9") == 0x1200a9
+    assert entry["_mask_value"]("0x1200A9") == 0x1200a9
+    hex_aced = f"O:{owner}G:{owner}D:PAI(A;OICIID;FA;;;SY)(A;OICIID;0x1200a9;;;BA)" \
+               f"(A;OICIID;FA;;;{sid})"
+    hex_owner, hex_aces = entry["_parse_sddl"](hex_aced)
+    assert hex_owner == owner and len(hex_aces) == 3
+    assert verify(hex_aced) is True
+    for bad_mask in ("0x", "0xGG", "0x123456789", "0x12 34", "ZZ"):
+        try:
+            entry["_mask_value"](bad_mask)
+            raise AssertionError(f"bad mask accepted: {bad_mask!r}")
+        except OSError:
+            pass
     # inherit-only owner grant must NOT satisfy owner access (and no OW ACE to rescue it)
     io_only = f"O:{owner}G:{owner}D:(A;IO;FA;;;{sid})"
     assert verify(io_only) is False

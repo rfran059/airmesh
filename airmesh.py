@@ -1237,6 +1237,14 @@ def _mask_value(mask_field: str) -> int:
         raise OSError("empty ACE mask")
     if mask_field in _SYMBOLIC_MASKS:
         return _SYMBOLIC_MASKS[mask_field]
+    # Windows emits numeric masks in hexadecimal SDDL (e.g. inherited file
+    # ACEs such as "0x1200a9") alongside the symbolic two-letter forms.
+    if len(mask_field) > 2 and mask_field[:2].lower() == "0x":
+        digits = mask_field[2:]
+        if not (1 <= len(digits) <= 8) or any(
+                ch not in "0123456789abcdefABCDEF" for ch in digits):
+            raise OSError(f"unparsable ACE mask {mask_field!r}")
+        return int(digits, 16)
     total = 0
     rest = mask_field
     while rest:
