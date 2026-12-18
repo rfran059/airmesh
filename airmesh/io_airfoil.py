@@ -124,7 +124,14 @@ def _numbers(line: str) -> list[float] | None:
 
 
 def read_points(path: str | Path) -> tuple[np.ndarray, int]:
-    """Read a coordinate file as an (N, 2) float array plus the raw line count."""
+    """Read a coordinate file as an (N, 2) float array plus the raw line count.
+
+    For a uniform 3-column file, the two axes with the largest ranges are
+    used. CAD section dumps often use (x, 0, z) or (x, y, 0): taking the
+    literal first two columns turns an XZ section into a straight line even
+    though it is a valid airfoil. The constant span/offset axis is therefore
+    dropped and the chord axis is ordered first.
+    """
     path = Path(path)
     text = path.read_text(encoding="utf-8-sig", errors="replace")
     rows: list[list[float]] = []
@@ -133,10 +140,32 @@ def read_points(path: str | Path) -> tuple[np.ndarray, int]:
             continue
         vals = _numbers(line)
         if vals:
-            rows.append(vals[:2])
+            rows.append(vals)
     if len(rows) < 8:
         raise ValueError(f"{path.name}: only {len(rows)} numeric rows — need at least 8")
-    pts = np.asarray(rows, dtype=float)
+    widths = {len(r) for r in rows}
+    if widths == {3}:
+        arr = np.asarray(rows, dtype=float)
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"{path.name}: coordinate row overflows or is non-finite "
+                             "(check for 1e309 / nan values)")
+        with np.errstate(over="ignore"):
+            ranges = np.ptp(arr, axis=0)
+        if not np.all(np.isfinite(ranges)):
+            raise ValueError(f"{path.name}: coordinate range overflows; "
+                             "cannot select a planar axis")
+        max_range = float(ranges.max())
+        tol = max(1e-12, max_range * 1e-9)
+        usable = [i for i in range(3) if ranges[i] > tol]
+        if len(usable) < 2:
+            raise ValueError(f"{path.name}: 3-column coordinates are degenerate "
+                             f"(fewer than two varying axes)")
+        # largest extent first: the chord axis is usually the longest one
+        axes = sorted(usable, key=lambda i: ranges[i], reverse=True)[:2]
+        pts = arr[:, axes]
+    else:
+        # uniform 2-column files, and mixed-width legacy input
+        pts = np.asarray([r[:2] for r in rows], dtype=float)
     if not np.all(np.isfinite(pts)):
         raise ValueError(f"{path.name}: coordinate row overflows or is non-finite "
                          "(check for 1e309 / nan values)")
