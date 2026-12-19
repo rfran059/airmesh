@@ -32,7 +32,8 @@ def test_sweep_writes_labelled_mesh_and_fluent_folders(tmp_path, fluent):
     assert job.status == "done", job.error
 
     label = "sweep_stack_aoa_0_to_2_step2"
-    mesh_dir, native_dir = tmp_path / "mesh" / label, tmp_path / "fluent" / label
+    mesh_dir, native_dir = (tmp_path / "mesh" / "sweeps" / label,
+                            tmp_path / "fluent" / "sweeps" / label)
     assert mesh_dir.is_dir()
 
     meshes = sorted(mesh_dir.glob("*.msh"))

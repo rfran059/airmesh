@@ -216,7 +216,7 @@ auto / as drawn / force inverted rule as the meshed elements. It never adds mesh
 cells or changes the domain. The header's theme switch remembers light or dark mode. After a successful
 generation, **Open in Gmsh** opens that job's Gmsh-format export on the local desktop.
 
-Each run writes into the chosen folder (default `airmesh\output`), split by what the
+Each run writes into the chosen output folder (default `<project>\output`), split by what the
 file is for, with renders kept in a `previews/` subfolder:
 
 ```
@@ -226,14 +226,18 @@ mesh/previews/<base>_overview.png   full domain (axes in mm)
 fluent/<base>_fluent.msh       native 2D Fluent (metres), written when "Fluent mesh too" is on
 ```
 
-A parametric sweep gets one labelled folder inside each kind, so a whole family stays
-together and is obvious in a file browser:
+A parametric sweep gets its own `sweeps/` folder inside each kind, with one
+labelled folder per sweep, so a whole family stays together and is obvious in
+a file browser:
 
 ```
-mesh/sweep_stack_aoa_0_to_10_step2p5/<base>_case01_stack_aoa_0.msh
-mesh/sweep_stack_aoa_0_to_10_step2p5/<base>_manifest.csv
-fluent/sweep_stack_aoa_0_to_10_step2p5/<base>_case01_stack_aoa_0_fluent.msh
+mesh/sweeps/sweep_stack_aoa_0_to_10_step2p5/<base>_case01_stack_aoa_0.msh
+mesh/sweeps/sweep_stack_aoa_0_to_10_step2p5/<base>_manifest.csv
+fluent/sweeps/sweep_stack_aoa_0_to_10_step2p5/<base>_case01_stack_aoa_0_fluent.msh
 ```
+
+The `mesh/` folder is the Gmsh-format output; `fluent/` is the native Fluent
+output. Both `sweeps/` folders are created with the output tree.
 
 The sweep converts each case to Fluent as it finishes (enable **Fluent mesh too**), and the
 manifest gains a `fluent_msh` column, so a sweep and its conversions never have to be run
@@ -487,7 +491,7 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 
 ## What is verified
 
-- 664 tests (`pytest -q`: 664 collected, 642 passed, 22 skipped on this Windows
+- 673 tests (`pytest -q`: 673 collected, 651 passed, 22 skipped on this Windows
   Python 3.12 run), including a real gmsh run that asserts
   **the first cell row is dy₁ thick** (0.0105 mm measured against a 0.0105 mm y⁺=1
   target) and that the exported MSH re-opens with all seven zones, plus the

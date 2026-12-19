@@ -277,7 +277,68 @@ def test_fs_default_base_matches_head_client(client):
         _want = Path.home()
     assert Path(r.json()["path"]).resolve() == _want.resolve()
     assert r.json().get("sep") == api.os.sep
-    assert "default_output" not in r.json()
+    assert r.json().get("default_output") == str(api.ROOT / "output")
+    assert r.json().get("default_output_available") is True
+    assert r.json().get("default_output_error") is None
+    # The response creates the dedicated output tree with sweep folders.
+    for rel in ("mesh/sweeps", "fluent/sweeps"):
+        assert (Path(r.json()["default_output"]) / rel).is_dir()
+
+
+def test_fs_default_output_created_under_isolated_root(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "ROOT", tmp_path)
+    r = client.get("/api/fs")
+    assert r.status_code == 200
+    body = r.json()
+    want = tmp_path / "output"
+    assert body["default_output"] == str(want)
+    assert body["default_output_available"] is True and body["default_output_error"] is None
+    for rel in ("mesh", "fluent", "mesh/sweeps", "fluent/sweeps"):
+        assert (want / rel).is_dir(), rel
+
+
+def test_fs_default_output_failure_is_reported_without_breaking_browse(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "ROOT", tmp_path)
+    (tmp_path / "output").mkdir()
+    (tmp_path / "output" / "mesh").write_text("file blocks the mesh directory")
+    r = client.get("/api/fs")
+    assert r.status_code == 200          # folder browsing still works
+    body = r.json()
+    assert body["default_output_available"] is False
+    assert "default output folder unavailable" in body["default_output_error"]
+    assert body["path"] and isinstance(body["dirs"], list)
+    assert (tmp_path / "output" / "mesh").is_file()   # blocker left untouched
+
+
+def test_fs_symlink_loop_default_reports_unavailable_not_500(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "ROOT", tmp_path)
+    def loop(_root):
+        raise RuntimeError("Symlink loop from 'output'")
+    monkeypatch.setattr(api._output, "_resolved_base", loop)
+    r = client.get("/api/fs")
+    assert r.status_code == 200          # browsing still works
+    body = r.json()
+    assert body["default_output_available"] is False
+    assert "default output folder unavailable" in body["default_output_error"]
+    assert body["path"] and isinstance(body["dirs"], list)
+
+
+def test_fs_existing_but_unwritable_default_tree_reported(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "ROOT", tmp_path)
+    seen = []
+    def deny(directory):
+        seen.append(Path(directory).name)
+        raise PermissionError("read-only output tree")
+    monkeypatch.setattr(api._output, "_probe_writable", deny)
+    r = client.get("/api/fs")
+    assert r.status_code == 200          # browsing still works
+    body = r.json()
+    assert body["default_output_available"] is False
+    assert "default output folder unavailable" in body["default_output_error"]
+    assert body["path"] and isinstance(body["dirs"], list)
+    for rel in ("mesh", "fluent", "mesh/sweeps", "fluent/sweeps"):
+        assert (tmp_path / "output" / rel).is_dir(), rel
+    assert seen == ["mesh", "sweeps", "fluent", "sweeps"]   # existing dirs were probed
 
 
 def test_fs_missing_typed_path_is_400(client, tmp_path):

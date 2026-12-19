@@ -28,8 +28,39 @@ def test_labels_cannot_escape_the_root(tmp_path):
 def test_both_kinds_are_created_and_named(tmp_path):
     mesh, fluent = output.sweep_dirs(tmp_path, "stack_aoa", 0.0, 5.0, 2.5)
     assert mesh.is_dir() and fluent.is_dir()
-    assert mesh.parent.name == "mesh" and fluent.parent.name == "fluent"
+    assert mesh.parent.name == fluent.parent.name == "sweeps"
+    assert mesh.parent.parent.name == "mesh" and fluent.parent.parent.name == "fluent"
     assert mesh.name == fluent.name == "sweep_stack_aoa_0_to_5_step2p5"
+    roots = output.trusted_roots(mesh)
+    assert roots[0] == mesh.resolve() and fluent.resolve() in roots
+
+
+def test_dedicated_output_tree_is_created(tmp_path):
+    root = output.ensure_tree(tmp_path / "output")
+    for rel in ("mesh", "fluent", "mesh/sweeps", "fluent/sweeps"):
+        assert (root / rel).is_dir()
+
+
+def test_ensure_tree_converts_resolution_loop_to_oserror(tmp_path, monkeypatch):
+    def loop(_root):
+        raise RuntimeError("Symlink loop from 'output'")
+    monkeypatch.setattr(output, "_resolved_base", loop)
+    with pytest.raises(OSError, match="cannot resolve output folder"):
+        output.ensure_tree(tmp_path / "output")
+
+
+def test_ensure_tree_probes_every_output_directory(tmp_path, monkeypatch):
+    seen = []
+    def deny(directory):
+        seen.append(Path(directory).resolve())
+        raise PermissionError("read-only output tree")
+    monkeypatch.setattr(output, "_probe_writable", deny)
+    with pytest.raises(PermissionError, match="read-only"):
+        output.ensure_tree(tmp_path / "output")
+    root = (tmp_path / "output").resolve()
+    assert seen == [root / "mesh", root / "mesh" / "sweeps",
+                    root / "fluent", root / "fluent" / "sweeps"]
+    assert (root / "mesh" / "sweeps").is_dir()
 
 
 def test_the_same_sweep_lands_in_the_same_folder(tmp_path):

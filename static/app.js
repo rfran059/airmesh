@@ -1222,13 +1222,26 @@ window.airmesh = {
 (async () => {
   loadSettings();
   applyWakeModeBounds();
-  if (!$("#outDir").value) {
-    try {
-      const d = await api("/api/fs");
-      $("#outDir").value = `${d.path}\\airmesh\\output`;    // results live inside the project
-    } catch {}
+  let fsError = null;
+  try {
+    const d = await api("/api/fs");
+    if (d.default_output_available === true &&
+        typeof d.default_output === "string" && d.default_output.trim() &&
+        typeof d.path === "string" && d.path.trim()) {
+      const fallback = `${d.path}\\airmesh\\output`;  // exact legacy client string
+      const current = $("#outDir").value || "";
+      if (!current || current === fallback) {
+        $("#outDir").value = d.default_output;
+        saveSettings();
+      }
+    } else {
+      fsError = d.default_output_error || "Default output folder unavailable — pick another folder";
+    }
+  } catch (e) {
+    fsError = `Could not check default output folder: ${e.message || e} — pick another folder`;
   }
-  $("#outChip").textContent = $("#outDir").value || "no output folder";
+  $("#outChip").textContent = $("#outDir").value || "pick an output folder (default unavailable)";
+  if (fsError) setStatus("error", fsError);
   refreshHelps(); updateZoomLabel(); state.lastDy1 = 0.0105; drawBL(0.0105, 1.2, 16);
   setOutlineControls();
   setRunning(false);

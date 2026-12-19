@@ -963,8 +963,11 @@ def load_history() -> int:
                     if outdir.name == "mesh":
                         roots.append(str(outdir.parent / "fluent"))
                     elif outdir.parent.name == "mesh":
-                        # labelled sweep dir: <root>/mesh/<label>/
+                        # legacy labelled sweep dir: <root>/mesh/<label>/
                         roots.append(str(outdir.parent.parent / "fluent" / outdir.name))
+                    elif outdir.parent.name == "sweeps" and outdir.parent.parent.name == "mesh":
+                        # sweep dir: <root>/mesh/sweeps/<label>/
+                        roots.append(str(outdir.parent.parent.parent / "fluent" / "sweeps" / outdir.name))
                 migrated: dict[str, str] = {}
                 _expected_identities: dict[str, tuple] = {}
                 ok = True

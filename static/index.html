@@ -191,7 +191,7 @@
         <label for="start">Start (deg)<input id="start" type="number" value="0" step="1"></label>
         <label for="stop">Stop (deg)<input id="stop" type="number" value="10" step="1"></label>
       </div>
-      <p class="help">Runs the mesh once per angle into <span class="mono">mesh/&lt;sweep label&gt;</span> with a <span class="mono">&lt;base&gt;_manifest.csv</span>. Fluent copies under <span class="mono">fluent/&lt;sweep label&gt;</span> are written only with <b>Run sweep · Fluent</b>.</p>
+      <p class="help">Runs the mesh once per angle into <span class="mono">mesh/sweeps/&lt;sweep label&gt;</span> with a <span class="mono">&lt;base&gt;_manifest.csv</span>. Fluent copies under <span class="mono">fluent/sweeps/&lt;sweep label&gt;</span> are written only with <b>Run sweep · Fluent</b>.</p>
     </section>
 
     <section>
@@ -204,7 +204,7 @@
       <div class="grid2 outgrid">
         <label for="baseName">Case name (auto from files · editable)<input id="baseName" class="mono" value="wing"></label>
       </div>
-      <p class="help">Results go to <span class="mono">&lt;folder&gt;/mesh</span> and <span class="mono">&lt;folder&gt;/fluent</span>; a sweep gets its own labelled folder inside each.</p>
+      <p class="help">Results go to <span class="mono">&lt;folder&gt;/mesh</span> (Gmsh) and <span class="mono">&lt;folder&gt;/fluent</span>; each has its own <span class="mono">sweeps/</span> folder for labelled sweeps.</p>
     </section>
 
   </div>

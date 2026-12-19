@@ -72,6 +72,41 @@ def test_legacy_migration_complete_set(tmp_path, monkeypatch):
     assert set(job.artifacts) == {"msh", "overview"}
 
 
+@pytest.mark.parametrize("rel_mesh,rel_fluent", [
+    ("mesh/sweeps/sweep_stack_aoa_0_to_2_step2", "fluent/sweeps/sweep_stack_aoa_0_to_2_step2"),
+    ("mesh/sweep_stack_aoa_0_to_2_step2", "fluent/sweep_stack_aoa_0_to_2_step2"),
+])
+def test_legacy_sweep_migration_resolves_fluent_root(tmp_path, monkeypatch,
+                                                     rel_mesh, rel_fluent):
+    """Restored legacy sweep rows re-derive the Fluent root for both the
+    nested sweeps/<label> layout and the old mesh/<label> layout."""
+    hist = tmp_path / "jobs.json"
+    monkeypatch.setattr(runner, "HISTORY", hist)
+    meshdir = tmp_path / rel_mesh
+    fluentdir = tmp_path / rel_fluent
+    meshdir.mkdir(parents=True)
+    fluentdir.mkdir(parents=True)
+    msh = meshdir / "case01.msh"; msh.write_bytes(b"gmsh")
+    fmsh = fluentdir / "case01_fluent.msh"; fmsh.write_bytes(b"fluent")
+    jid = "legacy-sweep-" + rel_mesh.replace("/", "-")
+    hist.write_text(__import__("json").dumps([{
+        "id": jid, "kind": "sweep", "status": "done", "error": None,
+        "result": {"msh": str(msh), "fluent_msh": str(fmsh)},
+        "outdir": str(meshdir), "base": "case01", "started": 1.0, "finished": 2.0}]))
+    runner.JOBS.pop(jid, None)
+    assert runner.load_history() == 1
+    job = runner.JOBS[jid]
+    # Migration accepts the Fluent source only if it resolved inside the
+    # re-derived trusted root, then publishes owned copies under .jobs/<jid>.
+    assert {"msh", "fluent_msh"} <= set(job.artifacts)
+    amsh = Path(job.artifacts["msh"])
+    afmsh = Path(job.artifacts["fluent_msh"])
+    assert amsh.is_file() and amsh.name == "case01.msh"
+    assert afmsh.is_file() and afmsh.name == "case01_fluent.msh"
+    assert amsh.parent == afmsh.parent and amsh.parent.name == jid
+    assert str(fluentdir.resolve()) in [str(Path(p).resolve()) for p in (job.plan_roots or [])]
+
+
 def test_modern_empty_registry_not_migrated(tmp_path, monkeypatch):
     """An explicit artifacts:{} row stays empty after restart (no result fallback)."""
     hist = tmp_path / "jobs.json"

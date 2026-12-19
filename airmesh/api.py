@@ -2275,10 +2275,25 @@ def list_dir(path: str | None = None) -> dict:
     except OSError as exc:
         raise HTTPException(400, f"cannot read {base}: {exc}") from exc
     # Additive only (HEAD-compatible): the server separator travels with
-    # the response so the client never assumes one. No default_output yet
-    # (UI slice, atomic with the client that consumes it).
+    # the response so the client never assumes one. The default output tree
+    # lives inside this project and is created eagerly with mesh/sweeps and
+    # fluent/sweeps so the dedicated folders are always discoverable. A
+    # creation failure is reported explicitly (browsing still works) so the
+    # UI never persists an unusable default.
+    default_output = str(ROOT / "output")
+    default_output_available = True
+    default_output_error = None
+    try:
+        _output.ensure_tree(default_output)
+    except OSError as exc:
+        default_output_available = False
+        default_output_error = (
+            f"default output folder unavailable: {default_output}: {exc}")
     return {"path": str(base), "parent": str(base.parent), "dirs": dirs,
-            "writable": _writable(base), "sep": os.sep}
+            "writable": _writable(base), "sep": os.sep,
+            "default_output": default_output,
+            "default_output_available": default_output_available,
+            "default_output_error": default_output_error}
 
 
 def _root_writable(p: Path) -> bool:

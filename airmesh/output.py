@@ -5,9 +5,9 @@ copies cannot drift apart:
 
     <root>/mesh/<case>.msh              a normal run (or a sweep case)
     <root>/fluent/<case>_fluent.msh     the same case in Fluent's 2D format
-    <root>/mesh/<label>/                one labelled folder per parametric sweep
-    <root>/fluent/<label>/
-    <root>/mesh/<label>/manifest.csv    the sweep's index
+    <root>/mesh/sweeps/<label>/<case>.msh   one labelled sweep folder
+    <root>/mesh/sweeps/<label>/manifest.csv  the sweep's index
+    <root>/fluent/sweeps/<label>/<case>_fluent.msh
 
 ``layout`` is opt-in: a payload without it keeps the flat behaviour the app had
 before (mesh written straight into the chosen directory), so old scripts and
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,13 +63,49 @@ def sweep_label(knob: str, start: float, stop: float, step: float) -> str:
 
 def sweep_dirs(root: str | Path, knob: str, start: float, stop: float,
                step: float) -> tuple[Path, Path]:
-    """(mesh, fluent) folders for one sweep, created on demand."""
+    """(mesh, fluent) folders for one sweep, created on demand.
+
+    Sweeps live under each kind's dedicated ``sweeps/`` folder so single
+    cases stay at the top level and a sweep family is easy to find.
+    """
     label = sweep_label(knob, start, stop, step)
-    mesh = layout(root, "mesh") / label
-    fluent = layout(root, "fluent") / label
+    mesh = layout(root, "mesh") / "sweeps" / label
+    fluent = layout(root, "fluent") / "sweeps" / label
     mesh.mkdir(parents=True, exist_ok=True)
     fluent.mkdir(parents=True, exist_ok=True)
     return mesh, fluent
+
+
+def _probe_writable(directory: Path) -> None:
+    """Create and remove a real file so existing-but-unwritable dirs fail."""
+    with tempfile.NamedTemporaryFile(prefix=".airmesh-write-", dir=directory,
+                                     delete=True) as fh:
+        fh.write(b"x")
+
+
+def _resolved_base(root: str | Path) -> Path:
+    return Path(root).expanduser().resolve()
+
+
+def ensure_tree(root: str | Path) -> Path:
+    """Create and verify mesh/sweeps and fluent/sweeps are writable."""
+    try:
+        base = _resolved_base(root)
+    except RuntimeError as exc:   # e.g. a symlink loop while resolving
+        raise OSError(f"cannot resolve output folder {root}: {exc}") from exc
+    dirs = [d for kind in KINDS
+            for d in (layout(base, kind), layout(base, kind) / "sweeps")]
+    for directory in dirs:
+        directory.mkdir(parents=True, exist_ok=True)
+    first_error = None
+    for directory in dirs:
+        try:
+            _probe_writable(directory)
+        except OSError as exc:
+            first_error = first_error or exc
+    if first_error is not None:
+        raise first_error
+    return base
 
 
 def case_name(base: str, index: int, knob: str, value: float) -> str:
@@ -219,8 +256,11 @@ def trusted_roots(mesh_dir: str | Path) -> list[Path]:
     if root.name == "mesh":
         roots.append(root.parent / "fluent")
     elif root.parent.name == "mesh":
-        # labelled sweep dir: <root>/mesh/<label>/ with fluent sibling of mesh/
+        # legacy labelled sweep dir: <root>/mesh/<label>/
         roots.append(root.parent.parent / "fluent" / root.name)
+    elif root.parent.name == "sweeps" and root.parent.parent.name == "mesh":
+        # sweep dir: <root>/mesh/sweeps/<label>/ with <root>/fluent/sweeps/<label>/
+        roots.append(root.parent.parent.parent / "fluent" / "sweeps" / root.name)
     return roots
 
 
