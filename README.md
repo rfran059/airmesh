@@ -316,7 +316,11 @@ interpolates, the section is not moved: the measured curve-to-polyline deviation
 0.18 % of chord on BE122 and 0.03-0.35 % on the other fixtures. The trailing edge stays
 sharp because each patch is pinned to its own surface's endpoint secant — BE122 goes
 4.50° → 4.72° on the included cusp angle, inside a fifth of a degree — and a closed
-section keeps its cusp while an open one gets exactly one straight TE bridge.
+section keeps its cusp while an open one gets exactly one straight TE bridge. Open/blunt
+TE files such as Be 183-056 are smoothed from their two physical TE endpoints before the
+loader's closure duplicate is appended: the short TE face remains a straight bridge
+instead of being fitted as a cubic surface edge, which previously overshot by about
+1.14 % chord on sparse Benzing points and tripped the deviation gate.
 *Density* is the subdivisions per imported edge, and it now drives the wall discretisation:
 every spline point becomes a wall station (and therefore one inflation column), so density
 multiplies the cell count instead of only moving the stations. BE122 125 is 33 points, so
@@ -491,7 +495,7 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 
 ## What is verified
 
-- 673 tests (`pytest -q`: 673 collected, 651 passed, 22 skipped on this Windows
+- 675 tests (`pytest -q`: 675 collected, 653 passed, 22 skipped on this Windows
   Python 3.12 run), including a real gmsh run that asserts
   **the first cell row is dy₁ thick** (0.0105 mm measured against a 0.0105 mm y⁺=1
   target) and that the exported MSH re-opens with all seven zones, plus the

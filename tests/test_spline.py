@@ -14,6 +14,8 @@ from airmesh import io_airfoil as io, placement, spline
 
 FIXTURE = (Path.home() / "Documents/Highlander Racing/26E-Aerodynamics"
            / "Wing Coords/xflr5/BE122 125.dat")
+BE183_FIXTURE = (Path.home() / "hermes workspace" / "Benzing_Airfoils"
+                 / "txt" / "Be_183-056.txt")
 
 
 # --------------------------------------------------------------------------
@@ -254,6 +256,59 @@ def test_be122_resample_is_smooth_with_nose_curvature_maximum():
     dev = max(min(seg_dist(p, raw[i], raw[i + 1]) for i in range(len(raw) - 1))
               for p in out)
     assert dev < 0.01 * chord, f"max deviation {dev / chord:.3%} chord"
+
+
+# --------------------------------------------------------------------------
+# (f) open/blunt trailing-edge files: fit surfaces, not the closure segment
+# --------------------------------------------------------------------------
+def _write_blunt_te_file(path: Path) -> np.ndarray:
+    # _section() is a sharp closed loop with identical TE endpoints; split the
+    # endpoints vertically to make a small blunt/open TE like Benzing .dat.
+    raw = _section(24).copy()
+    raw[0, 1] = 0.002
+    raw[-1, 1] = -0.001
+    path.write_text(
+        "Be-like blunt TE\n" + "\n".join(f"{x:.10f} {y:.10f}" for x, y in raw),
+        encoding="utf-8")
+    return raw
+
+
+def test_open_blunt_te_spline_keeps_te_face_out_of_cubic_fit(tmp_path):
+    path = tmp_path / "blunt_te.dat"
+    raw = _write_blunt_te_file(path)
+    foil = io.load(path)
+    assert foil.closed_te is False and foil.te_gap > 0.0
+    # io.load closes the open contour by appending the upper TE point.
+    assert np.allclose(foil.coords[-1], foil.coords[0])
+
+    placement._smooth_file.cache_clear()
+    version = (path.stat().st_mtime_ns, path.stat().st_size)
+    out = placement._smooth_file(path, version, 1)
+
+    assert out.ndim == 2 and len(out) > len(raw)
+    assert np.all(np.isfinite(out))
+    # The two physical TE endpoints survive, followed by the straight bridge.
+    assert np.allclose(out[0], raw[0], atol=1e-10)
+    assert np.allclose(out[-2], raw[-1], atol=1e-10)
+    assert np.allclose(out[-1], raw[0], atol=1e-10)
+    assert not _self_intersects(out[:-1])
+
+    spec = placement.ElementSpec(path=str(path), spline=True, spline_density=1)
+    prepared = placement.prepare(spec)
+    assert prepared.coords.shape[0] > len(raw)
+    assert np.all(np.isfinite(prepared.coords))
+
+
+@pytest.mark.skipif(not BE183_FIXTURE.is_file(),
+                    reason="Be 183-056 Benzing fixture not available")
+def test_be183_056_sparse_blunt_te_prepares_with_spline():
+    placement._smooth_file.cache_clear()
+    spec = placement.ElementSpec(path=str(BE183_FIXTURE), spline=True,
+                                 spline_density=1)
+    prepared = placement.prepare(spec)
+    assert prepared.coords.shape[0] > 30
+    assert np.all(np.isfinite(prepared.coords))
+    assert not _self_intersects(prepared.coords[:-1])
 
 
 # --------------------------------------------------------------------------

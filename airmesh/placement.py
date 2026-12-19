@@ -132,7 +132,17 @@ def _rotate(pts: np.ndarray, deg: float, pivot: np.ndarray) -> np.ndarray:
 def _smooth_file(path: Path, version: tuple[int, int], density: int) -> np.ndarray:
     # Placement-only edits do not change the shape. Reuse the validated spline.
     from . import spline
-    points = np.asarray(spline.resample(load(path).coords, samples_per_edge=density))
+    foil = load(path)
+    coords = foil.coords
+    if (not foil.closed_te and coords.shape[0] > 1
+            and np.allclose(coords[-1], coords[0])):
+        # io.load closes an open/blunt TE by appending the first point. Feed the
+        # physical open contour to the spline: its two surface patches end at
+        # the two TE endpoints and resample() adds the straight TE face itself.
+        # Fitting the appended closure as a cubic surface edge pins the wrong
+        # end derivative and overshoots on sparse Benzing sections (Be 183-056).
+        coords = coords[:-1]
+    points = np.asarray(spline.resample(coords, samples_per_edge=density))
     points.setflags(write=False)
     return points
 
