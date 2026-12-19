@@ -484,7 +484,7 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 
 ## What is verified
 
-- 621 tests (`pytest -q`: 621 collected, 599 passed, 22 skipped on this Windows
+- 623 tests (`pytest -q`: 623 collected, 601 passed, 22 skipped on this Windows
   Python 3.12 run), including a real gmsh run that asserts
   **the first cell row is dy₁ thick** (0.0105 mm measured against a 0.0105 mm y⁺=1
   target) and that the exported MSH re-opens with all seven zones, plus the

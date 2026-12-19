@@ -56,3 +56,25 @@ def test_three_column_range_overflow_rejected(tmp_path):
                  encoding="utf-8")
     with pytest.raises(ValueError, match="range overflows"):
         io.load(p)
+
+
+def test_repeated_leading_signs_parse_by_parity():
+    assert io._numbers("--1.1211, 0, 0.22810") == [1.1211, 0.0, 0.2281]
+    assert io._numbers("+-1.5, 0, 1") == [-1.5, 0.0, 1.0]
+    assert io._numbers("---2.5; 0; 1") == [-2.5, 0.0, 1.0]
+    assert io._numbers("1.1211, 0, 0.22810") == [1.1211, 0.0, 0.2281]
+
+
+def test_repeated_signs_do_not_drop_rows(tmp_path):
+    pts2 = _section()
+    lines = []
+    for x, y in pts2:
+        # Positive thickness written as --value, matching CAD export glitches.
+        ytxt = f"--{y:.6f}" if y > 0 else f"{y:.6f}"
+        lines.append(f"{ytxt}, 0, {x:.6f}")
+    p = tmp_path / "section_repeated_signs.txt"
+    p.write_text("\n".join(lines), encoding="utf-8")
+    foil = io.load(p)
+    assert foil.points_in == len(pts2)
+    assert foil.chord == pytest.approx(100.0, abs=0.5)
+    assert np.ptp(foil.coords[:, 1]) > 5.0

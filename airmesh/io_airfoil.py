@@ -3,6 +3,8 @@
 Handles the shapes real coordinate dumps come in: 2 or 3 columns, comma / space /
 tab / semicolon delimiters, non-numeric headers, CRLF, closed or open trailing
 edges, and arbitrary coordinate units (everything downstream works in mm).
+Repeated leading signs from CAD exports (e.g. ``--1.1211``) are normalized by
+sign parity instead of dropping the row.
 
 Convention used everywhere in this package: a contour is a closed loop ordered
 TE -> upper surface -> LE -> lower surface -> TE (Selig order), with the leading
@@ -17,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-_NUM = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
+_NUM = re.compile(r"^([+-]*)(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
 
 
 @dataclass
@@ -117,9 +119,12 @@ def _numbers(line: str) -> list[float] | None:
         return None
     vals: list[float] = []
     for p in parts[:3]:
-        if not _NUM.match(p):
+        m = _NUM.match(p)
+        if not m:
             return None
-        vals.append(float(p))
+        signs, body, exponent = m.group(1), m.group(2), m.group(3) or ""
+        value = float(body + exponent)
+        vals.append(-value if signs.count("-") % 2 else value)
     return vals
 
 
