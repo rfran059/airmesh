@@ -7,7 +7,7 @@
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
 <meta name="color-scheme" content="dark light" />
 <meta name="theme-color" id="themeColor" content="#0d1117" />
-<link rel="stylesheet" href="/static/styles.css?v=20" />
+<link rel="stylesheet" href="/static/styles.css?v=21" />
 <link rel="stylesheet" href="/static/theme.css?v=3" />
 <script src="/static/theme.js?v=1"></script>
 </head>
@@ -205,7 +205,9 @@
 
   </div>
 
-  <!-- ================= RIGHT: run card + previews ================= -->
+  <!-- ================= RIGHT: run card + placement + previews ================= -->
+  <div class="col right">
+
   <section class="statuscard" aria-label="Run status">
     <div class="statusline"><span id="statusBadge" class="badge">idle</span><span id="statusMsg" aria-live="polite">nothing running</span><div class="actions statusactions">
       <button id="run" class="primary" type="button">Generate mesh</button>
@@ -258,7 +260,7 @@
       </figure>
     </section>
 
-  <div class="col right previews">
+  <div class="previewstack">
 
     <section class="previewsec" id="meshSec">
       <h2>Mesh preview <span class="hint">first rows, then stack + core</span></h2>
@@ -286,6 +288,7 @@
         <figcaption>full domain · axes in mm</figcaption>
       </figure>
     </section>
+  </div>
   </div>
 </main>
 

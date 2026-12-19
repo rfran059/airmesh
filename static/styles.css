@@ -43,16 +43,42 @@ header{display:flex;justify-content:space-between;align-items:center;gap:16px;
 .chip.bad{color:var(--bad);border-color:#4a1f1f}
 
 /* ---------------------------------------------------------------- shell */
-/* main layout */
+/* Desktop (default) is an app shell with two independently scrolling
+   columns: the settings rail on the left and the run card + placement +
+   previews on the right. The page itself does not scroll, so each column
+   keeps its own scroll position. The single max-width:900px override below
+   switches to the stacked page-scrolling shell; no fractional width falls
+   between two queries. */
+html,body{height:100%}
+body{display:flex;flex-direction:column;height:100vh;overflow:hidden}
+header{flex:none}
 main{display:grid;grid-template-columns:minmax(260px,400px) minmax(0,1fr);
-  grid-template-areas:"left status" "left place" "left previews";
-  grid-template-rows:auto auto minmax(0,1fr);
-  gap:16px;padding:16px;align-items:start}
-#placeSec{grid-area:place}
-/* Below 900 the rail would be crushed against the preview column, so the
-   shell stacks: status first (sticky), then settings, then previews. */
+  grid-template-areas:"left right";grid-template-rows:minmax(0,1fr);
+  gap:16px;padding:16px;align-items:stretch;
+  flex:1 1 auto;min-height:0;overflow:hidden}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0;min-height:0;
+  overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.col>*{flex:none}
+.col.left{grid-area:left}
+.col.right{grid-area:right}
+.previewstack{display:flex;flex-direction:column;gap:16px;min-width:0}
+/* Run card: pinned at the top of the right column so it never scrolls away
+   while the placement/preview stack moves beneath it. */
+.statuscard{position:sticky;top:0;z-index:20;align-self:stretch;
+  flex:none;border-radius:var(--r-card)}
+/* At and below 900 the shell stacks and the page scrolls normally: status
+   first (sticky), then placement, then settings, then previews. */
 @media (max-width:900px){
-  main{grid-template-columns:minmax(0,1fr);grid-template-areas:"status" "place" "left" "previews"}
+  html,body{height:auto}
+  body{display:block;height:auto;overflow:visible}
+  main{flex:none;min-height:0;overflow:visible;
+    grid-template-columns:minmax(0,1fr);grid-template-areas:"status" "place" "left" "previews";
+    grid-template-rows:auto auto auto auto;align-items:start}
+  .col{min-height:auto;overflow-y:visible;overscroll-behavior:auto;
+    scrollbar-gutter:auto}
+  .col.right{display:contents}
+  .statuscard{grid-area:status;top:var(--head-h)}
+  .previewstack{grid-area:previews}
   /* Live placement stays pinned beneath the sticky status card while the
      settings form scrolls: editing any field keeps its preview on screen.
      top derives from the MEASURED status-card height (--status-h, set by
@@ -64,7 +90,7 @@ main{display:grid;grid-template-columns:minmax(260px,400px) minmax(0,1fr);
      sizes). When that reservation would leave the preview uselessly small
      (short viewports — see the max-height media query below) pinning is
      disabled entirely and the card scrolls with content. */
-  #placeSec{position:sticky;top:calc(var(--head-h) + var(--status-h) + 16px);z-index:15;
+  #placeSec{grid-area:place;position:sticky;top:calc(var(--head-h) + var(--status-h) + 16px);z-index:15;
     max-height:calc(100vh - var(--head-h) - var(--status-h) - 32px - 240px);overflow:auto}
   #placeSec .phbox{min-height:120px}
 }
@@ -76,19 +102,8 @@ main{display:grid;grid-template-columns:minmax(260px,400px) minmax(0,1fr);
 @media (max-width:900px) and (max-height:1099px){
   #placeSec{position:static;max-height:none;overflow:visible}
 }
-.col{display:flex;flex-direction:column;gap:16px;min-width:0}
-.col.left{grid-area:left}
-.col.right{grid-area:previews}
 section{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);
   padding:16px;min-width:0}
-
-/* Run card: outside the preview stack, pinned under the header so it never
-   scrolls away while the previews move. */
-.statuscard{grid-area:status;position:sticky;top:calc(var(--head-h) + 16px);z-index:20;
-  align-self:start;border-radius:var(--r-card)}
-@media (max-width:900px){
-  .statuscard{top:var(--head-h)}
-}
 
 h2{font-size:12px;line-height:1.4;color:var(--fg);margin:0 0 12px;font-weight:500;
   display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
