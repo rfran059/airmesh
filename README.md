@@ -465,6 +465,9 @@ at 16, 0.30 at 20 and 0.15 at 40, while the layer and core cells stay above 0.36
 The tip is graded separately (`fan-tip min sj`, floor 0.15) so a fine fan is not reported
 as a broken mesh. **Wake refinement** sizes only the unstructured core; the wake itself
 is the structured fan. Min/max size applies to the core, not to the prescribed layers.
+Its band takes a start offset along the wake axis (negative moves it ahead of the
+trailing edge) and separate start/end half-widths, so it can be shaped as a triangle,
+trapezoid or square.
 TE thickness and native fan settings are not offered. Controls the C-grid block cannot
 honour (wall splines, the global wall-cell count, curvature sizing, the TE layer cutoff)
 stay visible but disabled, with the reason in the tooltip, so the difference between
@@ -484,7 +487,7 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 
 ## What is verified
 
-- 623 tests (`pytest -q`: 623 collected, 601 passed, 22 skipped on this Windows
+- 664 tests (`pytest -q`: 664 collected, 642 passed, 22 skipped on this Windows
   Python 3.12 run), including a real gmsh run that asserts
   **the first cell row is dy₁ thick** (0.0105 mm measured against a 0.0105 mm y⁺=1
   target) and that the exported MSH re-opens with all seven zones, plus the

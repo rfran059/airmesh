@@ -15,6 +15,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import wake
+
 BG = "#0d1117"
 FG = "#d7dee7"
 MUTED = "#8b98a8"
@@ -30,6 +32,41 @@ def _dist_to(points: np.ndarray, contours: list[np.ndarray], chunk: int = 20000)
     return out
 
 
+def wake_band_mask(X, Y, elements, *, chord: float, wake_start_c: float = 0.0,
+                   wake_length_c: float = 2.0, wake_width_c: float = 0.25,
+                   wake_width_start_c: float | None = None,
+                   wake_width_end_c: float | None = None,
+                   wake_shift_deg: float = 0.0) -> np.ndarray:
+    """Boolean mask of the wake refinement band on the (X, Y) grid.
+
+    The band starts ``wake_start_c`` main chords from each trailing edge
+    (negative = ahead of the TE), runs ``wake_length_c`` chords downstream,
+    and its half-width varies linearly from the start to the end width.
+    """
+    w0_c, w1_c = wake.resolve_widths(
+        wake_length_c, wake_width_c, wake_width_start_c, wake_width_end_c)
+    u0 = wake_start_c * chord
+    length = wake_length_c * chord
+    mask = np.zeros(np.broadcast(X, Y).shape, dtype=bool)
+    for e in elements:
+        te = 0.5 * (e[0] + e[-1])
+        # closed TE => e[-1] - e[0] is zero; use LE->TE like the mesher does
+        le = e[int(np.argmin(e[:, 0]))]
+        dv = te - le
+        nrm = float(np.hypot(dv[0], dv[1])) or 1.0
+        ca, sa = dv / nrm
+        if wake_shift_deg:
+            sh = np.radians(wake_shift_deg)
+            ca, sa = (ca * np.cos(sh) - sa * np.sin(sh),
+                      ca * np.sin(sh) + sa * np.cos(sh))
+        u = (X - te[0]) * ca + (Y - te[1]) * sa
+        v = -(X - te[0]) * sa + (Y - te[1]) * ca
+        t = np.clip((u - u0) / max(length, 1e-12), 0.0, 1.0)
+        w = chord * (float(w0_c) + (float(w1_c) - float(w0_c)) * t)
+        mask |= (u >= u0) & (u <= u0 + length) & (np.abs(v) <= w)
+    return mask
+
+
 def size_map(elements: list[np.ndarray], *, max_size_mm: float, dy1_mm: float,
              layers: int, growth: float, core_far_mult: float = 2.0,
              wake: bool = False, wake_width_c: float = 0.25,
@@ -37,16 +74,23 @@ def size_map(elements: list[np.ndarray], *, max_size_mm: float, dy1_mm: float,
              inlet_c: float = 2.0, outlet_c: float = 4.0,
              top_c: float = 2.0, bottom_c: float = 2.0,
              n: int = 420, channel_size_mm: float = 0.,
-             channel_length_c: float = 1.) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple]:
+             channel_length_c: float = 1.,
+             wake_start_c: float = 0.0,
+             wake_width_start_c: float | None = None,
+             wake_width_end_c: float | None = None,
+             wake_shift_deg: float = 0.0) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple]:
     """Return (X, Y, size, extent) on an n x n grid over the domain."""
     return _map(elements, max_size_mm, dy1_mm, layers, growth, core_far_mult, wake,
                 wake_width_c, wake_length_c, wake_ratio, inlet_c, outlet_c, top_c, bottom_c,
-                n, channel_size_mm=channel_size_mm, channel_length_c=channel_length_c)
+                n, channel_size_mm=channel_size_mm, channel_length_c=channel_length_c,
+                wake_start_c=wake_start_c, wake_width_start_c=wake_width_start_c,
+                wake_width_end_c=wake_width_end_c, wake_shift_deg=wake_shift_deg)
 
 
 def _map(elements, max_size_mm, dy1_mm, layers, growth, core_far_mult, wake,
          wake_width_c, wake_length_c, wake_ratio, inlet_c, outlet_c, top_c, bottom_c, n,
-         channel_size_mm=0., channel_length_c=1.):
+         channel_size_mm=0., channel_length_c=1., wake_start_c=0.0,
+         wake_width_start_c=None, wake_width_end_c=None, wake_shift_deg=0.0):
     """Return (X, Y, size, extent) on an n x n grid over the domain."""
     allp = np.vstack(elements)
     xmin, ymin = allp.min(axis=0)
@@ -76,18 +120,12 @@ def _map(elements, max_size_mm, dy1_mm, layers, growth, core_far_mult, wake,
     size = size + (max_size_mm - size) * blend * (d > total_bl)
 
     if wake:
-        for e in elements:
-            te = 0.5 * (e[0] + e[-1])
-            # closed TE => e[-1] - e[0] is zero; use LE->TE like the mesher does
-            le = e[int(np.argmin(e[:, 0]))]
-            dv = te - le
-            nrm = float(np.hypot(dv[0], dv[1])) or 1.0
-            ca, sa = dv / nrm
-            u = (X - te[0]) * ca + (Y - te[1]) * sa
-            v = -(X - te[0]) * sa + (Y - te[1]) * ca
-            w = wake_width_c * chord * (1.0 + 0.10 * np.clip(u / chord, 0, None))
-            band = (u > 0) & (u < wake_length_c * chord) & (np.abs(v) < w)
-            size = np.where(band, np.minimum(size, max_size_mm * wake_ratio), size)
+        band = wake_band_mask(
+            X, Y, elements, chord=chord, wake_start_c=wake_start_c,
+            wake_length_c=wake_length_c, wake_width_c=wake_width_c,
+            wake_width_start_c=wake_width_start_c,
+            wake_width_end_c=wake_width_end_c, wake_shift_deg=wake_shift_deg)
+        size = np.where(band, np.minimum(size, max_size_mm * wake_ratio), size)
 
     if channel_size_mm and len(elements) > 1:
         from . import channel_size

@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import gmsh_open, io_airfoil as io
 from . import output as _output
-from . import runner, sizing, sizefield
+from . import runner, sizing, sizefield, wake
 from .processes import headless_kwargs
 from .topology import MAX_ELEMENTS
 
@@ -1079,6 +1079,7 @@ def _sizemap_locked(payload: dict[str, Any], _reservation,
     _tmpdir = Path(tempfile.mkdtemp(prefix="sizemap_"))
     out = _tmpdir / "sizemap.png"
     try:
+        wk = wake.parse_wake(m, default_ratio=0.25)
         sizefield.render(
             out, elements,
             max_size_mm=float(m.get("max_size_mm", 30.0)),
@@ -1088,10 +1089,14 @@ def _sizemap_locked(payload: dict[str, Any], _reservation,
             core_far_mult=float(m.get("core_far_mult", 0.0)),
             channel_size_mm=float(m.get("channel_size_mm", 0.0)),
             channel_length_c=float(m.get("channel_length_c", 1.0)),
-            wake=bool(m.get("wake")),
-            wake_width_c=float(m.get("wake_width_c", 0.25)),
-            wake_length_c=float(m.get("wake_length_c", 2.0)),
-            wake_ratio=float(m.get("wake_ratio", 0.25)),
+            wake=wk["wake"],
+            wake_width_c=wk["width_c"],
+            wake_start_c=wk["start_c"],
+            wake_width_start_c=wk["width_start_c"],
+            wake_width_end_c=wk["width_end_c"],
+            wake_length_c=wk["length_c"],
+            wake_ratio=wk["ratio"],
+            wake_shift_deg=wk["shift_deg"],
             inlet_c=float(m.get("inlet_c", 2.0)), outlet_c=float(m.get("outlet_c", 4.0)),
             top_c=float(m.get("top_c", 2.0)), bottom_c=float(m.get("bottom_c", 2.0)),
         )

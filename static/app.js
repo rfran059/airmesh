@@ -510,6 +510,7 @@ function payload() {
   const cellsRaw = $("#wallCells").value.trim();
   const isCgrid = isCgridMode($("#topology").value);
   const density = Math.max(0, Math.round(num($("#splineDensity").value, 4)));
+  const wakeLegacy = $("#wakeLegacy").value === "1";
   const mesh = {
     topology: $("#topology").value,
     // gmsh's own per-surface spline curve is retired: the outline is smoothed in the
@@ -520,7 +521,8 @@ function payload() {
     curvature_points: num($("#curvature").value, 24),
     wake: $("#wake").value === "on",
     wake_length_c: num($("#wakeLen").value, 2),
-    wake_width_c: num($("#wakeWidth").value, 0.25),
+    wake_start_c: wakeLegacy ? 0 : num($("#wakeStart").value, 0),
+    wake_width_c: num($("#wakeWidthStart").value, 0.25),
     wake_ratio: sizeInMm("#wakeRatio", "#wakeSizeUnit", 20) / maxCellSize(),
     wake_shift_deg: num($("#wakeShift").value, 0),
     bl_te_trim_c: num($("#teTrim").value, 0) / 100,
@@ -532,6 +534,10 @@ function payload() {
     top_c: inMMDomain ? num($("#topc").value, 6) / mainChord : num($("#topc").value, 6),
     bottom_c: inMMDomain ? num($("#bottomc").value, 6) / mainChord : num($("#bottomc").value, 6),
   };
+  if (!wakeLegacy) {
+    mesh.wake_width_start_c = num($("#wakeWidthStart").value, 0.25);
+    mesh.wake_width_end_c = num($("#wakeWidthEnd").value, 0.3);
+  }
   if (cellsRaw) mesh.wall_cells = [Math.max(8, parseInt(cellsRaw, 10) || 8)];
   if (isCgrid) {
     mesh.cgrid_wake_columns = num($("#cgridColumns").value, 10);
@@ -948,12 +954,53 @@ $("#topology").onchange = () => { renderElements(); refreshSizing(); schedulePre
 // The switch changes which controls apply, so the locks have to follow it.
 $("#layeredCore").onchange = () => { renderElements(); refreshSizing(); schedulePreview(); };
 $("#wake").onchange = syncWakeRows;
+// Editing any shape control opts into the explicit start/end pair; untouched
+// migrated v6 settings stay on the legacy single-width payload.
+for (const id of ["#wakeStart", "#wakeWidthStart", "#wakeWidthEnd"]) {
+  $(id).addEventListener("input", () => {
+    if ($("#wakeLegacy").value === "1") {
+      if (id === "#wakeWidthStart") {
+        const w0 = num($("#wakeWidthStart").value, 0.25);
+        const len = num($("#wakeLen").value, 2);
+        $("#wakeWidthEnd").value = String(Number((w0 + 0.10 * len).toPrecision(10)));
+      }
+      $("#wakeLegacy").value = "";
+      applyWakeModeBounds();
+    }
+    saveSettings();
+  });
+}
+// While legacy mode is active the displayed end width is derived from the
+// current length (the legacy flare); it is carried as-is into explicit mode
+// if the user then edits another control.
+$("#wakeLen").addEventListener("input", () => {
+  if ($("#wakeLegacy").value === "1") {
+    const w0 = num($("#wakeWidthStart").value, 0.25);
+    const len = num($("#wakeLen").value, 2);
+    $("#wakeWidthEnd").value = String(Number((w0 + 0.10 * len).toPrecision(10)));
+  }
+  saveSettings();
+});
 
-/* the four wake-shape numbers only mean anything while refinement is on */
+// The new explicit-shape bounds only apply in explicit mode; migrated v6
+// settings keep the old length range the backend still accepts in legacy mode.
+function applyWakeModeBounds() {
+  const len = $("#wakeLen");
+  if (!$("#wakeLegacy") || $("#wakeLegacy").value === "1") {
+    len.min = "0";
+    len.removeAttribute("max");
+  } else {
+    len.min = "0.001";
+    len.max = "20";
+  }
+}
+
+/* the wake-shape numbers only mean anything while refinement is on */
 function syncWakeRows() {
   const off = $("#wake").value !== "on" || $("#topology").value === "cgrid_blocks";
   $("#wakeRows").classList.toggle("hidden", off);
-  for (const id of ["#wakeLen", "#wakeWidth", "#wakeRatio", "#wakeSizeUnit", "#wakeShift"]) {
+  for (const id of ["#wakeLen", "#wakeStart", "#wakeWidthStart", "#wakeWidthEnd",
+                    "#wakeRatio", "#wakeSizeUnit", "#wakeShift"]) {
     const el = $(id);
     el.disabled = off;
   }
@@ -1035,7 +1082,8 @@ function log(line) {
 /* ---------------------------------------------------------------- settings persistence */
 const SKEY = "airmesh.settings.v6";   // v6: the spline density is the outline switch
 const FIELD_IDS = ["U", "rho", "Tc", "layers", "growth", "mode", "yplus", "wallCells",
-  "topology", "splineDensity", "maxSize", "minSize", "curvature", "wake", "wakeLen", "wakeWidth",
+  "topology", "splineDensity", "maxSize", "minSize", "curvature", "wake", "wakeLen",
+  "wakeStart", "wakeWidthStart", "wakeWidthEnd", "wakeLegacy",
   "inlet", "outlet", "topc", "bottomc", "outDir", "window", "teTrim",
   "wakeRatio", "wakeShift", "cgridColumns", "cgridBlockRows", "coreFirstRow", "layeredCore", "aspectCap", "wakeSizeUnit",
   "channelSize", "channelSizeUnit", "channelReach",
@@ -1054,6 +1102,25 @@ function loadSettings() {
     const el = $(`#${id}`);
     if (el && id in s) { if (el.type === "checkbox") el.checked = !!s[id]; else el.value = s[id]; }
   });
+  // v6 saved a single wakeWidth (half-width at the TE) and implicitly flared it
+  // by 0.10 chord per chord downstream. Restore that as the equivalent
+  // start/end half-width pair, matching the legacy Gmsh field.
+  if ("wakeWidth" in s && !("wakeWidthStart" in s) && !("wakeWidthEnd" in s)) {
+    const oldW = num(s.wakeWidth, 0.25);
+    const len = num($("#wakeLen").value, 2);
+    $("#wakeWidthStart").value = String(oldW);
+    $("#wakeWidthEnd").value = String(Number((oldW + 0.10 * len).toPrecision(10)));
+    // Keep submitting the legacy single width (and omitting the new explicit
+    // pair) until the user edits a shape control, so the exact historical
+    // MathEval expression is preserved for migrated v6 settings.
+    $("#wakeLegacy").value = "1";
+    saveSettings();
+  }
+  if ($("#wakeLegacy").value === "1") {
+    const w0 = num($("#wakeWidthStart").value, 0.25);
+    const len = num($("#wakeLen").value, 2);
+    $("#wakeWidthEnd").value = String(Number((w0 + 0.10 * len).toPrecision(10)));
+  }
   if (!$("#topology").value) $("#topology").value = "quad";
   const sectors = $("#cgridColumns");
   if (!sectors.checkValidity()) sectors.value = "10";
@@ -1154,6 +1221,7 @@ window.airmesh = {
 /* ---------------------------------------------------------------- boot */
 (async () => {
   loadSettings();
+  applyWakeModeBounds();
   if (!$("#outDir").value) {
     try {
       const d = await api("/api/fs");

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import mesher, output, placement, script_emit, sizing
+from . import mesher, output, placement, script_emit, sizing, wake
 from .processes import headless_kwargs
 
 JOBS: dict[str, "Job"] = {}
@@ -2698,6 +2698,7 @@ def build_elements(payload: dict) -> list[placement.ElementSpec]:
 def mesh_params(payload: dict, dy1_mm: float,
                 element_dy1_mm: tuple[float, ...] | None = None) -> mesher.MeshParams:
     m = _cfg_block(payload, "mesh")
+    wk = wake.parse_wake(m, default_ratio=0.20)
     return mesher.MeshParams(
         topology=m.get("topology", "quad"),
         dy1_mm=dy1_mm,
@@ -2709,11 +2710,14 @@ def mesh_params(payload: dict, dy1_mm: float,
         curvature_points=int(m.get("curvature_points", 24)),
         curve_mode=m.get("curve_mode", "points"),
         wall_cells=tuple(m["wall_cells"]) if m.get("wall_cells") else None,
-        wake=_as_bool(m.get("wake"), False),
-        wake_length_c=float(m.get("wake_length_c", 2.0)),
-        wake_width_c=float(m.get("wake_width_c", 0.25)),
-        wake_ratio=float(m.get("wake_ratio", 0.20)),
-        wake_shift_deg=float(m.get("wake_shift_deg", 0.0)),
+        wake=wk["wake"],
+        wake_length_c=wk["length_c"],
+        wake_start_c=wk["start_c"],
+        wake_width_c=wk["width_c"],
+        wake_width_start_c=wk["width_start_c"],
+        wake_width_end_c=wk["width_end_c"],
+        wake_ratio=wk["ratio"],
+        wake_shift_deg=wk["shift_deg"],
         # these two were documented in the UI but never forwarded to the mesher
         bl_te_trim_c=float(m.get("bl_te_trim_c", 0.001)),
         te_fan=_as_bool(m.get("te_fan"), False),
@@ -3057,6 +3061,7 @@ def _finish(job: Job, msh: Path, outdir: Path, base: str, params_doc: dict,
         "min_angle_deg": metrics.get("min_angle_deg"),
         "quads_below_15deg": metrics.get("quads_below_15deg"),
         "worst_cell": metrics.get("worst_cell"),
+        "wake_field_expr": metrics.get("wake_field_expr"),
         "passed": passed, "gates": gates, "failed_gates": failed_gates,
         "warnings": metrics.get("warnings") or [],
         "preview_ok": preview_ok,

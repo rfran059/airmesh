@@ -145,13 +145,17 @@
           <select id="wake"><option value="off">off</option><option value="on">on (experimental)</option></select>
         </label>
         <div class="grid2 span2" id="wakeRows">
-          <label for="wakeLen">Wake length (× chord)<input id="wakeLen" type="number" value="2" step="0.5"></label>
-          <label for="wakeWidth">Wake width (× chord)<input id="wakeWidth" type="number" value="0.25" step="0.05"></label>
+          <input id="wakeLegacy" type="hidden" value="">
+          <label for="wakeLen">Wake length (× chord)<input id="wakeLen" type="number" value="2" step="any" min="0.001" max="20"></label>
+          <label for="wakeStart" title="Leading edge of the wake band relative to the trailing edge along the wake direction, in main chords. Negative moves it forward (ahead of the TE); positive moves it back (downstream).">Wake start offset (× chord)<input id="wakeStart" type="number" value="0" step="any" min="-5" max="5"></label>
+          <label for="wakeWidthStart" title="Half-width of the refined wake band at its start, in main chords. Start 0 with end greater than 0 makes a triangle; equal start/end makes a square; two different non-zero values make a trapezoid.">Wake start width (× chord)<input id="wakeWidthStart" type="number" value="0.25" step="any" min="0"></label>
+          <label for="wakeWidthEnd" title="Half-width of the refined wake band at its end, in main chords. Start 0 with end greater than 0 makes a triangle; equal start/end makes a square; two different non-zero values make a trapezoid.">Wake end width (× chord)<input id="wakeWidthEnd" type="number" value="0.3" step="any" min="0"></label>
           <div class="size-pair">
             <label for="wakeRatio">Wake cell size<input id="wakeRatio" type="number" value="20" step="any" min="0.000001" required></label>
             <select id="wakeSizeUnit" aria-label="Wake cell size unit"><option value="pct">% of max</option><option value="mm">mm</option></select>
           </div>
-          <label for="wakeShift">Wake shift (deg off chord)<input id="wakeShift" type="number" value="0" step="1" min="-30" max="30"></label>
+          <label for="wakeShift">Wake shift (deg off chord)<input id="wakeShift" type="number" value="0" step="any" min="-30" max="30"></label>
+          <p class="help span2">Wake widths are half-widths from the centreline. Start width 0 + end &gt; 0 = triangle; equal widths = square; two different non-zero widths = trapezoid. Negative start offset moves the band ahead of the trailing edge; positive starts it downstream of the TE.</p>
         </div>
       </div>
     </section>
@@ -312,7 +316,7 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=23"></script>
+<script src="/static/app.js?v=24"></script>
 <!-- Open in Gmsh: standalone so it stays out of app.js's run/poll code -->
 <script src="/static/open-gmsh.js?v=2"></script>
 <script src="/static/export-fluent.js?v=2"></script>

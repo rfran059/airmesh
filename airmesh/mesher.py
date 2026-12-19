@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import cgrid, cgrid_blocks, channel_size, export_fluent, export_msh, quality, topology
+from . import cgrid, cgrid_blocks, channel_size, export_fluent, export_msh, quality, topology, wake
 
 TOPOLOGIES = topology.TOPOLOGIES
 DOMAINS = ("rect",)
@@ -66,7 +66,10 @@ class MeshParams:
     # rough until the core is built with a wake block — off by default)
     wake: bool = False
     wake_length_c: float = 2.0        # downstream extent, in main chords
-    wake_width_c: float = 0.25        # half-height at the TE, in main chords
+    wake_start_c: float = 0.0         # band start relative to TE, main chords (+ aft, - ahead)
+    wake_width_c: float = 0.25        # legacy half-width at the TE, in main chords
+    wake_width_start_c: float | None = None   # half-width at band start, main chords
+    wake_width_end_c: float | None = None     # half-width at band end, main chords
     wake_ratio: float = 0.25          # box size as a fraction of max_size
     wake_thickness_c: float = 0.3     # transition band around the box, in main chords
     wake_shift_deg: float = 0.0       # rotate the wake direction off the chord by this angle
@@ -81,6 +84,12 @@ class MeshParams:
     top_c: float = 2.0
     bottom_c: float = 2.0
     msh_version: str = "2.2"
+
+    def wake_widths_c(self) -> tuple[float, float]:
+        """(start, end) half-widths of the wake band in main chords."""
+        return wake.resolve_widths(
+            self.wake_length_c, self.wake_width_c,
+            self.wake_width_start_c, self.wake_width_end_c)
 
     def dy1_for(self, index: int) -> float:
         """First-layer height of element ``index`` (0-based).
@@ -126,6 +135,10 @@ class MeshParams:
             raise ValueError("curve_mode must be 'points' or 'spline'")
         if self.wall_cells is not None and any(c < 8 for c in self.wall_cells):
             raise ValueError("wall_cells entries must be >= 8")
+        if self.wake:
+            wake.validate(self.wake_length_c, self.wake_start_c, self.wake_width_c,
+                          self.wake_width_start_c, self.wake_width_end_c,
+                          ratio=self.wake_ratio, shift_deg=self.wake_shift_deg)
         if self.topology in topology.CGRID_MODES:
             if self.topology == "cgrid_blocks" and (type(self.cgrid_block_rows) is not int
                     or not 8 <= self.cgrid_block_rows <= 160):
@@ -372,6 +385,11 @@ def build(elements: list[np.ndarray], params: MeshParams,
             export_msh.write_from_gmsh(gmsh, msh_path, params.msh_version)
 
         report = quality.evaluate(_metrics(gmsh), params.topology)
+        if params.wake:
+            te0 = 0.5 * (elements[0][0] + elements[0][-1])
+            le0 = elements[0][int(np.argmin(elements[0][:, 0]))]
+            report.metrics["wake_field_expr"] = wake_math_expression(
+                te0, le0, params, main_chord)
         report.metrics["te_fan_points"] = fan_pts if params.te_fan else 0
         # per-element geometry so the UI can preview a chosen element's trailing edge
         report.metrics["element_le_x"] = [float(e[:, 0].min()) for e in elements]
@@ -388,12 +406,64 @@ def build(elements: list[np.ndarray], params: MeshParams,
         gmsh.finalize()
 
 
+def wake_math_expression(te, le, params, main_chord):
+    """Gmsh MathEval expression for one element's wake band (distance field)."""
+    te = np.asarray(te, float)
+    le = np.asarray(le, float)
+    d = te - le
+    nrm = float(np.hypot(d[0], d[1])) or 1.0
+    ca, sa = float(d[0] / nrm), float(d[1] / nrm)
+    if params.wake_shift_deg:      # aim the wake up/down relative to the chord
+        sh = np.radians(params.wake_shift_deg)
+        ca, sa = (ca * np.cos(sh) - sa * np.sin(sh),
+                  ca * np.sin(sh) + sa * np.cos(sh))
+    w0_c, w1_c = params.wake_widths_c()
+    if (params.wake_width_start_c is None and params.wake_width_end_c is None
+            and params.wake_start_c == 0.0):
+        # Keep the historical MathEval expression byte-for-byte for legacy
+        # payloads (only wake_width_c, no start offset / end width). The exact
+        # text, including its .6f/.9f rounding, is part of the compatibility
+        # contract: Gmsh evaluates it at every mesh point.
+        te0, te1 = float(te[0]), float(te[1])
+        w0 = params.wake_width_c * main_chord
+        slope = 0.10
+        return (
+            f"((abs(-(x-({te0:.6f}))*({sa:.9f})+(y-({te1:.6f}))*({ca:.9f}))"
+            f"-({w0:.6f})-({slope:.6f})*max((x-({te0:.6f}))*({ca:.9f})+(y-({te1:.6f}))*({sa:.9f}),0))"
+            f"+10*max(-((x-({te0:.6f}))*({ca:.9f})+(y-({te1:.6f}))*({sa:.9f})),0)"
+            f"+10*max(((x-({te0:.6f}))*({ca:.9f})+(y-({te1:.6f}))*({sa:.9f}))"
+            f"-({params.wake_length_c * main_chord:.6f}),0))"
+            f"/{main_chord:.6f}"
+        )
+    w0 = w0_c * main_chord
+    w1 = w1_c * main_chord
+    u0 = params.wake_start_c * main_chord
+    length = params.wake_length_c * main_chord
+    sx, sy = te[0] + u0 * ca, te[1] + u0 * sa
+    du = f"((x-({sx:.12g}))*({ca:.12g})+(y-({sy:.12g}))*({sa:.12g}))"
+    trans = f"abs(-(x-({te[0]:.12g}))*({sa:.12g})+(y-({te[1]:.12g}))*({ca:.12g}))"
+    ramp = f"max(0,1-max(1-({du})/({length:.12g}),0))"
+    width = f"({w0:.12g})+(({w1:.12g})-({w0:.12g}))*({ramp})"
+    # Start, end and width are independent boundaries of the full-refinement
+    # region: adding the axial cutoff to the lateral distance let a negative
+    # lateral term cancel it (a short, wide band refined cells past its end).
+    lat = f"(({trans})-({width}))"
+    return (
+        f"max(max({lat},-({du})),({du})-({length:.12g}))"
+        f"/{main_chord:.12g}"
+    )
+
+
 def _wake_size_fields(gmsh, elements, params, main_chord):
     bg_fields = []
     # A Box is axis-aligned and constant-width, so it cannot follow an element's
-    # angle and never widens downstream. Express the wake as a rotated band:
-    #   u = streamwise distance from the TE, v = transverse distance
-    #   band half-width grows as w0 + slope*u   (a real wake spreads)
+    # angle or change shape downstream. Express the wake as a rotated band:
+    #   u = streamwise distance from the band start, v = transverse distance
+    #   the band runs u in [0, wake_length_c], shifted from the TE by
+    #   wake_start_c, and its half-width varies linearly from the start width
+    #   to the end width (start 0 + end > 0 = triangle; equal = square;
+    #   two different positive values = trapezoid). The legacy single-width
+    #   payload keeps the original unbounded 0.10-per-chord flare exactly.
     for e in elements:
         te = 0.5 * (e[0] + e[-1])
         # The element's own chord direction carries its angle of attack.
@@ -401,25 +471,7 @@ def _wake_size_fields(gmsh, elements, params, main_chord):
         # term nan and collapsed the field to SizeMin domain-wide; take the
         # direction from LE (min x) to TE instead.
         le = e[int(np.argmin(e[:, 0]))]
-        d = te - le
-        nrm = float(np.hypot(d[0], d[1])) or 1.0
-        ca, sa = float(d[0] / nrm), float(d[1] / nrm)
-        if params.wake_shift_deg:      # aim the wake up/down relative to the chord
-            sh = np.radians(params.wake_shift_deg)
-            ca, sa = (ca * np.cos(sh) - sa * np.sin(sh),
-                      ca * np.sin(sh) + sa * np.cos(sh))
-        w0 = params.wake_width_c * main_chord
-        slope = 0.10            # wake widens by 10 % of its half-width per chord downstream
-        expr = (
-            f"((abs(-(x-({te[0]:.6f}))*({sa:.9f})+(y-({te[1]:.6f}))*({ca:.9f}))"
-            f"-({w0:.6f})-({slope:.6f})*max((x-({te[0]:.6f}))*({ca:.9f})+(y-({te[1]:.6f}))*({sa:.9f}),0))"
-            f"+10*max(-((x-({te[0]:.6f}))*({ca:.9f})+(y-({te[1]:.6f}))*({sa:.9f})),0)"
-            # downstream cut-off: without it the widening term goes negative forever
-            # and the wake refines to the outer boundary whatever wake_length says
-            f"+10*max(((x-({te[0]:.6f}))*({ca:.9f})+(y-({te[1]:.6f}))*({sa:.9f}))"
-            f"-({params.wake_length_c * main_chord:.6f}),0))"
-            f"/{main_chord:.6f}"
-        )
+        expr = wake_math_expression(te, le, params, main_chord)
         me = gmsh.model.mesh.field.add("MathEval")
         gmsh.model.mesh.field.setString(me, "F", expr)
         thr = gmsh.model.mesh.field.add("Threshold")
