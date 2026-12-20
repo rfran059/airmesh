@@ -90,7 +90,7 @@ If both are present, the project-local `gmsh` folder takes precedence.
 ## Run
 
 ```bash
-cd "C:\Users\rbf70\hermes workspace\airmesh"
+cd "C:\Users\rbf70\hermes workspace\projects\airmesh"
 python airmesh.py                      # http://127.0.0.9:8090/
 python airmesh.py --port 9000          # or any port
 python airmesh.py --host 127.0.0.1     # loopback alias -> the usual 127.0.0.1
