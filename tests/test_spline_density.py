@@ -1,8 +1,8 @@
-"""Density must add wall stations, or the spline adds no resolution.
+"""Backend station contract: 0 switches the spline off, a positive value fits it.
 
-The density number is also the switch: 0 means the wall is built from the imported
-points, any larger number fits the per-surface spline. The UI has no separate outline
-checkbox, so this file pins that contract at the spec level.
+The UI now exposes Smooth outline as a checkbox and Surface pts as the numeric
+wall-resolution control; these tests pin the legacy numeric contract that the API
+still accepts.
 """
 
 from pathlib import Path

@@ -16,7 +16,7 @@ const TOPOLOGY_HELP = {
   cgrid_blocks: "Mapped all-quad blocks with full inflation for one airfoil. Surface points and core rows set density.",
 };
 const isCgridMode = (mode) => ["cgrid", "cgrid_quad", "cgrid_blocks"].includes(mode);
-const SPLINE_HELP = "0 samples the straight segments between file points. A positive value fits a smooth curve through the points, keeping the trailing-edge cusp. Even 1 can add wall stations near the nose; it does not mean the original count or exactly double. The station count is capped at 4× Surface pts per side.";
+const SPLINE_HELP = "On fits a smooth curve through every file point and keeps the trailing-edge cusp; off uses the straight segments between them. In the geometry-layer modes (C-grid, or Geometry layers checked), Surface pts is the numeric wall-resolution setting and the wall-station count per side is capped at 4× Surface pts; when Geometry layers is unchecked in the unstructured mode, Wall cells per surface still applies. Smoothing can refine the wall near the nose.";
 
 /* Maximum number of airfoil elements accepted by the backend (/api/upload). */
 const MAX_ELEMENTS = 7;
@@ -509,7 +509,7 @@ function payload() {
   const mainChord = num(state.elements[0]?.chord_mm, 240.5);
   const cellsRaw = $("#wallCells").value.trim();
   const isCgrid = isCgridMode($("#topology").value);
-  const density = Math.max(0, Math.round(num($("#splineDensity").value, 4)));
+  const smoothOutline = $("#splineOutline").checked;
   const wakeLegacy = $("#wakeLegacy").value === "1";
   const mesh = {
     topology: $("#topology").value,
@@ -570,10 +570,9 @@ function payload() {
       pivot_frac: e.pivot_frac, mode: e.mode || "absolute", anchor: e.anchor || "front",
       n_per_surface: e.n_per_surface, te_gap_c: 0,
       mirror: ORIENT[$("#orientation").value], stack_aoa: 0,
-      // The density is the switch: 0 keeps the imported points, 1 and above fit the
-      // per-surface spline. One airfoil derives it from Surface pts on the server.
-      spline: density > 0,
-      spline_density: state.elements.length > 1 ? density : (density > 0 ? 1 : 0),
+      // Smooth outline is on/off; Surface pts is the only wall-resolution knob.
+      spline: smoothOutline,
+      spline_density: smoothOutline ? 1 : 0,
       dy1_mm: sizing.mode === "height" && perElementLayers() ? (e.dy1_mm ?? null) : null,
     })),
     flow: { U: num($("#U").value, 30), rho: num($("#rho").value, 1.225), T_c: num($("#Tc").value, 15) },
@@ -645,7 +644,7 @@ function setProgress(pct) {
 function meshInputsValid() {
   const mode = $("#topology").value;
   if (mode === "cgrid_blocks" && state.elements.length !== 1) return false;
-  for (const field of ["#splineDensity", "#maxSize", "#channelSize", "#wakeRatio"]) {
+  for (const field of ["#maxSize", "#channelSize", "#wakeRatio"]) {
     if (!$(field).reportValidity()) return false;
   }
   if (!isCgridMode(mode)) return true;
@@ -953,6 +952,7 @@ if ($("#batchOn")) $("#batchOn").onchange = () => $("#batchFields").classList.to
 $("#topology").onchange = () => { renderElements(); refreshSizing(); schedulePreview(); };
 // The switch changes which controls apply, so the locks have to follow it.
 $("#layeredCore").onchange = () => { renderElements(); refreshSizing(); schedulePreview(); };
+$("#splineOutline").onchange = () => { saveSettings(); schedulePreview(); };
 $("#wake").onchange = syncWakeRows;
 // Editing any shape control opts into the explicit start/end pair; untouched
 // migrated v6 settings stay on the legacy single-width payload.
@@ -1041,7 +1041,7 @@ function refreshHelps() {
     el.disabled = blocked;
     el.closest("label").classList.toggle("hidden", blocked);
   }
-  $("#splineHelp").textContent = SPLINE_HELP + (multi ? "" : " For one airfoil, positive settings are equivalent; use Surface pts to set resolution.");
+  $("#splineHelp").textContent = SPLINE_HELP;
   lockField("#yplus", $("#mode").value !== "yplus" && "Fixed-height mode calculates y⁺ from the first-layer height.");
   lockField("#wallCells", (cgrid || layered) && "Geometry layers take wall density from each element’s Surface pts.");
   lockField("#curvature", (cgrid || layered) && "C-grid sizes come from the layer stack, the fan and max/min size; gmsh curvature sizing is not used.");
@@ -1080,9 +1080,9 @@ function log(line) {
 }
 
 /* ---------------------------------------------------------------- settings persistence */
-const SKEY = "airmesh.settings.v6";   // v6: the spline density is the outline switch
+const SKEY = "airmesh.settings.v6";   // v6: the spline outline is an on/off switch
 const FIELD_IDS = ["U", "rho", "Tc", "layers", "growth", "mode", "yplus", "wallCells",
-  "topology", "splineDensity", "maxSize", "minSize", "curvature", "wake", "wakeLen",
+  "topology", "splineOutline", "maxSize", "minSize", "curvature", "wake", "wakeLen",
   "wakeStart", "wakeWidthStart", "wakeWidthEnd", "wakeLegacy",
   "inlet", "outlet", "topc", "bottomc", "outDir", "window", "teTrim",
   "wakeRatio", "wakeShift", "cgridColumns", "cgridBlockRows", "coreFirstRow", "layeredCore", "aspectCap", "wakeSizeUnit",
@@ -1098,6 +1098,11 @@ function loadSettings() {
   let s = null;
   try { s = JSON.parse(localStorage.getItem(SKEY) || "null"); } catch {}
   if (!s) return;
+  // Older v6 settings stored a numeric Spline density (0 = off, positive = on).
+  // Migrate that into the boolean Smooth outline switch.
+  if (!("splineOutline" in s) && "splineDensity" in s) {
+    s.splineOutline = Number(s.splineDensity) > 0;
+  }
   FIELD_IDS.forEach((id) => {
     const el = $(`#${id}`);
     if (el && id in s) { if (el.type === "checkbox") el.checked = !!s[id]; else el.value = s[id]; }

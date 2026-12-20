@@ -94,7 +94,7 @@ await page.addInitScript(() => {
   // settings the app itself saved (including wakeLegacy).
   if (!localStorage.getItem("airmesh.settings.v6")) {
     localStorage.setItem("airmesh.settings.v6", JSON.stringify({
-      wake: "on", topology: "quad", layeredCore: false, splineDensity: "0",
+      wake: "on", topology: "quad", layeredCore: false, splineOutline: false,
       layers: "8", wakeLen: "25", wakeWidth: "0.4", wakeRatio: "99",
     }));
   }
@@ -276,7 +276,7 @@ track(pageZero);
 await pageZero.addInitScript(() => {
   if (!localStorage.getItem("airmesh.settings.v6")) {
     localStorage.setItem("airmesh.settings.v6", JSON.stringify({
-      wake: "on", topology: "quad", layeredCore: false, splineDensity: "0",
+      wake: "on", topology: "quad", layeredCore: false, splineOutline: false,
       layers: "8", wakeLen: "0", wakeWidth: "0.4", wakeRatio: "99",
     }));
   }

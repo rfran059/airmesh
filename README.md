@@ -321,16 +321,23 @@ TE files such as Be 183-056 are smoothed from their two physical TE endpoints be
 loader's closure duplicate is appended: the short TE face remains a straight bridge
 instead of being fitted as a cubic surface edge, which previously overshot by about
 1.14 % chord on sparse Benzing points and tripped the deviation gate.
-*Density* is the subdivisions per imported edge, and it now drives the wall discretisation:
-every spline point becomes a wall station (and therefore one inflation column), so density
-multiplies the cell count instead of only moving the stations. BE122 125 is 33 points, so
-density 4 gives 249 stations and 15,832 quads against 179 and 11,632 with the spline off;
-density 6 gives 373 and 23,272; density 10 gives 621 and 38,152. Whichever is larger wins
-between the spline samples and `Surface pts`, and the spline may add at most 4x `Surface
-pts` so a dense file cannot explode a run. Density 1 is the identity, the flag off is
-byte-identical, and the resampler refuses self-intersections, folded outlines, non-finite
-input and subsampling below the knot count. It works in every topology including C-grid,
-independently of the older gmsh `curveMode` spline, which is still gmsh-only.
+*Smooth outline* is an on/off switch in the UI. On fits the curve and lets the
+adaptive leading-edge samples refine the wall; off uses the straight segments between
+imported points and is byte-identical. In the geometry-layer modes (C-grid, or Geometry
+layers checked), `Surface pts` is the numeric wall-resolution setting: it sets the wall
+stations and therefore the number of inflation columns per element. When Geometry layers
+is unchecked in the unstructured mode, `Wall cells per surface` remains the numeric
+target instead; the two modes should not be conflated. Smoothing can change the resulting
+station count by refining near the nose, but in the geometry-layer modes the wall-station
+count per side is capped at 4× `Surface pts` in total (the station count is
+`min(max(Surface pts, spline samples − 1), 4 × Surface pts)` per side). The former numeric `Spline density` box was replaced by the switch: zero was off, positive
+values fitted the spline, and positive values above 1 often produced the same capped
+station count on sparse files. The API still accepts legacy `spline_density` integers
+for older payloads and multi-element scripts (a single-element request is collapsed to
+0/1), but it is not a UI control. The resampler refuses self-intersections, folded
+outlines, non-finite input and subsampling below the knot count. Smooth outline works in
+every topology including C-grid, independently of the older gmsh `curveMode` spline,
+which is still gmsh-only.
 
 **The core grades from the last layer to the far-field size and then holds it.** A single
 geometric series over 56 rows spent 27 of them below 1 mm, which is the thick "extra

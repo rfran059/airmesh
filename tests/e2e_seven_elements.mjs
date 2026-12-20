@@ -117,7 +117,7 @@ try {
 
   // Separate the seven sections (offsets in main chords) and keep the
   // documented default topology (quad) with Geometry layers checked.
-  await page.fill("#splineDensity", "0");
+  await page.uncheck("#splineOutline");
   for (let i = 1; i < 7; i++) {
     await page.fill(`.el[data-i="${i}"] input[data-k="dy"]`, String(2.2 * i));
   }
