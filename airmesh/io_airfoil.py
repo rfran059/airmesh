@@ -281,6 +281,24 @@ def resample(foil: Airfoil, n_per_surface: int = 80, close_te: bool = True,
     (a sharp TE); ``False`` keeps them apart as a blunt TE of the original gap.
     """
     up, lo = foil.split()
+    # loader-appended closure, not a surface point. For an open/blunt TE this
+    # is a duplicate of the upper endpoint at the very end of the lower half;
+    # keeping it puts the straight TE bridge into the lower surface and makes
+    # close_te average the upper endpoint with itself. Dense resampling then
+    # follows the hook this leaves at the TE (Be 183-055 turned into a
+    # non-sharp C-grid contour once Smooth outline raised the station count).
+    # When collapsing to a sharp TE, move both surface endpoints to the true
+    # midpoint BEFORE resampling: shifting them after clustering leaves the
+    # nearest stations on the old endpoint and creates a kink at the cusp.
+    if (not foil.closed_te and foil.te_gap > 0 and len(lo) > 3
+            and np.allclose(lo[-1], up[0])):
+        lo = lo[:-1]
+        if close_te:
+            te = 0.5 * (up[0] + lo[-1])
+            up = up.copy()
+            lo = lo.copy()
+            up[0] = te
+            lo[-1] = te
     def length(pts):
         return float(np.hypot(*np.diff(pts, axis=0).T).sum())
 

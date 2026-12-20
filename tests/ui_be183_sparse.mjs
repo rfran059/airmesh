@@ -85,11 +85,17 @@ try {
   check("raising Surface pts 18 -> 30 refines the preview outline polyline",
     points30 > points18 * 1.5, JSON.stringify({ points18, points30 }));
 
-  // Real structured wall mesh (single airfoil, deterministic cgrid_blocks).
-  await page.selectOption("#topology", "cgrid_blocks");
-  await page.waitForTimeout(300);
+  // Real meshes. First the operator's stock UI default: quad BL + quad core
+  // with Geometry layers checked, which promotes to cgrid_quad and used to
+  // fail the sharp-TE check on this open-TE file at 18 Surface pts.
+  const defaults = await page.evaluate(() => ({
+    topo: document.querySelector("#topology").value,
+    layered: document.querySelector("#layeredCore").checked,
+  }));
+  check("stock defaults are quad + Geometry layers (reported failure path)",
+    defaults.topo === "quad" && defaults.layered === true, JSON.stringify(defaults));
 
-  async function meshWall(n) {
+  async function meshWall(n, expectedTopology) {
     if (n !== null) {
       await page.fill('.el[data-i="0"] input[data-k="n_per_surface"]', String(n));
       await page.waitForTimeout(300);
@@ -105,6 +111,11 @@ try {
       res.status() === 200 && typeof body.job === "string"
         && posted.elements?.[0]?.spline === true && posted.elements[0].spline_density === 1,
       `HTTP ${res.status()} job=${body.job}`);
+    if (expectedTopology) {
+      check(`n=${n ?? 30} posts topology ${expectedTopology}`,
+        posted.mesh?.topology === expectedTopology,
+        JSON.stringify({ topology: posted.mesh?.topology, layered: posted.mesh?.layered_core }));
+    }
     let job = null;
     const deadline = Date.now() + 240000;
     while (Date.now() < deadline) {
@@ -113,18 +124,23 @@ try {
       await new Promise((r) => setTimeout(r, 500));
     }
     const msh = job?.result?.msh;
-    check(`n=${n ?? 30} mesh job finished passed`, job?.status === "done" && typeof msh === "string"
-      && fs.existsSync(msh), JSON.stringify({ status: job?.status, error: job?.error }));
+    check(`n=${n ?? 30}: mesh job finished passed`,
+      job?.status === "done" && job?.result?.passed === true && typeof msh === "string"
+        && fs.existsSync(msh), JSON.stringify({ status: job?.status, error: job?.error }));
     return msh ? wallStations(msh) : 0;
   }
 
-  const wall30 = await meshWall(30);
-  const wall18 = await meshWall(18);
-  check("raising Surface pts 30 -> 18 changes the real wall station count",
-    wall30 > wall18, JSON.stringify({ wall18, wall30 }));
-  check("wall stations follow the 8 x Surface pts - 2 cap",
-    wall18 === 8 * 18 - 2 && wall30 === 8 * 30 - 2,
-    JSON.stringify({ wall18, wall30 }));
+  const wall30Default = await meshWall(30, "quad");
+  const wall18Default = await meshWall(18, "quad");
+  check("default quad+layers builds at stock 18 and refines at 30",
+    wall18Default === 8 * 18 - 2 && wall30Default === 8 * 30 - 2,
+    JSON.stringify({ wall18Default, wall30Default }));
+
+  await page.selectOption("#topology", "cgrid_blocks");
+  await page.waitForTimeout(300);
+  const wall18Blocks = await meshWall(18, "cgrid_blocks");
+  check("cgrid_blocks also builds stock 18 with the same wall stations",
+    wall18Blocks === wall18Default, JSON.stringify({ wall18Blocks, wall18Default }));
   check("no page errors", pageErrors.length === 0, pageErrors.slice(0, 2).join(" | "));
 } catch (err) {
   console.error("HARNESS ERROR:", err && err.stack ? err.stack : String(err));

@@ -327,7 +327,11 @@ refines both the spline outline between the file knots and the wall stations: a 
 33-point open-TE file such as Be 183-055 goes 18 → 30 → 40 `Surface pts` = 143 → 239 →
 319 wall stations, instead of plateauing at its knot count. Open/blunt contours are
 sampled off-knot too; before this, `samples_per_edge = 1` returned only the original
-knots until `Surface pts` exceeded them. Off uses the straight segments between the
+knots until `Surface pts` exceeded them. For an open/blunt TE the two physical endpoints
+are moved to their midpoint *before* cosine resampling, so dense stations follow the
+collapsed cusp instead of kinking around the old endpoints; at stock 18 Surface pts Be
+183-055 builds in quad + Geometry layers (promoted `cgrid_quad`), `cgrid`, `cgrid_quad`
+and `cgrid_blocks` without the sharp-trailing-edge rejection. Off uses the straight segments between the
 imported points at `Surface pts` per side (`2 × Surface pts − 1` wall stations) and is
 byte-identical. In the geometry-layer modes (C-grid, or Geometry layers checked),
 `Surface pts` is the numeric wall-resolution setting: it sets the wall stations and
@@ -523,7 +527,7 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 
 ## What is verified
 
-- 691 tests (`pytest -q`: 691 collected, 669 passed, 22 skipped on this Windows
+- 693 tests (`pytest -q`: 693 collected, 671 passed, 22 skipped on this Windows
   Python 3.12 run), including a real gmsh run that asserts
   **the first cell row is dy₁ thick** (0.0105 mm measured against a 0.0105 mm y⁺=1
   target) and that the exported MSH re-opens with all seven zones, plus the

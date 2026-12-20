@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from airmesh import io_airfoil as io, placement, spline
+from airmesh import io_airfoil as io, mesher, placement, sizing, spline
 
 FIXTURE = (Path.home() / "Documents/Highlander Racing/26E-Aerodynamics"
            / "Wing Coords/xflr5/BE122 125.dat")
@@ -349,6 +349,53 @@ def test_be183_055_surface_points_refine_mesh_outline():
         counts.append(len(prepared.coords))
         assert len(prepared.coords) == 8 * n - 1, counts
     assert counts == [143, 239, 319], counts
+
+
+def test_open_blunt_te_close_keeps_a_sharp_cusp_at_dense_spacing(tmp_path):
+    """Closing an open TE must move the surface endpoints to their midpoint
+    *before* cosine resampling. Moving them after sampling leaves the nearest
+    stations on the old endpoints and makes a kink: at 18 Surface pts with
+    Smooth outline on (143 stations, nose_cluster 1.0) Be 183-055 hit
+    'C-grid contour must start and end at a sharp trailing edge'."""
+    path = tmp_path / "blunt_te.dat"
+    _write_blunt_te_file(path)
+    for smooth in (True, False):
+        spec = placement.ElementSpec(path=str(path), chord_mm=100.0,
+                                     spline=smooth,
+                                     spline_density=1 if smooth else 0,
+                                     n_per_surface=18, nose_cluster=1.0,
+                                     close_te=True)
+        prepared = placement.prepare(spec)
+        p = prepared.coords
+        t = np.diff(p, axis=0)
+        t /= np.linalg.norm(t, axis=1)[:, None]
+        assert float(np.dot(t[-1], t[0])) < -0.5, smooth
+        # The real cusp check in cgrid (oriented CCW) must accept it.
+        from airmesh import cgrid
+        wall, _, _, _ = cgrid._wall_frame(p)
+        assert len(wall) == len(p)
+
+
+@pytest.mark.skipif(not BE183_055_FIXTURE.is_file(),
+                    reason="Be 183-055 Benzing fixture not available")
+def test_be183_055_stock_18_builds_every_cgrid_topology():
+    """Stock 18 Surface pts, Smooth outline on: the default quad + Geometry
+    layers (promoted to cgrid_quad), plain cgrid, cgrid_quad and cgrid_blocks
+    must all build instead of failing the sharp trailing-edge check."""
+    spec = placement.ElementSpec(
+        path=str(BE183_055_FIXTURE), chord_mm=100.0, spline=True,
+        spline_density=1, n_per_surface=18, nose_cluster=1.0)
+    pts = placement.place([spec])
+    s = sizing.solve(sizing.Flow(U=15.0, chord_mm=100.0), y_plus=2.0,
+                     layers=4, growth=1.2)
+    for topology, layered in (("quad", True), ("cgrid", False),
+                              ("cgrid_quad", False), ("cgrid_blocks", False)):
+        params = mesher.MeshParams(
+            topology=topology, layered_core=layered, dy1_mm=s.dy1_mm,
+            layers=4, growth=1.2, max_size_mm=25.0, min_size_mm=0.05)
+        result = mesher.build(pts, params)
+        assert result.metrics["inverted"] == 0, topology
+        assert result.passed, (topology, result.gates)
 
 
 @pytest.mark.skipif(not BE183_FIXTURE.is_file(),

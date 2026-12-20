@@ -184,8 +184,9 @@ def prepare(spec: ElementSpec) -> Airfoil:
             leading_index = int(np.argmin(np.linalg.norm(
                 smooth - leading_edge, axis=1)))
             foil = Airfoil(
-                name=foil.name, coords=smooth, chord=foil.chord, closed_te=True,
-                te_gap=0.0, source=foil.source, points_in=foil.points_in,
+                name=foil.name, coords=smooth, chord=foil.chord,
+                closed_te=foil.closed_te, te_gap=foil.te_gap,
+                source=foil.source, points_in=foil.points_in,
                 le_index=leading_index,
                 notes=[*foil.notes,
                        f"spline outline: {len(smooth)} point arclength cubic "
