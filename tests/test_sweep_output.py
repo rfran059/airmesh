@@ -41,6 +41,7 @@ def test_sweep_writes_labelled_mesh_and_fluent_folders(tmp_path, fluent):
     rows = list(csv.DictReader((mesh_dir / "case_manifest.csv").open(encoding="utf-8")))
     assert len(rows) == 2
     assert all(r["gates_pass"] == "True" for r in rows)
+    assert all(r["boundary_mode"] == "free_air" for r in rows)
 
     if fluent:
         natives = sorted(native_dir.glob("*_fluent.msh"))

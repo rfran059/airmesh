@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import mesher, output, placement, script_emit, sizing, wake
+from . import export_fluent, mesher, output, placement, script_emit, sizing, wake
 from .processes import headless_kwargs
 
 JOBS: dict[str, "Job"] = {}
@@ -122,6 +122,7 @@ class Job:
     started: float = field(default_factory=time.time)
     finished: float | None = None
     outdir: Path | None = None
+    boundary_mode: str = "free_air"
     base: str = "airfoil"
     # logical name -> absolute published path. Populated at publish time only, so a
     # download URL can never point at a private staging file or a rejected artifact.
@@ -2797,8 +2798,15 @@ def resolve_sizing(payload: dict, specs: list | None = None) -> tuple[sizing.Siz
     return per[0], per
 
 
+def boundary_mode(payload: dict) -> str:
+    """Boundary preset recorded for a job (mesh.boundary_mode, default free_air)."""
+    mesh = payload.get("mesh") if isinstance(payload, dict) else None
+    mode = mesh.get("boundary_mode") if isinstance(mesh, dict) else None
+    return export_fluent.normalize_mode(mode)
+
+
 def _to_fluent(msh: Path, out: Path, job: "Job" | None = None,
-               expected_identity=None) -> Path | None:
+               expected_identity=None, boundary_mode: str | None = None) -> Path | None:
     """Convert a finished .msh into Fluent's 2D format, in its own process.
 
     ``gmsh.initialize()`` installs a SIGINT handler and is only legal on the main
@@ -2878,9 +2886,13 @@ def _to_fluent(msh: Path, out: Path, job: "Job" | None = None,
                 _shx.rmtree(_snap_dir, ignore_errors=True)
             return None
     try:
+        if boundary_mode is None and job is not None:
+            boundary_mode = getattr(job, "boundary_mode", None)
+        boundary_mode = export_fluent.normalize_mode(boundary_mode)
         out.parent.mkdir(parents=True, exist_ok=True)
         proc = subprocess.run([sys.executable, "-m", "airmesh.fluent_cli",
-                               "--msh", str(_conv_in), "--out", str(tmp)],
+                               "--msh", str(_conv_in), "--out", str(tmp),
+                               "--boundary-mode", boundary_mode],
                               cwd=str(Path(__file__).resolve().parent.parent),
                               capture_output=True, text=True, timeout=600, **headless_kwargs())
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -3472,10 +3484,13 @@ def run_job(job: Job, payload: dict) -> None:
                             f"Both default to offset 0 and AoA 0 — set element {b + 1}'s "
                             f"offset y to about {-1.1 * (1 + b - a):.2f} × main chord "
                             f"(or raise its offset x) to build a stack")
+                _boundary_mode = boundary_mode(payload)
+                job.boundary_mode = _boundary_mode
                 doc = {
                     "_meta": {"chord_mm": chord, "le": [float(le[0]), float(le[1])],
                               "element_te": [(0.5 * (e[0] + e[-1])).tolist() for e in pts],
                               "elements": len(pts), "station": float(payload.get("station", 0.25)),
+                              "boundary_mode": _boundary_mode,
                               "sizing": s.as_dict(),
                               "sizing_per_element": [size.as_dict() for size in per_element]},
                     **params,
@@ -4413,6 +4428,7 @@ def _run_batch(job: Job, payload: dict) -> None:
             _note_worker_started(job)
 
             job.begin()
+            job.boundary_mode = boundary_mode(payload)
             b = payload["batch"]
             knob = str(b.get("knob", "stack_aoa"))
             if knob not in KNOBS:
@@ -4714,6 +4730,7 @@ def _run_batch(job: Job, payload: dict) -> None:
                              "min_sj": r.get("min_sj"),
                              "min_sicn": r.get("min_core_sicn") if r.get("min_core_sicn") is not None else r["min_sicn"],
                              "gates_pass": r.get("passed"), "msh": r["msh"],
+                             "boundary_mode": (r.get("_meta") or {}).get("boundary_mode", "free_air"),
                              "fluent_msh": r.get("fluent_msh")})
 
             # Manifest: write privately in this batch job's stage, publish a

@@ -66,12 +66,16 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="convert an airmesh .msh to Fluent 2D")
     ap.add_argument("--msh", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--boundary-mode", choices=("free_air", "ground_effect", "wind_tunnel"),
+                    default="free_air",
+                    help="top/bottom boundary preset for the Fluent export")
     args = ap.parse_args(argv)
 
     from . import export_fluent
 
     xy, quads, tris, boundary = read_msh(args.msh)
-    written = export_fluent.write(Path(args.out), xy, quads, boundary, tris)
+    written = export_fluent.write(Path(args.out), xy, quads, boundary, tris,
+                                  boundary_mode=args.boundary_mode)
     print(f"wrote {written} ({len(quads)} quads + {len(tris)} triangles, "
           f"{len(boundary)} zones)")
     return 0

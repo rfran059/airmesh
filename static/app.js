@@ -533,6 +533,7 @@ function payload() {
     outlet_c: inMMDomain ? num($("#outlet").value, 10) / mainChord : num($("#outlet").value, 10),
     top_c: inMMDomain ? num($("#topc").value, 6) / mainChord : num($("#topc").value, 6),
     bottom_c: inMMDomain ? num($("#bottomc").value, 6) / mainChord : num($("#bottomc").value, 6),
+    boundary_mode: $("#boundaryMode").value,
   };
   if (!wakeLegacy) {
     mesh.wake_width_start_c = num($("#wakeWidthStart").value, 0.25);
@@ -953,6 +954,7 @@ $("#topology").onchange = () => { renderElements(); refreshSizing(); schedulePre
 // The switch changes which controls apply, so the locks have to follow it.
 $("#layeredCore").onchange = () => { renderElements(); refreshSizing(); schedulePreview(); };
 $("#splineOutline").onchange = () => { saveSettings(); schedulePreview(); };
+$("#boundaryMode").onchange = () => { saveSettings(); };
 $("#wake").onchange = syncWakeRows;
 // Editing any shape control opts into the explicit start/end pair; untouched
 // migrated v6 settings stay on the legacy single-width payload.
@@ -1084,7 +1086,7 @@ const SKEY = "airmesh.settings.v6";   // v6: the spline outline is an on/off swi
 const FIELD_IDS = ["U", "rho", "Tc", "layers", "growth", "mode", "yplus", "wallCells",
   "topology", "splineOutline", "maxSize", "minSize", "curvature", "wake", "wakeLen",
   "wakeStart", "wakeWidthStart", "wakeWidthEnd", "wakeLegacy",
-  "inlet", "outlet", "topc", "bottomc", "outDir", "window", "teTrim",
+  "inlet", "outlet", "topc", "bottomc", "boundaryMode", "outDir", "window", "teTrim",
   "wakeRatio", "wakeShift", "cgridColumns", "cgridBlockRows", "coreFirstRow", "layeredCore", "aspectCap", "wakeSizeUnit",
   "channelSize", "channelSizeUnit", "channelReach",
   "offsetUnit", "domainUnit", "orientation", "knob", "start", "stop", "step"];

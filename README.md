@@ -359,9 +359,24 @@ Other topologies keep their original sampling.
 A run writes `<case>.msh` only: the Gmsh-format mesh in millimetres used for
 previews and Gmsh inspection. The Fluent copy is **opt-in** — press **Export .msh**
 beside *Open in Gmsh* after a successful run and the app converts that job's mesh
-to native 2D Fluent format in metres (inlet/outlet velocity-inlet/pressure-outlet,
-top/bottom symmetry, each airfoil a wall). It never re-meshes, never writes a second
-copy of every run, and repeats the conversion only once the .msh changes.
+to native 2D Fluent format in metres (inlet velocity-inlet, outlet pressure-outlet,
+each airfoil a wall). It never re-meshes, never writes a second copy of every run,
+and repeats the conversion only once the .msh changes.
+
+**Top/bottom boundary (Fluent export)** in section 5 sets the lateral zone types
+recorded with each job (defaults to Free air, matching older jobs):
+
+- **Free air** — `top` and `bottom` are symmetry (slip far-field boundaries).
+- **Ground effect** — `top` is symmetry and `bottom` is a wall; in Fluent set that
+  bottom wall's velocity to the freestream `U` in the same direction as the inlet
+  flow for a moving road. A wall is the only zone type the mesh carries, so the wall
+  motion itself is a Fluent boundary-condition setting, not geometry.
+- **Wind tunnel** — both `top` and `bottom` are stationary no-slip walls.
+
+The setting changes only the zone types written to the Fluent file; the Gmsh mesh
+geometry is identical. A job's recorded choice is used both by automatic sweep
+Fluent exports and by the later **Export .msh** button. Each sweep case also records
+`boundary_mode` in its manifest CSV.
 
 Each element sizes its own inflation stack from its own chord Reynolds number, so a
 short flap is not forced to the main element's y⁺. At 30 m/s: 100 mm → Re 205,378,
@@ -502,7 +517,7 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 
 ## What is verified
 
-- 675 tests (`pytest -q`: 675 collected, 653 passed, 22 skipped on this Windows
+- 688 tests (`pytest -q`: 688 collected, 666 passed, 22 skipped on this Windows
   Python 3.12 run), including a real gmsh run that asserts
   **the first cell row is dy₁ thick** (0.0105 mm measured against a 0.0105 mm y⁺=1
   target) and that the exported MSH re-opens with all seven zones, plus the

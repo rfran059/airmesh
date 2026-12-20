@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import gmsh_open, io_airfoil as io
+from . import export_fluent as _export_fluent
 from . import output as _output
 from . import runner, sizing, sizefield, wake
 from .processes import headless_kwargs
@@ -1030,6 +1031,10 @@ def _validate_payload_blocks(payload: dict) -> None:
         _cfg_block(payload, _key)   # raises ValueError on non-mappings
         if payload.get(_key) is None:
             payload[_key] = {}
+    try:
+        _export_fluent.normalize_mode(payload["mesh"].get("boundary_mode"))
+    except ValueError as exc:
+        raise ValueError(f'"mesh.boundary_mode": {exc}') from exc
 
 
 @app.post("/api/sizemap")
@@ -1829,6 +1834,9 @@ def _export_fluent_txn(job, jid, msh, trusted, owned_dir, owned_out, shared_out,
                        canon_shared=None, auth_msh_identity=None,
                        auth_fluent_entry=None) -> dict:
     from . import output as _output
+    _meta = job.result.get("_meta") if isinstance(job.result, dict) else None
+    _boundary_mode = _export_fluent.normalize_mode(
+        _meta.get("boundary_mode") if isinstance(_meta, dict) else None)
     if canon_shared is not None and _output.lexical_canonical(shared_out) != canon_shared:
         raise HTTPException(400, "export destination changed during transaction")
     # Cache hit ONLY on registered provenance: the registered entry must be
@@ -2076,7 +2084,8 @@ def _export_fluent_txn(job, jid, msh, trusted, owned_dir, owned_out, shared_out,
                 os.close(_mfd)
             try:
                 proc = subprocess.run([sys.executable, "-m", "airmesh.fluent_cli",
-                                       "--msh", str(_mesh_snapshot), "--out", str(tmp)],
+                                       "--msh", str(_mesh_snapshot), "--out", str(tmp),
+                                       "--boundary-mode", _boundary_mode],
                                       cwd=str(ROOT), capture_output=True, text=True,
                                       timeout=300, **headless_kwargs())
             except subprocess.TimeoutExpired as exc:

@@ -8,18 +8,37 @@ _TRI, _QUAD = 1, 3
 
 # (numeric face BC type, Fluent zone type string)
 _BC = {'interior': (2, 'interior'), 'inlet': (10, 'velocity-inlet'),
-       'outlet': (5, 'pressure-outlet'), 'top': (7, 'symmetry'),
-       'bottom': (7, 'symmetry')}
+       'outlet': (5, 'pressure-outlet')}
+
+# Domain presets for the lateral boundaries (top/bottom).  The mesh geometry is
+# identical; only the zone types written for the Fluent export change.
+BOUNDARY_MODES = ('free_air', 'ground_effect', 'wind_tunnel')
+_MODE_BC = {
+    'free_air': {'top': (7, 'symmetry'), 'bottom': (7, 'symmetry')},
+    'ground_effect': {'top': (7, 'symmetry'), 'bottom': (3, 'wall')},
+    'wind_tunnel': {'top': (3, 'wall'), 'bottom': (3, 'wall')},
+}
 
 
-def _type(zone):
+def normalize_mode(mode) -> str:
+    """Canonical boundary preset name; absent/blank means the historical free air."""
+    if mode is None or mode == '':
+        return 'free_air'
+    if not isinstance(mode, str) or mode not in _MODE_BC:
+        raise ValueError(f"boundary_mode must be one of {', '.join(BOUNDARY_MODES)}; got {mode!r}")
+    return mode
+
+
+def _type(zone, boundary_mode='free_air'):
     """Fluent BC pair for a zone name; every ``airfoil_N_wall`` is a wall."""
     if zone.startswith('airfoil') and zone.endswith('_wall'):
         return 3, 'wall'
+    if zone in ('top', 'bottom'):
+        return _MODE_BC[boundary_mode][zone]
     return _BC[zone]
 
 
-def write(path: Path, xy_mm, quads, boundary, tris=()) -> Path:
+def write(path: Path, xy_mm, quads, boundary, tris=(), boundary_mode='free_air') -> Path:
     """Write zone-labelled faces and cell adjacency, scaling mm to metres.
 
     Cells are counterclockwise and may be quads or triangles: a recombined hybrid core is
@@ -31,7 +50,13 @@ def write(path: Path, xy_mm, quads, boundary, tris=()) -> Path:
     Both element types go into **one** mixed fluid section (element type 0 plus a
     per-cell type list), as Ansys documents for a zone containing more than one
     element type; two separate cell zones for the same fluid region were invalid.
+
+    ``boundary_mode`` selects the top/bottom Fluent zone types: free_air
+    (symmetry/symmetry, the historical default), ground_effect (symmetry top,
+    wall bottom; set that wall moving at U in Fluent for a rolling road), or
+    wind_tunnel (no-slip walls top/bottom).
     """
+    boundary_mode = normalize_mode(boundary_mode)
     xy = np.asarray(xy_mm, dtype=float)
     quads = np.asarray(quads, dtype=int).reshape(-1, 4)
     tris = np.asarray(tris, dtype=int).reshape(-1, 3)
@@ -122,7 +147,7 @@ def write(path: Path, xy_mm, quads, boundary, tris=()) -> Path:
     for tag, (zone, values) in enumerate(faces.items(), 3):
         if not values:
             continue
-        bc, kind = _type(zone)
+        bc, kind = _type(zone, boundary_mode)
         last = first + len(values) - 1
         text.append(f'(13 ({tag:x} {first:x} {last:x} {bc:x} 2)(')
         text.extend(f'{a:x} {b:x} {c0:x} {c1:x}' for a, b, c0, c1 in values)
