@@ -16,6 +16,8 @@ FIXTURE = (Path.home() / "Documents/Highlander Racing/26E-Aerodynamics"
            / "Wing Coords/xflr5/BE122 125.dat")
 BE183_FIXTURE = (Path.home() / "hermes workspace" / "Benzing_Airfoils"
                  / "txt" / "Be_183-056.txt")
+BE183_055_FIXTURE = (Path.home() / "hermes workspace" / "Benzing_Airfoils"
+                     / "txt" / "Be_183-055.txt")
 
 
 # --------------------------------------------------------------------------
@@ -181,6 +183,21 @@ def test_n_smaller_than_knots_is_refused():
         spline.resample(raw, n=10)
 
 
+def test_n_returns_the_requested_number_of_output_points():
+    raw = _section(30)
+    # Closed adaptive nose refinement has its own floor (765 here); above it n
+    # is exact.  An open contour has no adaptive floor, so n is exact directly.
+    closed = spline.resample(raw, n=800)
+    assert len(closed) == 800
+    assert np.allclose(closed[0], closed[-1])
+    open_out = spline.resample(raw[:-1], n=151)
+    assert len(open_out) == 151
+    assert np.allclose(open_out[0], open_out[-1])
+    assert np.allclose(open_out[-2], raw[-2])   # straight TE bridge kept
+    tiny = spline.resample(raw, n=80)
+    assert len(tiny) >= 80
+
+
 def test_output_over_the_validation_budget_is_refused():
     """An outline larger than the checks can certify must not be returned.
 
@@ -297,6 +314,41 @@ def test_open_blunt_te_spline_keeps_te_face_out_of_cubic_fit(tmp_path):
     prepared = placement.prepare(spec)
     assert prepared.coords.shape[0] > len(raw)
     assert np.all(np.isfinite(prepared.coords))
+
+
+def test_open_sparse_outline_refines_as_surface_points_increase(tmp_path):
+    """A sparse open blunt-TE section used to plateau at its knot count with
+    Smooth outline ON: raising Surface pts from 18 to 30 returned the same
+    34-point polygon.  The spline is now sampled at 4x Surface pts per side,
+    so stations and curve detail grow with the control."""
+    path = tmp_path / "blunt_te.dat"
+    raw = _write_blunt_te_file(path)
+    counts = []
+    for n in (18, 30, 60):
+        spec = placement.ElementSpec(path=str(path), spline=True,
+                                     spline_density=1, n_per_surface=n)
+        prepared = placement.prepare(spec)
+        counts.append(len(prepared.coords))
+        assert len(prepared.coords) == 8 * n - 1          # 2 * (4n) - 1
+        assert len(prepared.coords) > len(raw)
+        assert not _self_intersects(prepared.coords[:-1])
+    assert counts[0] < counts[1] < counts[2], counts
+
+
+@pytest.mark.skipif(not BE183_055_FIXTURE.is_file(),
+                    reason="Be 183-055 Benzing fixture not available")
+def test_be183_055_surface_points_refine_mesh_outline():
+    """The operator's sparse 33-point open-TE file: 18 -> 30 -> 40 Surface pts
+    must increase the wall stations instead of staying at 33 spline knots."""
+    counts = []
+    for n in (18, 30, 40):
+        spec = placement.ElementSpec(
+            path=str(BE183_055_FIXTURE), chord_mm=100.0, spline=True,
+            spline_density=1, n_per_surface=n, nose_cluster=0.3)
+        prepared = placement.prepare(spec)
+        counts.append(len(prepared.coords))
+        assert len(prepared.coords) == 8 * n - 1, counts
+    assert counts == [143, 239, 319], counts
 
 
 @pytest.mark.skipif(not BE183_FIXTURE.is_file(),

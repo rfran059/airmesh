@@ -16,7 +16,7 @@ const TOPOLOGY_HELP = {
   cgrid_blocks: "Mapped all-quad blocks with full inflation for one airfoil. Surface points and core rows set density.",
 };
 const isCgridMode = (mode) => ["cgrid", "cgrid_quad", "cgrid_blocks"].includes(mode);
-const SPLINE_HELP = "On fits a smooth curve through every file point and keeps the trailing-edge cusp; off uses the straight segments between them. In the geometry-layer modes (C-grid, or Geometry layers checked), Surface pts is the numeric wall-resolution setting and the wall-station count per side is capped at 4× Surface pts; when Geometry layers is unchecked in the unstructured mode, Wall cells per surface still applies. Smoothing can refine the wall near the nose.";
+const SPLINE_HELP = "On fits a smooth curve through every file point and keeps the trailing-edge cusp; it samples that curve at 4× Surface pts per side (the wall-station count is capped at 4× Surface pts per side), so raising Surface pts refines both the outline and the wall stations. Off uses the straight segments between the file points. In the geometry-layer modes (C-grid, or Geometry layers checked), Surface pts sets wall stations; when Geometry layers is unchecked in the unstructured mode, Wall cells per surface still applies.";
 
 /* Maximum number of airfoil elements accepted by the backend (/api/upload). */
 const MAX_ELEMENTS = 7;

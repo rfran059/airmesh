@@ -128,8 +128,9 @@ def _rotate(pts: np.ndarray, deg: float, pivot: np.ndarray) -> np.ndarray:
                             p[:, 0] * s + p[:, 1] * c]) + pivot
 
 
-@lru_cache(maxsize=32)
-def _smooth_file(path: Path, version: tuple[int, int], density: int) -> np.ndarray:
+@lru_cache(maxsize=64)
+def _smooth_file(path: Path, version: tuple[int, int], density: int,
+                 total: int | None = None) -> np.ndarray:
     # Placement-only edits do not change the shape. Reuse the validated spline.
     from . import spline
     foil = load(path)
@@ -142,7 +143,16 @@ def _smooth_file(path: Path, version: tuple[int, int], density: int) -> np.ndarr
         # Fitting the appended closure as a cubic surface edge pins the wrong
         # end derivative and overshoots on sparse Benzing sections (Be 183-056).
         coords = coords[:-1]
-    points = np.asarray(spline.resample(coords, samples_per_edge=density))
+    base = np.asarray(spline.resample(coords, samples_per_edge=density))
+    if total is None or int(total) <= len(base):
+        points = base
+    else:
+        # Sample the spline between its knots at the requested wall resolution.
+        # With samples_per_edge == 1 a sparse open contour returns only its
+        # knots, so raising Surface pts used to add straight points on the old
+        # polygon instead of a finer smooth outline.
+        points = np.asarray(spline.resample(coords, n=int(total),
+                                            samples_per_edge=density))
     points.setflags(write=False)
     return points
 
@@ -156,12 +166,21 @@ def prepare(spec: ElementSpec) -> Airfoil:
     """
     if spec.foil is None:
         foil = load(spec.path, name=spec.name)
+        target_n = spec.n_per_surface
         if spec.spline:
+            # Smooth outline ON: sample the interpolating spline at 4x the
+            # requested stations per side.  The 4x ceiling is the documented
+            # station cap for the geometry-layer wall; using it as the sample
+            # target makes it independent of how many knots the source file had
+            # (sparse open sections such as Be 183-055 used to plateau at their
+            # knot count until Surface pts exceeded that count).
+            target_n = 4 * max(1, int(spec.n_per_surface))
             leading_edge = np.asarray(foil.le, dtype=float)
             path = Path(spec.path).resolve()
             stat = path.stat()
+            density = max(1, int(spec.spline_density))
             smooth = _smooth_file(path, (stat.st_mtime_ns, stat.st_size),
-                                  max(1, int(spec.spline_density)))
+                                  density, 2 * target_n)
             leading_index = int(np.argmin(np.linalg.norm(
                 smooth - leading_edge, axis=1)))
             foil = Airfoil(
@@ -170,21 +189,11 @@ def prepare(spec: ElementSpec) -> Airfoil:
                 le_index=leading_index,
                 notes=[*foil.notes,
                        f"spline outline: {len(smooth)} point arclength cubic "
-                       f"({max(1, int(spec.spline_density))}/edge)"])
+                       f"({density}/edge)"])
         # Classify camber before resampling: the sign is an integral over the
         # section's own surfaces, so it must not depend on how many stations the
         # resampler happened to put on each side (and it is evaluated once).
         auto_flip = spec.mirror == "auto" and camber_sign(foil) > 0
-        # With a spline the sample count IS the resolution: every spline point becomes a
-        # wall station and therefore an inflation column. Resampling back to a fixed
-        # n_per_surface silently threw that away, which is why raising the density changed
-        # nothing. Whichever is larger wins; with the spline off the count is untouched.
-        target_n = spec.n_per_surface
-        if spec.spline:
-            # Capped so a dense file at a high density cannot explode the mesh:
-            # 4x the requested surface count is the most the spline may add.
-            target_n = min(max(spec.n_per_surface, len(foil.coords) - 1),
-                           4 * spec.n_per_surface)
         foil = resample(foil, n_per_surface=target_n, close_te=spec.close_te,
                         cluster=spec.nose_cluster)
         foil = foil.normalized()

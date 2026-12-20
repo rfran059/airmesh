@@ -28,10 +28,11 @@ def test_density_adds_wall_stations_and_so_adds_cells():
     """The reported bug: raising the density changed nothing because the contour was
     resampled back to a fixed n_per_surface afterwards.
 
-    The spline path now saturates the 4x station cap at density 1 (measured at 17, 30,
-    45 and 90 surface points), so for a single element the *surface points* are what
-    set the wall density and the density number only switches the spline on. The
-    resolution that the density used to buy is what the cap now enforces.
+    The spline path samples the curve at 4x the requested Surface pts per side, so the
+    cap is reached directly and the station count scales with the control (for a single
+    element the density number only switches the spline on). The former resolution that
+    the density bought is now controlled by Surface pts for every contour, including
+    sparse open/blunt files.
     """
     off = stations(0)
     one = stations(1)

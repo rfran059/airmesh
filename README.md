@@ -321,18 +321,24 @@ TE files such as Be 183-056 are smoothed from their two physical TE endpoints be
 loader's closure duplicate is appended: the short TE face remains a straight bridge
 instead of being fitted as a cubic surface edge, which previously overshot by about
 1.14 % chord on sparse Benzing points and tripped the deviation gate.
-*Smooth outline* is an on/off switch in the UI. On fits the curve and lets the
-adaptive leading-edge samples refine the wall; off uses the straight segments between
-imported points and is byte-identical. In the geometry-layer modes (C-grid, or Geometry
-layers checked), `Surface pts` is the numeric wall-resolution setting: it sets the wall
-stations and therefore the number of inflation columns per element. When Geometry layers
-is unchecked in the unstructured mode, `Wall cells per surface` remains the numeric
-target instead; the two modes should not be conflated. Smoothing can change the resulting
-station count by refining near the nose, but in the geometry-layer modes the wall-station
-count per side is capped at 4× `Surface pts` in total (the station count is
-`min(max(Surface pts, spline samples − 1), 4 × Surface pts)` per side). The former numeric `Spline density` box was replaced by the switch: zero was off, positive
-values fitted the spline, and positive values above 1 often produced the same capped
-station count on sparse files. The API still accepts legacy `spline_density` integers
+*Smooth outline* is an on/off switch in the UI. On fits the curve and samples it at
+**4× `Surface pts` per side** (the documented station cap), so raising `Surface pts`
+refines both the spline outline between the file knots and the wall stations: a sparse
+33-point open-TE file such as Be 183-055 goes 18 → 30 → 40 `Surface pts` = 143 → 239 →
+319 wall stations, instead of plateauing at its knot count. Open/blunt contours are
+sampled off-knot too; before this, `samples_per_edge = 1` returned only the original
+knots until `Surface pts` exceeded them. Off uses the straight segments between the
+imported points at `Surface pts` per side (`2 × Surface pts − 1` wall stations) and is
+byte-identical. In the geometry-layer modes (C-grid, or Geometry layers checked),
+`Surface pts` is the numeric wall-resolution setting: it sets the wall stations and
+therefore the number of inflation columns per element. When Geometry layers is unchecked
+in the unstructured mode, `Wall cells per surface` remains the numeric target instead;
+the two modes should not be conflated. Smoothing can change the resulting station count
+by refining near the nose, but the wall-station count per side is capped at 4×
+`Surface pts`, and when Smooth outline is on the spline is sampled at that cap
+(`8 × Surface pts − 1` wall stations for a closed wall loop). The former numeric `Spline density` box was replaced by the switch: zero was off, positive
+values fitted the spline, and positive values above 1 produced the same station count
+once the cap applied. The API still accepts legacy `spline_density` integers
 for older payloads and multi-element scripts (a single-element request is collapsed to
 0/1), but it is not a UI control. The resampler refuses self-intersections, folded
 outlines, non-finite input and subsampling below the knot count. Smooth outline works in
@@ -517,7 +523,7 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 
 ## What is verified
 
-- 688 tests (`pytest -q`: 688 collected, 666 passed, 22 skipped on this Windows
+- 691 tests (`pytest -q`: 691 collected, 669 passed, 22 skipped on this Windows
   Python 3.12 run), including a real gmsh run that asserts
   **the first cell row is dy₁ thick** (0.0105 mm measured against a 0.0105 mm y⁺=1
   target) and that the exported MSH re-opens with all seven zones, plus the

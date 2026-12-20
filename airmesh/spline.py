@@ -539,11 +539,17 @@ def resample(contour, n: int | None = None, samples_per_edge: int = 1,
             seg = np.diff(tk)
             lengths.extend(seg)
             edges_per.append(len(seg))
-        requested = int(n) - (sum(int(c.sum()) for c in per_surface)
-                              + int(add_closing_point))
-        counts = _distribute(np.asarray(lengths), sum(edges_per), max(0, requested))
+        # ``n`` counts output points.  One subdivision per edge already gives
+        # ``base_out`` points; closed adaptive nose refinement may already add
+        # more than that.  Distribute only the interior samples still needed,
+        # as an *extra* count on top of each edge's minimum of one (_distribute
+        # starts at ones, so subtract it before adding to per_surface).
+        requested = max(0, int(n) - base_out)
+        adaptive_extra = sum(int(c.sum()) - len(c) for c in per_surface)
+        extra = _distribute(np.asarray(lengths), sum(edges_per),
+                            max(0, requested - adaptive_extra)) - 1
         split = np.cumsum(edges_per)[:-1]
-        per_surface = [a + b for a, b in zip(per_surface, np.split(counts, split))]
+        per_surface = [a + b for a, b in zip(per_surface, np.split(extra, split))]
     # If n is None, use the leading-edge distribution computed above.
 
     # Refuse before allocating: an outline larger than the validation budget would
