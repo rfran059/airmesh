@@ -1,0 +1,150 @@
+import csv
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from airmesh import cgrid_blocks, fluent_journal, output, runner, sizing
+
+
+def test_stack_plan_keeps_artifacts_together(tmp_path):
+    plan = output.resolve({"output": {"layout": "stack", "dir": str(tmp_path),
+                                     "base_name": "Main + Flap"}})
+    assert plan.msh == tmp_path / "Main_+_Flap" / "Main_+_Flap.msh"
+    assert plan.fluent_msh.parent == plan.journal.parent == plan.msh.parent
+    assert plan.journal.name == "Main_+_Flap.jou"
+    assert plan.want_fluent
+
+
+def test_graded_side_preserves_seam_interval_and_endpoint():
+    start, end = np.array([1., 2.]), np.array([4., 6.])
+    points = cgrid_blocks._graded(start, end, 8, first_gap=0.73)
+    assert np.linalg.norm(points[1] - start) == pytest.approx(0.73)
+    assert points[-1] == pytest.approx(end)
+
+
+def test_stack_plan_rejects_redirected_stack_folder(tmp_path):
+    root, outside = tmp_path / "output", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    try:
+        (root / "stack").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks unavailable")
+    with pytest.raises(ValueError, match="redirect"):
+        output.resolve({"output": {"layout": "stack", "dir": str(root),
+                                  "base_name": "stack"}})
+    assert not list(outside.iterdir())
+
+
+@pytest.mark.parametrize(("raw", "safe"), [("CON.txt", "_CON.txt"),
+                                            ("COM¹", "_COM¹"),
+                                            ("a\tb\nc", "a_b_c"),
+                                            ("x" * 89 + ".overflow", "x" * 89)])
+def test_stack_names_survive_windows_path_rules(tmp_path, raw, safe):
+    assert output.stack_directory(tmp_path, raw).name == safe
+
+
+def setup(tmp_path):
+    foil = tmp_path / "sample.dat"
+    x = (1 + np.cos(np.linspace(0, np.pi, 50))) / 2
+    y = 0.12 * x**0.5 * (1 - x)
+    np.savetxt(foil, np.column_stack((np.r_[x, x[-2::-1]], np.r_[y, -y[-2::-1]])))
+    return {
+        "elements": [{"path": str(foil), "chord_mm": 100, "n_per_surface": 35}],
+        "mesh": {"topology": "cgrid", "max_size_mm": 25, "boundary_mode": "ground_effect"},
+        "sizing": {"mode": "yplus", "layers": 6},
+        "flow": {"U": 27.3, "rho": 1.19, "mu": 1.801e-5},
+        "output": {"layout": "stack", "dir": str(tmp_path / "output"), "base_name": "Main + Flap"},
+    }
+
+
+def test_single_run_delivers_registered_fluent_mesh_and_journal(tmp_path):
+    payload = setup(tmp_path)
+    job = runner.Job(id="single-bundle", kind="mesh")
+    runner.run_job(job, payload)
+    assert job.status == "done", job.error
+    stack = tmp_path / "output" / "Main_+_Flap"
+    assert {p.name for p in stack.iterdir() if p.is_file()} == {
+        "Main_+_Flap.msh", "Main_+_Flap_fluent.msh", "Main_+_Flap.jou",
+    }
+    for key in ("msh", "fluent_msh", "fluent_journal"):
+        owned = Path(job.artifacts[key])
+        assert owned == Path(job.result[key])
+        assert owned.parent == stack / ".jobs" / job.id
+        assert owned.read_bytes() == (stack / owned.name).read_bytes()
+    journal = Path(job.artifacts["fluent_journal"]).read_text(encoding="utf-8")
+    assert Path(job.artifacts["fluent_msh"]).as_posix() in journal
+    assert "vmag no 27.3" in journal
+    assert "constant 1.19" in journal
+
+    runner.JOBS.clear()
+    runner.load_history()
+    restored = runner.JOBS[job.id]
+    assert restored.artifacts["fluent_journal"] == job.artifacts["fluent_journal"]
+
+
+def test_bundle_rolls_back_after_journal_publish_failure(tmp_path, monkeypatch):
+    payload = setup(tmp_path)
+    plan = output.resolve(payload)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    destinations = {"msh": plan.msh, "fluent_msh": plan.fluent_msh,
+                    "fluent_journal": plan.journal}
+    staged = {}
+    for key, shared in destinations.items():
+        shared.write_text(f"previous {key}")
+        src = stage / shared.name
+        src.write_text(f"new {key}")
+        staged[key] = str(src)
+
+    publish = output.publish_shared
+
+    def fail_after_replace(src, dest, *args, **kwargs):
+        result = publish(src, dest, *args, **kwargs)
+        if dest == plan.journal:
+            raise OSError("journal installation failed")
+        return result
+
+    monkeypatch.setattr(output, "publish_shared", fail_after_replace)
+    job = runner.Job(id="bundle-rollback", kind="mesh")
+    with pytest.raises(OSError, match="journal installation failed"):
+        runner._publish_artifacts(job, plan, staged)
+    assert not job.artifacts
+    assert not list((plan.mesh_dir / ".jobs" / job.id).glob("*"))
+    for key, shared in destinations.items():
+        assert shared.read_text() == f"previous {key}"
+
+
+@pytest.mark.parametrize("mode", ["free_air", "ground_effect", "wind_tunnel"])
+def test_journal_configures_and_starts_fluent_without_exiting(tmp_path, mode):
+    mesh = tmp_path / "space here" / "wing_fluent.msh"
+    flow = sizing.Flow(U=27.3, rho=1.19, T_c=12)
+    journal = fluent_journal.render(mesh, tmp_path / "wing_solution", flow, mode)
+    assert '/file/set-tui-version "26.1"' in journal
+    assert f'"{mesh.as_posix()}"' in journal
+    assert f'"{mesh.name}"' in journal
+    assert f"constant {flow.viscosity():.15g}" in journal
+    assert ("motion-bc-moving vmag no 27.3 ni 1 nj 0" in journal) == (mode == "ground_effect")
+    assert journal.index('/solve/initialize/hyb-initialization') < journal.index('/solve/iterate 300')
+    assert '/file/write-case-data' in journal
+    assert '/exit' not in journal
+
+
+def test_stack_sweep_groups_all_three_artifacts_and_lists_them(tmp_path):
+    payload = setup(tmp_path)
+    payload["output"]["stack_name"] = "Named Stack"
+    payload["batch"] = {"knob": "stack_aoa", "start": 0, "stop": 2, "step": 2}
+    job = runner.Job(id="sweep-bundle", kind="batch")
+    runner._run_batch(job, payload)
+    assert job.status == "done", job.error
+    folder = output.resolve(payload).mesh_dir / "sweeps" / "sweep_stack_aoa_0_to_2_step2"
+    assert folder.parent.parent.name == "Named_Stack"
+    rows = list(csv.DictReader((folder / "Main_+_Flap_manifest.csv").read_text().splitlines()))
+    assert len(rows) == 2
+    assert len(list(folder.glob("*.jou"))) == 2
+    for row in rows:
+        for key in ("msh", "fluent_msh", "fluent_journal"):
+            assert row[key] == Path(row[key]).name
+            assert (folder / row[key]).is_file()
+        assert row["boundary_mode"] == "ground_effect"

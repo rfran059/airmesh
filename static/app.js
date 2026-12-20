@@ -11,8 +11,8 @@ const basename = (p) => String(p).split(/[\\/]/).pop();
 const TOPOLOGY_HELP = {
   quad: "All-quad mesh: boundary layers are recombined quads and the core is recombined front-Delaunay. Best for Fluent, 2–5 % of cells near a sharp trailing edge may come out as triangles.",
   tri: "Triangular core with quad boundary layers. More forgiving of awkward geometry, but Fluent resolves triangles more diffusely — use when quad meshing fails.",
-  cgrid: "Each sharp-trailed element gets structured wall layers, a quad tail fan and a nose guide. The core is triangular. Fewer fan sectors give fatter, higher-quality tip cells; more sectors resolve the wake angle more finely.",
-  cgrid_quad: "Same quad tail fans and nose guides, with a recombined, quad-dominant core. Some core triangles can remain. Fewer fan sectors give higher-quality tip cells.",
+  cgrid: "Each sharp-trailed element gets structured wall layers and a quad tail fan. The core is triangular. Fewer fan sectors give wider tip cells; more sectors resolve the wake angle more finely.",
+  cgrid_quad: "Structured wall layers and quad tail fans with a recombined, quad-dominant core. Some core triangles can remain.",
   cgrid_blocks: "Mapped all-quad blocks with full inflation for one airfoil. Surface points and core rows set density.",
 };
 const isCgridMode = (mode) => ["cgrid", "cgrid_quad", "cgrid_blocks"].includes(mode);
@@ -579,13 +579,12 @@ function payload() {
     flow: { U: num($("#U").value, 30), rho: num($("#rho").value, 1.225), T_c: num($("#Tc").value, 15) },
     sizing, mesh,
     output: { dir: $("#outDir").value, base_name: $("#baseName").value || autoNameStr(),
-              layout: "standard", fluent: false },
+              layout: "stack" },
     station: 1.0,            // always the trailing edge of the selected element
   };
 }
 
-/* auto case name: every element in the stack, e.g. BE122_125__E174 */
-/* fname_chordmm_fname_chordmm… so a saved mesh says what it is at a glance */
+/* Name the case from every element and its chord, e.g. BE122_125mm_E174_80mm. */
 function autoNameStr() {
   const parts = state.elements.map((e) => {
     const stem = String(e.name).replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9._-]+/g, "_");
@@ -616,7 +615,7 @@ function lockField(selector, reason) {
 /* One job at a time. Generate locks the moment it is pressed, and every poll is
    tagged with the job id it belongs to, so a late reply from an old run can never
    repaint the card for a newer one. */
-const RUN_IDS = ["#run", "#sweep", "#sweepFluent"];
+const RUN_IDS = ["#run", "#sweep"];
 
 function setRunning(on) {
   state.running = on;
@@ -673,14 +672,13 @@ $("#run").onclick = async () => {
   }
 };
 
-async function runSweep(fluent) {
+$("#sweep").onclick = async () => {
   if (state.running) return;
   if (!state.elements.length) return log("upload coordinates first");
   if (!meshInputsValid()) return;
   saveSettings();
   const body = payload();
-  body.batch = { knob: $("#knob").value, start: num($("#start").value, 0), stop: num($("#stop").value, 10), step: num($("#step").value, 2.5),
-                 fluent };
+  body.batch = { knob: $("#knob").value, start: num($("#start").value, 0), stop: num($("#stop").value, 10), step: num($("#step").value, 2.5) };
   setRunning(true);
   invalidateResult();
   setProgress(0);
@@ -692,9 +690,7 @@ async function runSweep(fluent) {
     setRunning(false);
     setStatus("error", e.message);
   }
-}
-$("#sweep").onclick = () => runSweep(false);
-$("#sweepFluent").onclick = () => runSweep(true);
+};
 
 function pollJob(jobId, kind) {
   clearInterval(state.poll);
@@ -825,7 +821,7 @@ function showResult(jobId, r) {
     loadPreviewImage("#imgOver", "#phOver",
       `/api/file/${jobId}/${seg(basename(r.overview))}?t=${bust}`);
   }
-  const names = [r.fluent_msh, r.msh, r.params_json, r.script].filter(Boolean).map(basename);
+  const names = [r.fluent_journal, r.fluent_msh, r.msh, r.params_json, r.script].filter(Boolean).map(basename);
   names.push(...[r.crop, r.overview].filter(Boolean).map(basename));
   $("#artifacts").replaceChildren(...names.map((name) => artifactLink(jobId, name)));
   $("#meshSec").classList.remove("hidden");
@@ -844,19 +840,9 @@ function artifactLink(jobId, name) {
   return link;
 }
 
-/* Appending to the artifact row must not duplicate an existing entry: the Fluent
-   export can be written twice for the same job. */
-function addArtifact(jobId, name) {
-  const host = $("#artifacts");
-  if (!host || !name) return;
-  const href = `/api/file/${encodeURIComponent(jobId)}/${seg(name)}`;
-  if ([...host.querySelectorAll("a")].some((a) => a.getAttribute("href") === href)) return;
-  host.append(artifactLink(jobId, name));
-}
-
 function showSweep(r) {
   /* A sweep has no single mesh to crop: retire the previous mesh result so
-     zoom, refresh and Open/Export cannot fall back to an older job. The
+     zoom, refresh and Open in Gmsh cannot fall back to an older job. The
      preview sections stay VISIBLE with their placeholders (the same empty
      state as before the first mesh) instead of vanishing from the layout. */
   state.lastRun = null;
@@ -871,7 +857,7 @@ function showSweep(r) {
   $("#metrics").innerHTML = `
     <div><b>${r.cases.length}</b><span>cases</span></div>
     <div><b>${fmt(Math.min(...r.cases.map((c) => c.min_sj ?? 1)), 3)}</b><span>worst scaled J</span></div>
-    <div><b>${r.cases.reduce((a, c) => a + c.quads, 0).toLocaleString()}</b><span>cells total</span></div>
+    <div><b>${r.cases.reduce((a, c) => a + c.quads + (c.triangles || 0), 0).toLocaleString()}</b><span>cells total</span></div>
     <div><b>Sweep</b><span>done</span></div>`;
   $("#artifacts").innerHTML = `<a href="/api/file/${encodeURIComponent(state.job)}/${seg(basename(r.manifest))}" target="_blank" rel="noopener">manifest.csv</a>`;
   $("#log").textContent += "\n" + r.cases.map((c) =>
@@ -1160,9 +1146,18 @@ $("#fsModal").addEventListener("click", (e) => {
   if (e.target === $("#fsModal")) closeFs();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("#fsModal").classList.contains("hidden")) {
+  const modal = $("#fsModal");
+  if (modal.classList.contains("hidden")) return;
+  if (e.key === "Escape") {
     e.preventDefault();
     closeFs();
+  } else if (e.key === "Tab") {
+    const buttons = [...modal.querySelectorAll("button:not(:disabled)")];
+    const edge = e.shiftKey ? buttons.at(0) : buttons.at(-1);
+    if (document.activeElement === edge || !modal.contains(document.activeElement)) {
+      e.preventDefault();
+      (e.shiftKey ? buttons.at(-1) : buttons.at(0)).focus();
+    }
   }
 });
 
@@ -1194,11 +1189,12 @@ async function openFs(path) {
       const label = document.createElement("span");
       label.textContent = name;
       b.append(label);
-      b.onclick = () => openFs(`${d.path}\\${name}`);
+      const sep = d.sep || "\\";
+      b.onclick = () => openFs(`${d.path}${d.path.endsWith(sep) ? "" : sep}${name}`);
       li.append(b);
       list.append(li);
     }
-    (list.querySelector("button") || $("#fsPick")).focus();
+    (list.querySelector("button") || $("#fsPick:not(:disabled)") || $("#fsClose")).focus();
   } catch (e) { log(`browse: ${e.message}`); }
 }
 $("#fsUp").onclick = async () => {
@@ -1216,13 +1212,11 @@ $("#fsPick").onclick = () => {
 };
 
 /* ---------------------------------------------------------------- shared surface */
-/* open-gmsh.js and export-fluent.js load after this file: they use these instead of
-   keeping their own copies of fetch, log and job lookup. */
+/* open-gmsh.js uses the current result and the shared API client. */
 window.airmesh = {
   api,
   log,
   currentJob: () => state.resultJobId,
-  addArtifact,
 };
 
 /* ---------------------------------------------------------------- boot */

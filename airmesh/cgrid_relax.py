@@ -49,9 +49,8 @@ def equalise(points, keep=3, iterations=260):
     n = points.shape[1]
     inner = points[keep:rows-1].copy()
     for _ in range(iterations):
-        # True periodic five-point Laplace: both tangential neighbours must be
-        # refreshed from the current sweep, not the ones from before the loop
-        # (a frozen left/right pair only smooths in one direction and stalls).
+        # Jacobi update: recompute both periodic neighbours each iteration,
+        # then update all interior nodes together.
         left = inner[:, np.roll(np.arange(n), 1), :]
         right = inner[:, np.roll(np.arange(n), -1), :]
         up = np.vstack((points[keep-1:keep], inner[:-1]))

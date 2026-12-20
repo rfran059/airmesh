@@ -1805,7 +1805,6 @@ def _candidate_landed_in_history(job: "Job", candidate: str | None):
     INDETERMINATE — silent tolerance here would authorize deleting
     artifacts a committed row may still reference.
     """
-    term = None
     if not candidate:
         return False, None
     try:
@@ -2745,12 +2744,17 @@ def mesh_params(payload: dict, dy1_mm: float,
     )
 
 
-def resolve_dy1(payload: dict) -> sizing.Sizing:
+def _freestream(payload: dict, chord_mm: float) -> sizing.Flow:
     f = _cfg_block(payload, "flow", required=True)
+    mu = f.get("mu")
+    return sizing.Flow(U=float(f.get("U", 30.0)), rho=float(f.get("rho", 1.225)),
+                       T_c=float(f.get("T_c", 15.0)), mu=float(mu) if mu is not None else None,
+                       chord_mm=chord_mm)
+
+
+def resolve_dy1(payload: dict) -> sizing.Sizing:
+    flow = _freestream(payload, float(payload["elements"][0].get("chord_mm", 240.5)))
     s = _cfg_block(payload, "sizing", required=True)
-    flow = sizing.Flow(U=float(f.get("U", 30.0)), rho=float(f.get("rho", 1.225)),
-                       T_c=float(f.get("T_c", 15.0)), mu=f.get("mu") or None,
-                       chord_mm=float(payload["elements"][0].get("chord_mm", 240.5)))
     return sizing.solve(
         flow, mode=s.get("mode", "yplus"), y_plus=float(s.get("y_plus", 1.0)),
         dy1_mm=s.get("dy1_mm"), layers=int(s.get("layers", 16)),
@@ -2779,12 +2783,8 @@ def resolve_sizing(payload: dict, specs: list | None = None) -> tuple[sizing.Siz
     shared = s.get("dy1_mm")
     per_dy1 = [getattr(spec, "dy1_mm", None) if getattr(spec, "dy1_mm", None) is not None
                else shared for spec in elements]
-    _flow = _cfg_block(payload, "flow", required=True)
     per = sizing.solve_elements(
-        sizing.Flow(U=float(_flow.get("U", 30.0)),
-                    rho=float(_flow.get("rho", 1.225)),
-                    T_c=float(_flow.get("T_c", 15.0)),
-                    mu=_flow.get("mu") or None),
+        _freestream(payload, float(elements[0].chord_mm)),
         [float(spec.chord_mm) for spec in elements],
         mode=mode,
         y_plus=float(s.get("y_plus", 1.0)),
@@ -2810,8 +2810,8 @@ def _to_fluent(msh: Path, out: Path, job: "Job" | None = None,
     """Convert a finished .msh into Fluent's 2D format, in its own process.
 
     ``gmsh.initialize()`` installs a SIGINT handler and is only legal on the main
-    thread, so the converter runs as a subprocess exactly like the UI's on-demand
-    button. The mesh is read back from the file, so nothing is re-meshed.
+    thread, so conversion runs in a subprocess. It reads the completed file;
+    nothing is re-meshed.
 
     The export is written to a sibling temp name and only swapped into ``out`` when
     the child really produced a non-empty file. A failed conversion therefore
@@ -2848,9 +2848,7 @@ def _to_fluent(msh: Path, out: Path, job: "Job" | None = None,
                         or (_xst.st_dev, _xst.st_ino) != tuple(expected_identity) \
                         or output.is_symlink_entry(msh) \
                         or output.lstat_identity(msh) != (_xst.st_dev, _xst.st_ino):
-                    if job is not None:
-                        job.say("note: Fluent export source identity mismatch")
-                    return None
+                    raise ValueError("Fluent export source identity mismatch")
                 _xdup = os.dup(_xfd)
                 try:
                     _xfh = os.fdopen(_xdup, "rb")
@@ -2873,9 +2871,7 @@ def _to_fluent(msh: Path, out: Path, job: "Job" | None = None,
                         or getattr(_xst2, "st_ctime_ns", None) != getattr(_xst, "st_ctime_ns", None) \
                         or output.is_symlink_entry(msh) \
                         or output.lstat_identity(msh) != (_xst.st_dev, _xst.st_ino):
-                    if job is not None:
-                        job.say("note: Fluent export source changed during snapshot")
-                    return None
+                    raise ValueError("Fluent export source changed during snapshot")
             finally:
                 os.close(_xfd)
         except (OSError, ValueError, RuntimeError) as _xe:
@@ -3201,7 +3197,7 @@ def _publish_artifacts(job: Job, plan: output.Plan, result: dict) -> str:
 
     TRANSACTION BOUNDARY: every shared destination's canonical lock is
     acquired at its publication and HELD (via an ExitStack entered in
-    deterministic destination order: mesh, then previews) through the
+    deterministic destination order: Gmsh, Fluent bundle, then previews) through the
     public commit. A pre-commit registration failure restores prior shared
     bytes and removes newly created owned files WHILE the locks are still
     held, so no competing writer can interleave. Journals close in the
@@ -3317,6 +3313,23 @@ def _publish_artifacts(job: Job, plan: output.Plan, result: dict) -> str:
             public.pop("msh_staged", None)
             public["msh"] = str(msh)
             artifacts: dict[str, str] = {"msh": str(msh)}
+            if plan.bundle:
+                for key, shared in (("fluent_msh", plan.fluent_msh),
+                                    ("fluent_journal", plan.journal)):
+                    owned_install = output.InstallJournal()
+                    shared_install = output.InstallJournal()
+                    _owned_journals.append(owned_install)
+                    _shared_journals.append(shared_install)
+                    dest, identity = output.publish_no_replace(
+                        result[key], owned_dir / shared.name, roots, owned_dir,
+                        return_identity=True, journal=owned_install)
+                    canonical = output.lexical_canonical(shared)
+                    _stack.enter_context(output.shared_dest_lock(shared, canonical_key=canonical))
+                    prior = output.snapshot_shared(shared, roots, canonical)
+                    _shared_txns.append((shared_install, prior, shared, canonical))
+                    output.publish_shared(dest, shared, roots, expected_canonical=canonical,
+                                          journal=shared_install, expected_src_identity=identity)
+                    public[key] = artifacts[key] = str(dest)
             for key in ("crop", "overview"):
                 src = result.get(key)
                 if not src or not Path(src).is_file():
@@ -3544,8 +3557,24 @@ def run_job(job: Job, payload: dict) -> None:
                 job.say(f"ERROR: {job.error}", 1.0)
                 return
 
+            if plan.bundle:
+                from . import fluent_journal
+
+                job.say("writing Fluent mesh and solver journal", 0.96)
+                native = _to_fluent(Path(result["msh"]), stage / plan.fluent_msh.name, job,
+                                    expected_identity=output.file_identity(result["msh"]))
+                if native is None:
+                    raise RuntimeError("Fluent mesh conversion failed; no simulation bundle was published")
+                journal = stage / plan.journal.name
+                owned_native = plan.mesh_dir / ".jobs" / job.id / native.name
+                journal.write_text(fluent_journal.render(
+                    owned_native, plan.fluent_dir / f"{base}_solution",
+                    _freestream(payload, float(specs[0].chord_mm)), _boundary_mode),
+                    encoding="utf-8")
+                result.update(fluent_msh=str(native), fluent_journal=str(journal))
+
             staged_msh = _publish_artifacts(job, plan, result)
-            if plan.want_fluent:
+            if plan.want_fluent and not plan.bundle:
                 # Convert from the ACCEPTED OWNED mesh (registered artifact),
                 # identity-bound via a private verified snapshot — never from
                 # the private staging pathname (a different inode).
@@ -4440,8 +4469,18 @@ def _run_batch(job: Job, payload: dict) -> None:
             root = Path(payload["output"]["dir"]).expanduser()
             base = (payload["output"].get("base_name") or "case").strip() or "case"
             root.mkdir(parents=True, exist_ok=True)
-            want_fluent = bool(b.get("fluent"))
-            mesh_dir, fluent_dir = output.sweep_dirs(root, knob, start, stop, step)
+            want_bundle = payload["output"].get("layout") == "stack"
+            want_fluent = want_bundle or bool(b.get("fluent"))
+            if want_bundle:
+                stack_name = payload["output"].get("stack_name") or base
+                sweep_name = output.sweep_label(knob, start, stop, step)
+                mesh_dir = fluent_dir = output.stack_directory(root, stack_name, sweep_name)
+                case_output = {"layout": "stack", "dir": str(root),
+                               "stack_name": stack_name, "sweep_name": sweep_name}
+            else:
+                mesh_dir, fluent_dir = output.sweep_dirs(root, knob, start, stop, step)
+                case_output = {"mesh_dir": str(mesh_dir), "fluent_dir": str(fluent_dir),
+                               "fluent": want_fluent}
             job.say(f"sweep folder {mesh_dir.name}" + (" (+ fluent)" if want_fluent else ""), 0.01)
 
             rows = []
@@ -4453,8 +4492,7 @@ def _run_batch(job: Job, payload: dict) -> None:
                 else:
                     sub["elements"][-1]["aoa_deg"] = val
                 name = output.case_name(base, i, knob, val)
-                sub["output"] = {"mesh_dir": str(mesh_dir), "fluent_dir": str(fluent_dir),
-                                 "base_name": name, "fluent": want_fluent}
+                sub["output"] = {**case_output, "base_name": name}
                 job.say(f"[{i+1}/{len(values)}] {name}", i / max(len(values), 1))
 
                 cj = Job(id=f"{job.id}-{i}", kind="case")
@@ -4709,16 +4747,15 @@ def _run_batch(job: Job, payload: dict) -> None:
                             f"case {name} registration indeterminate; "
                             "artifacts preserved" + _detail)
                     _why = _cerr
-                    if isinstance(_why, str) and _why:
-                        _why = _why
-                    elif _indet_unknown or _pend_unknown:
-                        _why = "case registration pending reconciliation"
-                    elif _settled:
-                        _why = "case worker reported an error without diagnostic text"
-                    else:
-                        _why = ("case worker did not complete"
-                                if not _event_set else
-                                "case registration pending reconciliation")
+                    if not isinstance(_why, str) or not _why:
+                        if _indet_unknown or _pend_unknown:
+                            _why = "case registration pending reconciliation"
+                        elif _settled:
+                            _why = "case worker reported an error without diagnostic text"
+                        else:
+                            _why = ("case worker did not complete"
+                                    if not _event_set else
+                                    "case registration pending reconciliation")
                     raise RuntimeError(f"case {name} failed: {_why}")
                 if _exc is not None:
                     raise _exc
@@ -4732,6 +4769,8 @@ def _run_batch(job: Job, payload: dict) -> None:
                              "gates_pass": r.get("passed"), "msh": r["msh"],
                              "boundary_mode": (r.get("_meta") or {}).get("boundary_mode", "free_air"),
                              "fluent_msh": r.get("fluent_msh")})
+                if want_bundle:
+                    rows[-1]["fluent_journal"] = r["fluent_journal"]
 
             # Manifest: write privately in this batch job's stage, publish a
             # job-owned immutable copy (registered), then the shared operator
@@ -4753,7 +4792,12 @@ def _run_batch(job: Job, payload: dict) -> None:
                 try:
                     w = csv.DictWriter(_fh, fieldnames=list(rows[0].keys()))
                     w.writeheader()
-                    w.writerows(rows)
+                    if want_bundle:
+                        path_keys = ("msh", "fluent_msh", "fluent_journal")
+                        w.writerows({**row, **{key: Path(row[key]).name for key in path_keys}}
+                                    for row in rows)
+                    else:
+                        w.writerows(rows)
                 except BaseException as _wt:
                     if _primary_term is None and not isinstance(_wt, Exception):
                         _primary_term = _wt

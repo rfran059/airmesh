@@ -5,6 +5,19 @@ import pytest
 from airmesh import sizing
 
 
+@pytest.mark.parametrize("coefficient", [-0.01, 0.0, float("nan"), float("inf")])
+def test_skin_friction_override_must_be_physical(coefficient):
+    with pytest.raises(ValueError, match="skin-friction coefficient"):
+        sizing.solve(sizing.Flow(), cf=coefficient)
+
+
+def test_explicit_zero_viscosity_is_not_the_default():
+    with pytest.raises(ValueError, match="viscosity"):
+        sizing.solve(sizing.Flow(mu=0.0))
+    with pytest.raises(ValueError, match="temperature"):
+        sizing.solve(sizing.Flow(T_c=-275))
+
+
 def test_flat_plate_sanity_reference():
     """U=50 m/s, chord=1 m, sea-level air, y+=1 -> dy1 ~7-8 um.
 

@@ -223,6 +223,25 @@ check("trailing-separator variant is preserved (exact legacy match only)",
   JSON.stringify(trailingGot));
 await context4.close();
 
+await page.route("**/api/fs?path=**", (route) => {
+  const requested = new URL(route.request().url()).searchParams.get("path");
+  const initial = requested === expected;
+  return route.fulfill({ json: { path: initial ? "/out/" : requested,
+    parent: "/", dirs: initial ? ["case"] : [], writable: true, sep: "/" } });
+});
+await page.click("#browse");
+await page.locator("#fsList button").waitFor();
+await page.locator("#fsClose").focus();
+await page.keyboard.press("Shift+Tab");
+check("backward Tab stays in the folder picker", await page.locator("#fsPick").evaluate(el => el === document.activeElement));
+await page.keyboard.press("Tab");
+check("forward Tab wraps to Close", await page.locator("#fsClose").evaluate(el => el === document.activeElement));
+await page.locator("#fsList button").click();
+await page.waitForFunction(() => document.querySelector("#fsPath").textContent.includes("case"));
+check("folder picker uses the server's path separator", (await page.locator("#fsPath").textContent()) === "/out/case");
+await page.keyboard.press("Escape");
+check("Escape restores focus to Browse", await page.locator("#browse").evaluate(el => el === document.activeElement));
+
 await browser.close();
 console.log(`\n${failures.length ? "FAIL" : "PASS"}: ${checks - failures.length}/${checks} checks`);
 process.exit(failures.length ? 1 : 0);

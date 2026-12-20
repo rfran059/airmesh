@@ -27,6 +27,18 @@ def _wing(path: Path, chord: float = 100.0, n: int = 60, camber: float = 0.0) ->
     return path
 
 
+def test_rotated_blunt_outline_uses_physical_chord_frame(tmp_path):
+    pts = np.array([[1., .04], [.6, .08], [.12, .06], [0., 0.],
+                    [.12, -.06], [.6, -.08], [.82, -.06], [1., -.02]])
+    angle = np.deg2rad(17)
+    c, s = np.cos(angle), np.sin(angle)
+    path = tmp_path / "rotated.dat"
+    np.savetxt(path, pts @ np.array([[c, s], [-s, c]]))
+    outline, camber = placement_preview.reference_geometry(path, chord_mm=100, mirror=False)
+    assert (outline[0] + outline[-2]) / 2 == pytest.approx([100, 0], abs=1e-9)
+    assert camber[-1] == pytest.approx([100, 0], abs=1e-9)
+
+
 def test_svg_panels_are_independent_and_well_formed():
     import xml.etree.ElementTree as ET
 

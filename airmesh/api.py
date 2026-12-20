@@ -698,7 +698,6 @@ def _exit_process(signal_fn=None) -> None:
             # Cooperative graceful shutdown through uvicorn's own
             # lifecycle (works identically on Windows/POSIX).
             server.should_exit = True
-            dispatched = True
         else:
             # No server handle (embedded/test contexts): signal
             # fallback. NEVER terminate while work is outstanding —
@@ -708,7 +707,6 @@ def _exit_process(signal_fn=None) -> None:
             import signal
             notify = signal_fn if signal_fn is not None else _signal_self
             notify(signal.SIGTERM)
-            dispatched = True
     except (KeyboardInterrupt, SystemExit):
         # r51 (judge A): in a background thread these terminate only
         # the exit worker — the server stays alive with _EXIT_SCHEDULED
@@ -1046,8 +1044,6 @@ def post_sizemap(payload: dict[str, Any],
     held through render+streaming and released by the owned response
     (or immediately on any earlier failure); the request-unique temp
     directory is removed by that same ownership."""
-    from . import placement
-
     _reservation = _admit_work().__enter__()
     try:
         return _sizemap_locked(payload, _reservation,
@@ -1714,6 +1710,12 @@ def _export_fluent_locked(job, jid: str) -> dict:
     if msh.suffix.lower() != ".msh":
         raise HTTPException(404, "no such artifact")
     _fluent_entry = _auth.get("fluent_msh")
+    if (job.result or {}).get("fluent_journal"):
+        journal_entry = _auth.get("fluent_journal")
+        if _fluent_entry is None or journal_entry is None:
+            raise HTTPException(409, "Fluent bundle is incomplete; generate the mesh again")
+        return {"ok": True, "job": jid, "artifact": _fluent_entry[0].name,
+                "journal": journal_entry[0].name, "cached": True}
 
     # Destinations derive from the JOB's output plan (job.outdir), never from
     # the owned mesh's immediate parent: published meshes live under
@@ -2283,17 +2285,13 @@ def list_dir(path: str | None = None) -> dict:
                       if p.is_dir() and not p.name.startswith("."))
     except OSError as exc:
         raise HTTPException(400, f"cannot read {base}: {exc}") from exc
-    # Additive only (HEAD-compatible): the server separator travels with
-    # the response so the client never assumes one. The default output tree
-    # lives inside this project and is created eagerly with mesh/sweeps and
-    # fluent/sweeps so the dedicated folders are always discoverable. A
-    # creation failure is reported explicitly (browsing still works) so the
-    # UI never persists an unusable default.
+    # Only create the default root here. Named run folders are created by
+    # the worker; browsing alone must not populate a legacy output tree.
     default_output = str(ROOT / "output")
     default_output_available = True
     default_output_error = None
     try:
-        _output.ensure_tree(default_output)
+        _output.ensure_root(default_output)
     except OSError as exc:
         default_output_available = False
         default_output_error = (

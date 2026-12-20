@@ -1,4 +1,4 @@
-"""On-demand Fluent export: opt-in through the API, never a side effect of a run."""
+"""Legacy API on-demand Fluent export and low-level mesher behavior."""
 
 from __future__ import annotations
 
@@ -17,13 +17,13 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 
 
 
-def test_fluent_button_sits_with_the_other_actions() -> None:
+def test_ui_offers_one_run_path_per_job_kind() -> None:
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     gmsh = html.index('id="openGmsh"')
-    fluent = html.index('id="exportFluent"')
     sweep = html.index('id="sweep"')
-    assert gmsh < fluent < sweep
-    assert html.index("/static/export-fluent.js") > html.index("/static/app.js")
+    assert gmsh < sweep
+    assert 'id="exportFluent"' not in html
+    assert 'id="sweepFluent"' not in html
 
 
 def test_a_normal_build_does_not_write_a_fluent_copy(tmp_path):

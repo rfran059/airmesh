@@ -1,5 +1,5 @@
 // Boundary behavior presets: the section-5 selector is saved, sent in the mesh
-// payload, recorded on the job, and applied by the on-demand Fluent export.
+// payload, recorded on the job, and applied by the automatic Fluent bundle.
 import { chromium } from "playwright-core";
 import fs from "node:fs";
 import os from "node:os";
@@ -136,19 +136,16 @@ try {
       mode: job.result?._meta?.boundary_mode, error: job?.error }));
   check("Gmsh MSH written", typeof job?.result?.msh === "string" && fs.existsSync(job.result.msh));
 
-  await page.waitForFunction(() => {
-    const b = document.querySelector("#exportFluent");
-    return b && !b.disabled && b.dataset.job === window.airmesh.currentJob();
-  }, null, { timeout: 20000 }).catch(() => {});
-  const [exportRes] = await Promise.all([
-    page.waitForResponse((r) => r.url().includes("/api/export-fluent/") && r.request().method() === "POST",
-      { timeout: 120000 }),
-    page.click("#exportFluent"),
-  ]);
-  const exportBody = await exportRes.json().catch(() => ({}));
-  check("Export .msh succeeds", exportRes.status() === 200 && exportBody.ok === true,
-    `HTTP ${exportRes.status()} ${JSON.stringify(exportBody).slice(0, 140)}`);
-  job = await (await fetch(`${API}api/jobs/${body.job}`)).json();
+  const journal = job?.result?.fluent_journal;
+  const bundle = path.join(posted.output.dir, posted.output.base_name);
+  check("all three case files are in the named stack folder", posted.output.layout === "stack" &&
+    [job?.result?.msh, job?.result?.fluent_msh, journal].every((p) => p && fs.existsSync(path.join(bundle, path.basename(p)))), bundle);
+  const journalLink = page.locator('#artifacts a[href$=".jou"]');
+  await journalLink.waitFor({ timeout: 15000 });
+  const journalResponse = await page.request.get(new URL(await journalLink.getAttribute("href"), BASE).href);
+  check("journal link returns the job's moving-road journal", journalResponse.ok() &&
+    (await journalResponse.text()) === fs.readFileSync(journal, "utf8") &&
+    fs.readFileSync(journal, "utf8").includes("motion-bc-moving"));
   const fluentPath = job?.result?.fluent_msh;
   check("Fluent artifact registered on the job", typeof fluentPath === "string" && fs.existsSync(fluentPath),
     String(fluentPath));
@@ -176,16 +173,16 @@ try {
   await page.waitForTimeout(300);
   const batchReqP = page.waitForRequest((req) => req.url().endsWith("/api/batch") && req.method() === "POST");
   const batchResP = page.waitForResponse((res) => res.url().endsWith("/api/batch") && res.request().method() === "POST");
-  await page.click("#sweepFluent");
+  await page.click("#sweep");
   const batchReq = await batchReqP;
   const batchRes = await batchResP;
   const batchPosted = batchReq.postDataJSON();
   const batchBody = await batchRes.json();
-  check("Run sweep · Fluent sends mesh.boundary_mode wind_tunnel and fluent true",
+  check("Run sweep sends a stack bundle with mesh.boundary_mode wind_tunnel",
     batchRes.status() === 200 && batchPosted.mesh?.boundary_mode === "wind_tunnel"
-      && batchPosted.batch?.fluent === true,
+      && batchPosted.output?.layout === "stack",
     JSON.stringify({ status: batchRes.status(), mode: batchPosted.mesh?.boundary_mode,
-      fluent: batchPosted.batch?.fluent }));
+      layout: batchPosted.output?.layout }));
   check("sweep job id returned", typeof batchBody.job === "string" && batchBody.job.length > 0,
     String(batchBody.job));
   let sweepJob = null;
@@ -213,6 +210,10 @@ try {
       String(zoneKind(text, "bottom")));
   }
   const sweepManifest = sweepJob?.result?.manifest;
+  const sweepFolder = path.join(bundle, "sweeps", "sweep_stack_aoa_0_to_0_step1");
+  check("sweep publishes its case bundle and manifest under the same stack", exportPosts === 0 &&
+    [sweepCases[0]?.msh, sweepFluent, sweepCases[0]?.fluent_journal, sweepManifest]
+      .every((p) => p && fs.existsSync(path.join(sweepFolder, path.basename(p)))), sweepFolder);
   let manifestMode = null;
   if (typeof sweepManifest === "string" && fs.existsSync(sweepManifest)) {
     const lines = fs.readFileSync(sweepManifest, "utf8").split(/\r?\n/).filter(Boolean);

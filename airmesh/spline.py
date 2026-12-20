@@ -244,8 +244,9 @@ def _leading_density(body: np.ndarray, le: int, chord: float,
     midpoint = 0.5 * (arclength[:-1] + arclength[1:])
     # Arc length to the leading edge, measured along the closed surface path.
     leading = arclength[le]
-    distance = np.minimum(np.abs(leading - midpoint),
-                          np.abs(arclength[-1] - leading + midpoint))
+    distance = np.abs(leading - midpoint)
+    if np.array_equal(body[0], body[-1]):
+        distance = np.minimum(distance, arclength[-1] - distance)
     # Resolve the nose over 18% chord; the decay leaves the mid-surface alone.
     influence = np.exp(-np.square(distance / max(0.18 * chord, 1e-15)))
     needed = np.ceil(seg / max_step)

@@ -184,7 +184,7 @@
             <option value="wind_tunnel">Wind tunnel — no-slip walls top and bottom</option>
           </select>
         </label>
-        <p class="help" id="boundaryHelp">Zone types written to the Fluent .msh; the Gmsh mesh geometry is unchanged. Free air uses symmetry on top and bottom. Ground effect makes the bottom a wall — set its velocity to the freestream U (same direction as the inlet flow) in Fluent for a moving road. Wind tunnel makes both top and bottom stationary no-slip walls.</p>
+        <p class="help" id="boundaryHelp">Zone types and Fluent journal settings; the Gmsh mesh geometry is unchanged. Free air uses symmetry on top and bottom. Ground effect uses a symmetry top and a moving road at freestream speed. Wind tunnel uses stationary no-slip walls on top and bottom.</p>
       </div>
     </section>
 
@@ -201,7 +201,7 @@
         <label for="start">Start (deg)<input id="start" type="number" value="0" step="1"></label>
         <label for="stop">Stop (deg)<input id="stop" type="number" value="10" step="1"></label>
       </div>
-      <p class="help">Runs the mesh once per angle into <span class="mono">mesh/sweeps/&lt;sweep label&gt;</span> with a <span class="mono">&lt;base&gt;_manifest.csv</span>. Fluent copies under <span class="mono">fluent/sweeps/&lt;sweep label&gt;</span> are written only with <b>Run sweep · Fluent</b>.</p>
+      <p class="help">Writes all three files per angle and a manifest CSV to <span class="mono">&lt;case name&gt;/sweeps/&lt;sweep label&gt;/</span>.</p>
     </section>
 
     <section>
@@ -214,7 +214,7 @@
       <div class="grid2 outgrid">
         <label for="baseName">Case name (auto from files · editable)<input id="baseName" class="mono" value="wing"></label>
       </div>
-      <p class="help">Results go to <span class="mono">&lt;folder&gt;/mesh</span> (Gmsh) and <span class="mono">&lt;folder&gt;/fluent</span>; each has its own <span class="mono">sweeps/</span> folder for labelled sweeps.</p>
+      <p class="help">The Gmsh mesh, Fluent mesh and Fluent journal go together in <span class="mono">&lt;folder&gt;/&lt;case name&gt;/</span>. In a fresh Fluent 2026 R1 2D double-precision solver, choose <b>File → Read → Journal</b>. If the bundle was moved, start Fluent with the bundle folder as its working directory.</p>
     </section>
 
   </div>
@@ -226,9 +226,7 @@
     <div class="statusline"><span id="statusBadge" class="badge">idle</span><span id="statusMsg" aria-live="polite">nothing running</span><div class="actions statusactions">
       <button id="run" class="primary" type="button">Generate mesh</button>
       <button id="openGmsh" class="secondary" type="button" disabled title="Generate a successful mesh first">Open in Gmsh</button>
-      <button id="exportFluent" class="secondary" type="button" disabled title="Generate a successful mesh first">Export .msh</button>
       <button id="sweep" class="secondary" type="button">Run sweep</button>
-      <button id="sweepFluent" class="secondary" type="button">Run sweep · Fluent</button>
     </div></div>
     <div class="bar"><div id="progress" role="progressbar" aria-label="Mesh progress"
          aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
@@ -326,9 +324,8 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=25"></script>
+<script src="/static/app.js?v=26"></script>
 <!-- Open in Gmsh: standalone so it stays out of app.js's run/poll code -->
 <script src="/static/open-gmsh.js?v=2"></script>
-<script src="/static/export-fluent.js?v=2"></script>
 </body>
 </html>

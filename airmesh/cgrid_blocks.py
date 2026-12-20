@@ -63,11 +63,11 @@ def _graded(start, end, count, first_gap, transition=6):
     mean = length / count
     gaps = np.full(count, mean)
     t = int(min(max(transition, 2), count))
-    if first_gap > 0 and np.isfinite(first_gap):
+    if 0 < first_gap < length:
         ratio = first_gap / mean
         exponent = 1.0 - np.arange(t) / (t - 1)
         gaps[:t] = mean * ratio ** exponent
-    gaps *= length / gaps.sum()
+        gaps[1:] *= (length - first_gap) / gaps[1:].sum()
     t_par = np.r_[0.0, np.cumsum(gaps)]
     pts = start + (t_par / t_par[-1])[:, None] * (end - start)
     pts[-1] = end
@@ -484,10 +484,9 @@ def build_grid(contour, params):
         raise ValueError('Structured core has folded cells')
     core = np.vstack(blocks)
     quads = np.vstack((layers, core))
-    aspect = None
     if getattr(params, "aspect_cap", 0) and params.aspect_cap > 0:
-        known, aspect = cgrid_aspect.apply_to_grid(known, quads, len(core), box,
-                                                   float(params.aspect_cap))
+        known, _ = cgrid_aspect.apply_to_grid(known, quads, len(core), box,
+                                             float(params.aspect_cap))
         block_sj = [float(quality.quad_sj(known, block).min()) for block in blocks]
     tris = np.empty((0, 3), dtype=np.int64)
     boundary = _boundaries(known, ids[-1], box)
@@ -502,6 +501,6 @@ def build_grid(contour, params):
         'cgrid_layer_sj': float(np.r_[sj[:tip], sj[cap_end:]].min()),
         'cgrid_blocks': len(blocks), 'cgrid_block_rows': rows,
         'cgrid_block_sj': [round(s, 4) for s in block_sj],
-        'cgrid_far_ratio': round(cgrid_relax.far_ratio(points), 3),
+        'cgrid_far_ratio': round(cgrid_relax.far_ratio(known[ids]), 3),
         'cgrid_top_gap_ratio': layout.gap_ratio,
     }

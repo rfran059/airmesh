@@ -3,15 +3,11 @@
 One place that decides the folder tree, so single runs, sweeps and the Fluent
 copies cannot drift apart:
 
-    <root>/mesh/<case>.msh              a normal run (or a sweep case)
-    <root>/fluent/<case>_fluent.msh     the same case in Fluent's 2D format
-    <root>/mesh/sweeps/<label>/<case>.msh   one labelled sweep folder
-    <root>/mesh/sweeps/<label>/manifest.csv  the sweep's index
-    <root>/fluent/sweeps/<label>/<case>_fluent.msh
+The browser uses ``layout: "stack"``: Gmsh mesh, Fluent mesh, and journal
+share ``<root>/<stack>/`` or ``<root>/<stack>/sweeps/<label>/``.
 
-``layout`` is opt-in: a payload without it keeps the flat behaviour the app had
-before (mesh written straight into the chosen directory), so old scripts and
-saved runs still land where they used to.
+API consumers can still use ``layout: "standard"`` for separate ``mesh/``
+and ``fluent/`` trees or omit the layout for the legacy flat directory.
 """
 from __future__ import annotations
 
@@ -24,6 +20,9 @@ from pathlib import Path
 
 KINDS = ("mesh", "fluent")
 MAX_SEGMENT = 90
+_WINDOWS_DEVICE_NAMES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
+    f"{port}{digit}" for port in ("COM", "LPT") for digit in "123456789¹²³"
+}
 
 
 def _safe(segment: str) -> str:
@@ -31,14 +30,16 @@ def _safe(segment: str) -> str:
     text = str(segment).strip()
     for bad in ("/", "\\", ":", "*", "?", '"', "<", ">", "|", "\0"):
         text = text.replace(bad, "_")
-    text = text.replace(" ", "_")
+    text = "".join("_" if ch.isspace() or ord(ch) < 32 else ch for ch in text)
     text = "_".join(part for part in text.split(".") if part) if text.startswith(".") else text
     while ".." in text:
         text = text.replace("..", ".")
-    text = text.strip(" .")
+    text = text[:MAX_SEGMENT].strip(" .")
     if not text:
         raise ValueError("output name is empty after sanitising")
-    return text[:MAX_SEGMENT]
+    if text.partition(".")[0].upper() in _WINDOWS_DEVICE_NAMES:
+        text = "_" + text[:MAX_SEGMENT - 1]
+    return text
 
 
 def _number(value: float) -> str:
@@ -87,24 +88,14 @@ def _resolved_base(root: str | Path) -> Path:
     return Path(root).expanduser().resolve()
 
 
-def ensure_tree(root: str | Path) -> Path:
-    """Create and verify mesh/sweeps and fluent/sweeps are writable."""
+def ensure_root(root: str | Path) -> Path:
+    """Create and verify the output root without creating any case folders."""
     try:
         base = _resolved_base(root)
     except RuntimeError as exc:   # e.g. a symlink loop while resolving
         raise OSError(f"cannot resolve output folder {root}: {exc}") from exc
-    dirs = [d for kind in KINDS
-            for d in (layout(base, kind), layout(base, kind) / "sweeps")]
-    for directory in dirs:
-        directory.mkdir(parents=True, exist_ok=True)
-    first_error = None
-    for directory in dirs:
-        try:
-            _probe_writable(directory)
-        except OSError as exc:
-            first_error = first_error or exc
-    if first_error is not None:
-        raise first_error
+    base.mkdir(parents=True, exist_ok=True)
+    _probe_writable(base)
     return base
 
 
@@ -1489,6 +1480,20 @@ def publish(src: str | Path, dest: str | Path,
     return dest
 
 
+def stack_directory(root: str | Path, name: str, sweep: str | None = None) -> Path:
+    """Anchor the named stack and optional sweep below the selected root."""
+    current = _resolved_base(root)
+    pieces = [_safe(name)]
+    if sweep is not None:
+        pieces.extend(("sweeps", _safe(sweep)))
+    for piece in pieces:
+        current = current / piece
+        if current.resolve() != current:
+            raise ValueError(f"output folder redirects outside its named path: {current}")
+        current.mkdir(exist_ok=True, parents=True)
+    return current
+
+
 @dataclass(frozen=True)
 class Plan:
     """Resolved destinations for one run."""
@@ -1498,6 +1503,7 @@ class Plan:
     fluent_dir: Path
     want_fluent: bool
     labelled: bool = False
+    bundle: bool = False
 
     @property
     def msh(self) -> Path:
@@ -1507,16 +1513,19 @@ class Plan:
     def fluent_msh(self) -> Path:
         return self.fluent_dir / fluent_name(self.base)
 
+    @property
+    def journal(self) -> Path:
+        return self.fluent_dir / f"{self.base}.jou"
+
 
 def resolve(payload: dict) -> Plan:
-    """Read a job payload's ``output`` block into a Plan.
-
-    Explicit ``mesh_dir``/``fluent_dir`` win (a sweep sets both), then
-    ``layout == "standard"``, then the legacy flat folder.
-    """
+    """Resolve a simulation bundle, or retain the explicit/legacy API layout."""
     block = payload.get("output") or {}
     base = _safe(block.get("base_name") or "airfoil")
     root = Path(block.get("dir") or ".").expanduser().resolve()
+    if block.get("layout") == "stack":
+        folder = stack_directory(root, block.get("stack_name") or base, block.get("sweep_name"))
+        return Plan(base, folder, folder, want_fluent=True, labelled=True, bundle=True)
     if block.get("mesh_dir") or block.get("fluent_dir"):
         mesh = Path(block.get("mesh_dir") or root).expanduser().resolve()
         fluent = Path(block.get("fluent_dir") or (mesh.parent / "fluent")).expanduser().resolve()

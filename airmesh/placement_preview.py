@@ -34,8 +34,6 @@ ELEMENT_COLORS = tuple(f"var(--place-el{i},{color})" for i, color in enumerate(
 def _mean_camber(foil: io.Airfoil) -> np.ndarray:
     """Interpolate both sides at common chord stations, in the input frame."""
     first, second = foil.split()
-    if not foil.closed_te and len(second) > 2 and np.allclose(second[-1], first[0]):
-        second = second[:-1]  # loader-added contour closure, not a surface point
     le = foil.le
     chord = (first[0] + second[-1]) / 2 - le
     length = float(np.linalg.norm(chord))
@@ -82,7 +80,9 @@ def reference_geometry(path: str | Path, *, chord_mm: float | None = None,
 
     foil = io.load(path)
     flip = mirror is True or (mirror == "auto" and camber_sign(foil) > 0)
-    foil = foil.normalized() if not chord_mm else foil.scaled_to(float(chord_mm))
+    foil = foil.normalized()
+    if chord_mm:
+        foil = foil.scaled_to(float(chord_mm))
     a = np.deg2rad(aoa_deg)
     c, s = np.cos(a), np.sin(a)
     transform = np.diag([1, -1 if flip else 1]) @ np.array([[c, s], [-s, c]])

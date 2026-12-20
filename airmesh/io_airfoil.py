@@ -50,17 +50,9 @@ class Airfoil:
         return self.coords[self._leading_index()]
 
     def te_points(self) -> tuple[np.ndarray, np.ndarray]:
-        """The two trailing-edge endpoints as stored: (coords[0], coords[-1]).
-
-        Centralised so every midpoint consumer (normalized, thickness,
-        camber) uses the same pair. Note `load()` closes an open contour by
-        appending coords[0], so for open files coords[-1] duplicates
-        coords[0] and the midpoint is that single endpoint — the measured
-        `te_gap` still reports the as-read endpoint distance, and
-        `resample(close_te=False)` recovers the physical lower endpoint
-        from coords[-2] locally where it matters.
-        """
-        return self.coords[0], self.coords[-1]
+        """Physical trailing-edge endpoints, not the appended loop closure."""
+        first, second = self.split()
+        return first[0], second[-1]
 
     @property
     def te_mid(self) -> np.ndarray:
@@ -68,9 +60,13 @@ class Airfoil:
         return 0.5 * (a + b)
 
     def split(self) -> tuple[np.ndarray, np.ndarray]:
-        """(upper, lower) as TE->LE and LE->TE arrays."""
+        """(upper, lower) as TE->LE and LE->TE arrays, without a synthetic bridge."""
         i = self._leading_index()
-        return self.coords[: i + 1], self.coords[i:]
+        upper, lower = self.coords[: i + 1], self.coords[i:]
+        if (not self.closed_te and self.te_gap > 0 and len(lower) > 2
+                and np.array_equal(lower[-1], upper[0])):
+            lower = lower[:-1]
+        return upper, lower
 
     def scaled_to(self, chord_mm: float) -> "Airfoil":
         """Return a copy with LE at the origin and chord = ``chord_mm`` (mm)."""
@@ -207,15 +203,15 @@ def load(path: str | Path, name: str | None = None) -> Airfoil:
         pts = np.vstack([pts[te_i:-1], pts[: te_i + 1]])
         notes.append("contour started at the leading edge: rotated to start at the TE")
         le_i = int(np.argmin(pts[:, 0]))
+        closed, appended = True, False  # the rotation now ends at the same TE knot
 
     # the two TE points: first and last. `gap` is measured on the contour AS
     # READ (before any closure-append above): for an open file that is the
-    # true endpoint distance, so a blunt TE reports its real gap instead of
-    # the zero the appended duplicate would give. `chord` uses the stored
-    # pair (coords[0], coords[-1]) so every downstream consumer agrees.
+    # true endpoint distance, so a blunt TE reports its physical gap. The
+    # same pair defines the chord, even when the outline has a closing edge.
     raw_pair = (pts[0], pts[-2]) if appended else (pts[0], pts[-1])
     gap = float(np.hypot(*(raw_pair[0] - raw_pair[1])))
-    te_mid = 0.5 * (pts[0] + pts[-1])
+    te_mid = 0.5 * (raw_pair[0] + raw_pair[1])
     chord = float(np.hypot(*(te_mid - pts[le_i])))
     x_extent = float(np.ptp(pts[:, 0]))
     if chord < 0.25 * x_extent:
@@ -281,24 +277,14 @@ def resample(foil: Airfoil, n_per_surface: int = 80, close_te: bool = True,
     (a sharp TE); ``False`` keeps them apart as a blunt TE of the original gap.
     """
     up, lo = foil.split()
-    # loader-appended closure, not a surface point. For an open/blunt TE this
-    # is a duplicate of the upper endpoint at the very end of the lower half;
-    # keeping it puts the straight TE bridge into the lower surface and makes
-    # close_te average the upper endpoint with itself. Dense resampling then
-    # follows the hook this leaves at the TE (Be 183-055 turned into a
-    # non-sharp C-grid contour once Smooth outline raised the station count).
-    # When collapsing to a sharp TE, move both surface endpoints to the true
-    # midpoint BEFORE resampling: shifting them after clustering leaves the
-    # nearest stations on the old endpoint and creates a kink at the cusp.
-    if (not foil.closed_te and foil.te_gap > 0 and len(lo) > 3
-            and np.allclose(lo[-1], up[0])):
-        lo = lo[:-1]
-        if close_te:
-            te = 0.5 * (up[0] + lo[-1])
-            up = up.copy()
-            lo = lo.copy()
-            up[0] = te
-            lo[-1] = te
+    # Collapse before clustering: shifting the endpoints after resampling
+    # leaves their neighbours on the old paths and kinks a sharp cusp.
+    if close_te and not foil.closed_te and foil.te_gap > 0:
+        te = 0.5 * (up[0] + lo[-1])
+        up = up.copy()
+        lo = lo.copy()
+        up[0] = te
+        lo[-1] = te
     def length(pts):
         return float(np.hypot(*np.diff(pts, axis=0).T).sum())
 
@@ -321,13 +307,6 @@ def resample(foil: Airfoil, n_per_surface: int = 80, close_te: bool = True,
         te = 0.5 * (a[0] + b[-1])
         a[0] = te
         b[-1] = te
-    elif (not foil.closed_te and foil.te_gap > 0 and len(foil.coords) > 2
-          and np.allclose(foil.coords[-1], foil.coords[0])):
-        # Open contour closed by appending coords[0] at load: the lower
-        # surface's last stored point is that duplicate, so b[-1] collapsed
-        # onto a[0]. Restore the physical lower endpoint (the last point as
-        # read, coords[-2]) so the blunt gap survives resampling.
-        b[-1] = foil.coords[-2]
     # close_te=False otherwise: keep each surface's own TE endpoint (a[0] from
     # the upper surface, b[-1] from the lower) so the blunt gap survives
     # resampling instead of collapsing both ends onto a[0].

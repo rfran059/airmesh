@@ -120,10 +120,10 @@ def log_path() -> Path:
 
 def _spawn(cmd: list[str], cwd: Path, log: Path) -> subprocess.Popen:
     log.parent.mkdir(parents=True, exist_ok=True)
-    handle = open(log, "ab")
-    handle.write(f"\n$ {' '.join(cmd)}\n".encode("utf-8", "replace"))
-    handle.flush()
-    return subprocess.Popen(cmd, stdout=handle, stderr=handle, **_popen_kwargs(cwd))
+    with log.open("ab") as handle:
+        handle.write(f"\n$ {' '.join(cmd)}\n".encode("utf-8", "replace"))
+        handle.flush()
+        return subprocess.Popen(cmd, stdout=handle, stderr=handle, **_popen_kwargs(cwd))
 
 
 def launch(msh: str | Path, settle_s: float = 2.0) -> dict:

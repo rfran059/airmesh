@@ -31,11 +31,13 @@ class Flow:
     chord_mm: float = 240.5    # reference chord (a single element)
 
     def viscosity(self) -> float:
-        return self.mu if self.mu else sutherland(self.T_c + 273.15)
+        return self.mu if self.mu is not None else sutherland(self.T_c + 273.15)
 
 
 def sutherland(T_k: float) -> float:
     """Sutherland's law for air viscosity, Pa.s."""
+    if not np.isfinite(T_k) or T_k <= 0:
+        raise ValueError("air temperature in kelvin must be finite and positive")
     return 1.458e-6 * T_k ** 1.5 / (T_k + 110.4)
 
 
@@ -100,6 +102,8 @@ def solve(
     re_chord = u * chord_m / nu
 
     cf_used = skin_friction(re_chord) if cf is None else float(cf)
+    if not np.isfinite(cf_used) or cf_used <= 0:
+        raise ValueError("skin-friction coefficient must be finite and positive")
     tau_w = 0.5 * flow.rho * u * u * cf_used
     u_tau = float(np.sqrt(tau_w / flow.rho))
     if u_tau <= 0:
@@ -138,9 +142,6 @@ def solve(
             notes.append(f"first-layer aspect ratio {aspect:.0f}:1 — very high; the wall "
                          "cells get this shape from y+ and surface spacing. Raise the first "
                          "height or use fewer surface points if the core transition struggles")
-    if dy1_m * 1000.0 > last_m * 1000.0:
-        notes.append("first layer thicker than the last: growth is < 1")
-
     return Sizing(
         mode=mode, dy1_mm=dy1_m * 1000.0, y_plus=yp, re_chord=re_chord, cf=cf_used,
         tau_w=tau_w, u_tau=u_tau, layers=layers, growth=growth,

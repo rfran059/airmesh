@@ -216,42 +216,34 @@ auto / as drawn / force inverted rule as the meshed elements. It never adds mesh
 cells or changes the domain. The header's theme switch remembers light or dark mode. After a successful
 generation, **Open in Gmsh** opens that job's Gmsh-format export on the local desktop.
 
-Each run writes into the chosen output folder (default `<project>\output`), split by what the
-file is for, with renders kept in a `previews/` subfolder:
+The chosen output folder defaults to `<project>/output`. Airmesh names the stack folder from
+the editable **Case name**, initially generated from the loaded airfoils and their chords.
 
-```
-mesh/<base>.msh                MSH 2.2 ASCII · inlet outlet top bottom airfoil_N_wall fluid
-mesh/previews/<base>_crop.png       two-panel wall crop: first rows, stack + core (axes in mm)
-mesh/previews/<base>_overview.png   full domain (axes in mm)
-fluent/<base>_fluent.msh       native 2D Fluent (metres), written when "Fluent mesh too" is on
-```
-
-A parametric sweep gets its own `sweeps/` folder inside each kind, with one
-labelled folder per sweep, so a whole family stays together and is obvious in
-a file browser:
-
-```
-mesh/sweeps/sweep_stack_aoa_0_to_10_step2p5/<base>_case01_stack_aoa_0.msh
-mesh/sweeps/sweep_stack_aoa_0_to_10_step2p5/<base>_manifest.csv
-fluent/sweeps/sweep_stack_aoa_0_to_10_step2p5/<base>_case01_stack_aoa_0_fluent.msh
+```text
+output/<case>/
+  <case>.msh                     Gmsh, millimetres
+  <case>_fluent.msh              Fluent 2D, metres
+  <case>.jou                     Fluent solver journal
+  previews/                      mesh renders
+  sweeps/<sweep label>/
+    <case>_case01_stack_aoa_0.msh
+    <case>_case01_stack_aoa_0_fluent.msh
+    <case>_case01_stack_aoa_0.jou
+    <case>_manifest.csv
 ```
 
-The `mesh/` folder is the Gmsh-format output; `fluent/` is the native Fluent
-output. Both `sweeps/` folders are created with the output tree.
+Both **Generate mesh** and **Run sweep** write all three files automatically. A sweep label
+such as `sweep_stack_aoa_0_to_10_step2p5` encodes the knob and range. Its manifest records the
+mesh, journal and boundary preset per case. Old files and API layouts are not migrated;
+programmatic callers opt into the new bundle with `output.layout: "stack"`.
 
-The sweep converts each case to Fluent as it finishes (enable **Fluent mesh too**), and the
-manifest gains a `fluent_msh` column, so a sweep and its conversions never have to be run
-twice. Folder and file names are sanitised (no separators, traversal or Windows-hostile
-characters), and a payload without the new keys still lands flat in the chosen folder, as
-before.
+The default case name includes each airfoil's file stem and chord (for example,
+`BE122_125mm_E174_80mm`). UI settings are saved to browser storage when a mesh runs.
 
-The case name defaults to the stack itself (`BE122_125__E174`), and every UI setting is
-saved to browser storage whenever a mesh runs.
+The generated `.py` and params JSON are temporary job files; a successful run
+keeps the simulation bundle and any previews.
 
-The generated `.py` and params JSON are temporary job files; after a successful run
-the app retains the MSH and previews.
-
-## C-grid: tail fans and nose guides
+## C-grid: tail fans
 
 Choose **C-grid + triangular core** or **C-grid + quad-dominant core**. Every imported,
 resampled wall segment gets the requested number of geometric-growth quad layers,
@@ -366,27 +358,32 @@ grid leaves the nose and tail. The structured mode blends cosine spacing toward 
 (`nose_cluster = 0.3`).
 Other topologies keep their original sampling.
 
-A run writes `<case>.msh` only: the Gmsh-format mesh in millimetres used for
-previews and Gmsh inspection. The Fluent copy is **opt-in** — press **Export .msh**
-beside *Open in Gmsh* after a successful run and the app converts that job's mesh
-to native 2D Fluent format in metres (inlet velocity-inlet, outlet pressure-outlet,
-each airfoil a wall). It never re-meshes, never writes a second copy of every run,
-and repeats the conversion only once the .msh changes.
+### Run the Fluent journal
+
+In a fresh **Fluent 2026 R1, 2D, double-precision** solver, choose **File → Read → Journal**
+and open the `.jou`. No separate mesh import or boundary setup is needed. The journal reads
+and checks the Fluent mesh, sets steady isothermal air with the run's inlet speed, density
+and dynamic viscosity, a 0 Pa gauge outlet and SST k–ω (1% turbulence intensity, viscosity
+ratio 10). It hybrid-initializes, runs up to 300 iterations, and saves a `_solution.cas.h5`
+and `_solution.dat.h5` pair in the case folder. Replays without concurrent writers use a new
+numbered name rather than overwriting an existing result. Check the residuals and your force
+quantities before treating the result as converged.
+
+The journal finds its original job's mesh regardless of the Fluent working directory. If the
+original path no longer exists, keep the journal and Fluent mesh together and start Fluent
+with that folder as its working directory. Older Fluent versions have not been verified.
 
 **Top/bottom boundary (Fluent export)** in section 5 sets the lateral zone types
 recorded with each job (defaults to Free air, matching older jobs):
 
 - **Free air** — `top` and `bottom` are symmetry (slip far-field boundaries).
-- **Ground effect** — `top` is symmetry and `bottom` is a wall; in Fluent set that
-  bottom wall's velocity to the freestream `U` in the same direction as the inlet
-  flow for a moving road. A wall is the only zone type the mesh carries, so the wall
-  motion itself is a Fluent boundary-condition setting, not geometry.
+- **Ground effect** — `top` is symmetry and `bottom` is a wall. The journal sets the
+  bottom wall moving at freestream `U` in the inlet direction (+X); the `.msh` alone
+  carries only the zone type, not wall motion.
 - **Wind tunnel** — both `top` and `bottom` are stationary no-slip walls.
 
-The setting changes only the zone types written to the Fluent file; the Gmsh mesh
-geometry is identical. A job's recorded choice is used both by automatic sweep
-Fluent exports and by the later **Export .msh** button. Each sweep case also records
-`boundary_mode` in its manifest CSV.
+The setting does not change Gmsh geometry. It is recorded on the job and, for sweeps,
+as `boundary_mode` in the manifest CSV.
 
 Each element sizes its own inflation stack from its own chord Reynolds number, so a
 short flap is not forced to the main element's y⁺. At 30 m/s: 100 mm → Re 205,378,
@@ -497,7 +494,8 @@ below the core floor the mesh is rebuilt without it and the job log says so.
 `dy1 · growth^(layers-1) · multiple` instead of jumping straight to max size, capped at
 6× the local ring spacing. Measured on BE122: 6431 / 6246 / 5975 cells for 0 / 2 / 6.
 
-**TE fan sectors** (even, 4–80, default 16) sets the angular subdivisions in each fan.
+**TE fan sectors** (even, 4–80; default 10 in the UI and 16 in the Python API)
+sets the angular subdivisions in each fan.
 The first ring pairs sectors into quads at the cusp; subsequent rings use one quad per
 sector. Radial spacing follows the wall stack. Because each cusp cell spans 4π/sectors,
 more sectors means thinner tip cells: measured minimum tip sj is 0.69 at 8 sectors, 0.37
@@ -527,8 +525,7 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 
 ## What is verified
 
-- 693 tests (`pytest -q`: 693 collected, 671 passed, 22 skipped on this Windows
-  Python 3.12 run), including a real gmsh run that asserts
+- The pytest suite includes a real Gmsh run that asserts
   **the first cell row is dy₁ thick** (0.0105 mm measured against a 0.0105 mm y⁺=1
   target) and that the exported MSH re-opens with all seven zones, plus the
   publication-hardening regressions (descriptor-bound downloads/conversions,
@@ -545,11 +542,12 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
   inverted and tip sj 0.365–0.375 at the default 16 sectors.
   Browser end-to-end: upload → C-grid + quad core → 10 230 cells, 7 zones, gates pass, both
   previews rendered.
-- Parametric sweep: 3 AoA cases → 3 folders + `<base>_manifest.csv`, C-grid topology
-  carried through every case.
-- **Not verified: Fluent import.** `fluent 2ddp -g -t1` answers `Error: Null Domain
-  Pointer` for the C-grid export, for the older quad meshes, and for a minimal textbook
-  2D gmsh MSH — so the headless 2D read route is the blocker, not the export.
+- Stack-layout sweeps put each case's two meshes and journal alongside the sweep
+  manifest, whose artifact paths are relative to that folder.
+- Fluent 2026 R1 2D double precision: generated journals loaded the native mesh,
+  initialized, ran 300 iterations, and saved reopenable case/data for free air,
+  ground effect, and wind tunnel. The ground-effect case used a moving lower
+  wall at the inlet speed. These are replay checks, not convergence checks.
 
 ## Known limits
 
@@ -563,11 +561,8 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
   but the wake is only ~1.15x denser than the surrounding field; with
   `wake_strict=True` the wake is 3.6x denser and one cell inverts. Strong, inversion-free
   wake refinement needs a wake block in the blocking, not a size field.
-- **Trailing-edge fan**: there is none. `Mesh.BoundaryLayerFanElements` is set, but fan
-  cells only appear where BL termination points are declared, and declaring the sharp TE
-  point makes things worse, measured: min sj 0.099 (no TE trim) / 0.131 (1 % trim) versus
-  0.236 without it. `FanSizes` is not a valid BoundaryLayer parameter in 4.15.2. A real fan
-  at the tail is provided by C-grid's explicit wake patch rather than by a field option.
+- **Trailing-edge fan**: the classic Gmsh boundary-layer modes do not build one
+  at a sharp cusp. C-grid modes build an explicit quad patch instead.
 - Worst-cell quality sits around 0.20–0.24 at a sharp trailing edge (99.9 % of quads are
   above 0.6) for the same reason.
 - Element limit is seven: upload, placement, and the browser UI accept up to seven elements
@@ -586,7 +581,7 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
   (positive `cgrid_core_quads` and wake rows/columns, seven wall zone names in job
   metadata) without reading the MSH artifact. Classic `quad`/`tri` at the default y+1
   16-layer sizing are not part of the verified matrix; not every placement is meshable.
-  3D and solver setup are out of scope.
+  The mesh and generated journal are 2D only.
 
 ## Layout
 
@@ -614,6 +609,7 @@ airmesh/topology.py           quad/tri/structured strategies
 airmesh/export_msh.py         MSH 2.2 writer/reader
 airmesh/export_fluent.py      native Fluent MSH writer
 airmesh/fluent_cli.py         subprocess converter for Fluent export
+airmesh/fluent_journal.py     renders the Fluent solver journal for each case
 airmesh/gmsh_open.py          Open-in-Gmsh desktop launch
 airmesh/script_emit.py        regenerable case script emission
 airmesh/preview.py            crop/overview rendering

@@ -1,4 +1,4 @@
-"""Native Fluent ASCII output for the structured 2D all-quad mesh."""
+"""Native Fluent ASCII output for 2D quadrilateral and triangular cells."""
 from pathlib import Path
 
 import numpy as np
