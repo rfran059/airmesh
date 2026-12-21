@@ -267,3 +267,17 @@ def test_max_sides_cap_respected():
         polys, leftover = polygonize(xy, tris, min_sides=4, max_sides=hi)
         _check_mesh(xy, tris, polys, leftover, max_sides=hi)
         assert all(len(p) <= hi for p in polys)
+
+
+def test_quality_reports_polygon_side_histogram():
+    from airmesh import quality
+    xy = np.array([
+        [0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0],
+        [3.0, 0.0], [3.5, 0.8660254], [3.0, 1.7320508],
+        [2.0, 1.7320508], [1.5, 0.8660254], [2.0, 0.0],
+    ])
+    polys = [(0, 1, 2, 3), (4, 5, 6, 7, 8, 9)]
+    m = quality.metrics(xy, np.zeros((0, 4), int), np.zeros((0, 3), int), polys)
+    assert m["poly_sides_min"] == 4
+    assert m["poly_sides_max"] == 6
+    assert m["poly_sides_hist"] == {"4": 1, "6": 1}

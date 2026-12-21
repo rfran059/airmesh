@@ -58,7 +58,7 @@ def test_render_lists_flow_sizing_elements_and_mesh():
         "- Section orientation: auto — invert camber for downforce",
         "- Position: absolute — offset x -0.1 × main chord, offset y -1.2 × main chord",
         "- Rotation centre: 0.25 × own chord",
-        "- Surface points: 30 (nose clustering 1)",
+        "- Surface points: 30 (nose clustering 0.8)",
         "- Trailing edge: closed · gap 0 × chord",
         "- Smooth outline: on",
         "| Topology | C-grid + quad-dominant core (`quadrilateral`) |",

@@ -95,7 +95,7 @@ def test_single_run_delivers_registered_fluent_mesh_and_journal(tmp_path):
         "Angle of attack: 0°",
         "- Section orientation: auto — invert camber for downforce",
         "- Position: absolute — offset x 0 × main chord, offset y 0 × main chord",
-        "- Surface points: 35 (nose clustering 1)", "- Trailing edge: closed · gap 0 × chord",
+        "- Surface points: 35 (nose clustering 0.8)", "- Trailing edge: closed · gap 0 × chord",
         "- Smooth outline: off",   # payload omits the spline switch -> import points
         "C-grid + triangular core (`triangular`)", "| Max cell size | 25 mm |",
         "| Inlet | 2 × chord (200 mm) |", "| Outlet | 4 × chord (400 mm) |",

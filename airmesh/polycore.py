@@ -5,12 +5,14 @@ are the edges incident to exactly one triangle.  Those boundary edges are kept
 as whole polygon edges: no node is added and the core remains conforming with
 the surrounding structured quad layers.
 
-The agglomeration runs in three deterministic phases:
+The agglomeration runs in four deterministic phases:
 
 1. *Node-star seeds*: an independent set of interior nodes (not endpoints of
-   any boundary edge) of valence ``min_sides..max_sides`` whose neighbour ring
-   is a convex polygon with a fat minimum interior angle.  Each seed claims all
-   its incident triangles.
+   any boundary edge) of valence ``max(5, min_sides)..max_sides`` whose neighbour ring
+   is convex with a fat minimum interior angle (4-sided seed stars are never
+   planted: they would just look like the quad wall cells). Highest-valence
+   candidates are selected first so the seeds cover as many triangles as
+   possible. Each seed claims all its incident triangles.
 2. *Greedy merging*: adjacent clusters (polygons or single triangles) are
    merged across an interior triangulation edge while the union stays a
    single convex polygon within ``min_sides..max_sides`` and above the minimum
@@ -273,7 +275,7 @@ def polygonize(
             continue
         incident = node_tris[v]
         valence = len(incident)
-        if valence < min_sides or valence > max_sides:
+        if valence < max(5, min_sides) or valence > max_sides:
             continue
         # Boundary of a node star: edges not incident to v (opposite edges).
         cnt: dict[tuple[int, int], int] = {}
@@ -296,7 +298,7 @@ def polygonize(
             continue
         seed_candidates.append((-min_angle, v, verts, frozenset(incident), star_boundary))
 
-    seed_candidates.sort(key=lambda item: (item[0], item[1]))
+    seed_candidates.sort(key=lambda item: (-len(item[2]), item[0], item[1]))
     for neg_angle, v, verts, incident, star_boundary in seed_candidates:
         if v in blocked_nodes:
             continue
@@ -354,9 +356,12 @@ def polygonize(
         if geom is None:
             return
         verts, boundary, tris_set, min_angle = geom
+        # Grow existing multi-triangle clusters first; pairing spare triangles
+        # eagerly fills the core with 4-sided cells instead of pentagons/hexes.
+        grow_penalty = 0 if (len(cla.tris) > 1 or len(clb.tris) > 1) else 1
         heapq.heappush(
             heap,
-            (-min_angle, len(verts), ca, cb, cla.version, clb.version, verts, boundary, tris_set, min_angle),
+            (grow_penalty, -min_angle, len(verts), ca, cb, cla.version, clb.version, verts, boundary, tris_set, min_angle),
         )
 
     def push_neighbours(cid: int) -> None:
@@ -391,7 +396,7 @@ def polygonize(
         return cid
 
     while heap:
-        neg_angle, _sides, ca, cb, va, vb, verts, boundary, tris_set, min_angle = heapq.heappop(heap)
+        _grow_priority, neg_angle, _sides, ca, cb, va, vb, verts, boundary, tris_set, min_angle = heapq.heappop(heap)
         cla = clusters.get(ca)
         clb = clusters.get(cb)
         if cla is None or clb is None or not cla.active or not clb.active:

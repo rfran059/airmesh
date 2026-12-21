@@ -250,12 +250,20 @@ core outside the interface rings is meshed with Gmsh 5.0 and differs by topology
 - **C-grid + polyhedral core** (`polyhedral`) — the triangular core is agglomerated into
   convex 4–8 sided polygons by `airmesh/polycore.py` (greedy convex merging, no node
   added, every triangulation boundary edge kept whole so the core stays conforming with
-  the quad layers). Written as Gmsh 5.0 polygon elements (MSH 4.2 ASCII, element type 34)
-  and as native Fluent 2D polyhedral cells (cell type 7, MSH 2.2). Quality gates: layer
-  and fan-tip `sj`, core polygon `sj >= 0.20` (corner sine = `sin(min interior angle)`,
-  positive only for convex CCW polygons), and every core polygon has 4–8 sides. Any
-  triangles that cannot be merged remain triangles and are reported. The polygonal core
-  is new in 5.0; verify it in your Fluent version before production use.
+  the quad layers). Seed polygons are node stars of valence 5–8, selected valence-first;
+  a 4-sided seed star is never planted because it would just look like a quad. Merging
+  grows existing clusters before pairing spare triangles, which cuts the core's 4-sided
+  cells from 3,953 to 3,480 and raises 6–7 sided cells from 372 to 603 on Be 123-155 at
+  80 Surface pts (same 0.259 polygon `sj`). Written as Gmsh 5.0 polygon elements (MSH 4.2
+  ASCII, element type 34) and as native Fluent 2D polyhedral cells (cell type 7, MSH 2.2).
+  Quality gates: layer and fan-tip `sj`, core polygon `sj >= 0.20` (corner sine =
+  `sin(min interior angle)`, positive only for convex CCW polygons), and every core
+  polygon has 4–8 sides. Any triangles that cannot be merged remain triangles and are
+  reported. Each result also reports the core polygon side histogram, and the app labels
+  the wall/fan rows as C-grid quads separately from core polygons. This is a hybrid like
+  an ANSYS polyhedral mesh: quad/prism inflation at the wall plus a polygonal core; the
+  wall rows are quads by design. The polygonal core is new in 5.0; verify it in your
+  Fluent version before production use.
 
 Old payload names `quad`, `tri`, `cgrid`, `cgrid_quad` are accepted as aliases mapping
 onto the three C-grid modes above. The structured `cgrid_blocks` topology and the old
@@ -289,7 +297,14 @@ byte-identical.
 
 Every topology builds C-grid geometry layers, so **Surface pts** is the only wall-resolution
 control: it sets the wall stations and therefore the number of inflation columns per
-element. The old `Wall cells per surface`, `Curvature pts` and `TE layer cutoff` controls
+element. The station distributor blends cosine with uniform arc length at 80 % cosine
+(`nose_cluster = 0.8`, shown in the settings list); full cosine puts quadratic clustering
+at both ends, and at 80–100 Surface pts that leaves micrometre-scale stations at the TE
+and LE. Those tiny ring edges made the core's triangles and recombination leftovers
+fail the SICN gate. A shallow top edge with a wake guide can still drop the guide and cap
+the min-size floor; both are reported as job warnings.
+
+The old `Wall cells per surface`, `Curvature pts` and `TE layer cutoff` controls
 and the Geometry layers checkbox were removed in 5.0 (they only existed for the retired
 gmsh BoundaryLayer-field path). The legacy `spline_density` payload is still accepted.
 Smooth outline works in every topology, independently of the older gmsh `curveMode`

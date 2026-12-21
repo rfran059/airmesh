@@ -43,7 +43,7 @@ class ElementSpec:
     mode: str = "absolute"     # "absolute" (from the main pivot) or "relative" (to the previous element)
     anchor: str = "front"      # relative only: "front" = LE-to-LE, "tail" = previous TE-to-LE
     n_per_surface: int = 80
-    nose_cluster: float = 1.0  # 1 = full cosine wall clustering, 0 = uniform arc length
+    nose_cluster: float = 0.8  # 0.8 blends cosine with uniform; full cosine (1.0) puts micrometre stations at the TE/LE at high Surface points and leaves core SICN slivers
     close_te: bool = True
     te_gap_c: float = 0.0      # blunt trailing edge thickness in chords (0 = sharp cusp)
     # "auto" flips a cambered section so it makes downforce (car = inverted wing);

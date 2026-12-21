@@ -252,6 +252,8 @@ def metrics(xy, quads, tris=None, polys=None) -> dict:
         "polys_below_15deg": int((pangle < 15.0).sum()) if len(pangle) else 0,
         "poly_sides_min": int(pside.min()) if len(pside) else None,
         "poly_sides_max": int(pside.max()) if len(pside) else None,
+        "poly_sides_hist": {str(int(k)): int((pside == k).sum())
+                            for k in sorted(set(int(s) for s in pside))} if len(pside) else None,
         "polys_outside_4_8": int(((pside < POLY_MIN_SIDES) | (pside > POLY_MAX_SIDES)).sum()),
     }
     if len(quads):

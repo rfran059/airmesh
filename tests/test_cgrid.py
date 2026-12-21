@@ -273,3 +273,63 @@ def test_shallow_domain_with_oversized_min_size_still_passes(tmp_path, mode):
     assert result.passed, result.gates
     assert any('min cell size capped' in w for w in result.warnings)
     assert result.metrics['min_core_sicn'] >= quality.SICN_GATE
+
+
+BE_123_155 = """Be 123-155 Benzing
+1.00000000 0.00100000
+0.95000000 0.04600000
+0.90000000 0.08060000
+0.80000000 0.13160000
+0.70000000 0.16750000
+0.60000000 0.19300000
+0.50000000 0.20690000
+0.40000000 0.20750000
+0.30000000 0.19560000
+0.20000000 0.17090000
+0.15000000 0.15130000
+0.10000000 0.12400000
+0.07500000 0.10640000
+0.05000000 0.08500000
+0.02500000 0.05790000
+0.01250000 0.04020000
+0.00000000 0.00680000
+0.01250000 -0.00460000
+0.02500000 -0.00300000
+0.05000000 0.00490000
+0.07500000 0.01440000
+0.10000000 0.02360000
+0.15000000 0.04000000
+0.20000000 0.05350000
+0.30000000 0.07450000
+0.40000000 0.09140000
+0.50000000 0.10280000
+0.60000000 0.10710000
+0.70000000 0.10500000
+0.80000000 0.09480000
+0.90000000 0.06620000
+0.95000000 0.04020000
+1.00000000 0.00000000
+"""
+
+
+@pytest.mark.parametrize('mode,n', [
+    ('triangular', 80), ('quadrilateral', 100), ('polyhedral', 100)])
+def test_high_surface_points_with_default_clustering_pass(tmp_path, mode, n):
+    """Full cosine clustering leaves micrometre stations at the TE/LE at 80-100
+    Surface pts; the 0.18 mm ring target then makes SICN slivers on triangular
+    and quad-recombined cores. The default 0.8 cosine blend keeps a finite first
+    station and all three topologies pass."""
+    path = tmp_path / 'Be_123-155.txt'
+    path.write_text(BE_123_155, encoding='ascii')
+    spec = placement.ElementSpec(path=str(path), name=path.name, chord_mm=100.0,
+                                 mirror='auto', n_per_surface=n, spline=True,
+                                 spline_density=1)
+    assert spec.nose_cluster == pytest.approx(0.8)
+    wall = placement.place([spec])[0]
+    p = mesher.MeshParams(topology=mode, dy1_mm=0.014357, layers=20, growth=1.1,
+                          max_size_mm=30, min_size_mm=20, inlet_c=2, outlet_c=4,
+                          top_c=2, bottom_c=2, cgrid_wake_columns=16)
+    p.cgrid_wake_guides = 1
+    result = mesher.build([wall], p)
+    assert result.passed, result.gates
+    assert result.metrics['min_core_sicn'] >= quality.SICN_GATE

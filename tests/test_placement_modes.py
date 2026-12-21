@@ -115,7 +115,7 @@ def test_payload_defaults_to_te_le_spacing_after_the_first_element(tmp_path):
     payload = {"elements": [{"path": str(a), "chord_mm": 100},
                             {"path": str(b), "chord_mm": 40}]}
     specs = runner.build_elements(payload)
-    assert specs[0].nose_cluster == pytest.approx(1.0)
+    assert specs[0].nose_cluster == pytest.approx(0.8)
     assert (specs[1].mode, specs[1].anchor) == ("relative", "tail")
     assert (specs[0].mode, specs[0].anchor) == ("absolute", "front")
     # omitted dx/dy for the flap puts its leading edge on the main trailing edge

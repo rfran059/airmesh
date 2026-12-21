@@ -17,7 +17,7 @@ const basename = (p) => String(p).split(/[\\/]/).pop();
 const TOPOLOGY_HELP = {
   triangular: "Each sharp-trailed element gets structured wall layers and a quad tail fan (C-grid geometry). The core is triangular. Fewer fan sectors give wider tip cells; more sectors resolve the wake angle more finely.",
   quadrilateral: "Structured C-grid wall layers and quad tail fans with a recombined, quad-dominant core. Some core triangles can remain.",
-  polyhedral: "Structured C-grid wall layers and quad tail fans; the triangular core is merged into convex 4-8 sided polygons. Written as Gmsh MSH 4.2 polygon cells and Fluent 2D polyhedral cells.",
+  polyhedral: "Structured C-grid wall and fan quads carry the boundary-layer resolution; the triangular core is agglomerated into convex 4-8 sided polygons. Like an ANSYS polyhedral mesh this is a hybrid: prism/quad inflation at the wall plus a polygonal core. The wall rows stay quads by design; the core's polygon side counts are reported with each result. Written as Gmsh MSH 4.2 polygon cells and Fluent 2D polyhedral cells.",
 };
 const isCgridMode = (mode) => ["triangular", "quadrilateral", "polyhedral"].includes(mode);
 const TOPO_MIGRATE = { quad: "quadrilateral", tri: "triangular", cgrid: "triangular", cgrid_quad: "quadrilateral", cgrid_blocks: "quadrilateral" };
@@ -850,8 +850,11 @@ function showResult(jobId, r) {
   $("#cropCap").textContent =
     `element ${state.selElement + 1} trailing edge · window ${(win * 100).toFixed(2)} %c `
     + `(${(win * num((r.element_chord || [])[state.selElement] || 100, 100)).toFixed(2)} mm) · `
-    + `${r.quads} quads` + (r.triangles ? ` + ${r.triangles} tri` : "") + (r.polygons ? ` + ${r.polygons} polys` : "")
+    + `${r.quads} C-grid quads` + (r.triangles ? ` + ${r.triangles} tri` : "") + (r.polygons ? ` + ${r.polygons} core polys` : "")
     + (r.polygons && r.poly_min_angle_deg != null ? ` (min polygon angle ${fmt(r.poly_min_angle_deg, 1)}°` + (r.poly_sides_min != null ? `, ${r.poly_sides_min}-${r.poly_sides_max} sides)` : ")") : "")
+    + (r.polygons && r.poly_sides_hist ? " · polygon sides " + Object.entries(r.poly_sides_hist)
+      .sort((a, b) => Number(a[0]) - Number(b[0]))
+      .map(([k, v]) => `${k}: ${Number(v).toLocaleString()}`).join(" · ") : "")
     + (r.cgrid_wake_columns ? ` · TE fan: ${r.cgrid_wake_rows} radial rows, ${r.cgrid_wake_columns} sectors` : "")
     + (r.cgrid_slot_rows ? ` · ${r.cgrid_slot_rows} slot rows` : "")
     + (r.cgrid_far_ratio > 1 ? ` · far-field width step ${r.cgrid_far_ratio.toFixed(2)}x` : "")
