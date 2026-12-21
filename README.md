@@ -483,10 +483,13 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 - **Polyhedral core** is new with Gmsh 5.0 / airmesh 5.0: MSH 4.2 polygon cells (type 34)
   round-trip in Gmsh 5.0, and the native Fluent exporter writes polyhedral cells (type 7).
   Verified end to end: a 35-surface-point single-element C-grid (6 layers, 25 mm max size)
-  built as 1664 polygons + 326 leftover triangles + 496 quads (2486 cells, 3002 nodes);
-  Fluent 2026 R1 opened the native `.msh` and passed `/mesh/check` (5488 faces, 6 face
-  zones). Polygons merged away leave no triangles when the triangulation allows it; the
-  leftover triangles are reported in the job metrics and quality gates.
+  builds as 2216 polygons + 3 leftover triangles + 496 quads (2715 cells, 3816 nodes);
+  a pre-repair build of the same case was 1664 polygons + 326 leftover triangles + 496
+  quads (2486 cells, 3002 nodes) and passed Fluent 2026 R1 `/mesh/check` (5488 faces,
+  6 face zones). The neighbourhood repair pass dissolves only the cells around a leftover
+  triangle and exact-covers that patch with convex fan polygons, which is what cut the
+  leftovers from 326 to 3; any remaining triangle is reported in the job metrics and
+  quality gates.
 - **Trailing-edge fan**: C-grid topologies build an explicit quad patch at a sharp cusp.
 - Worst-cell quality sits around 0.20–0.24 at a sharp trailing edge (99.9 % of quads are
   above 0.6) for the same reason.

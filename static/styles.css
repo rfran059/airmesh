@@ -20,6 +20,9 @@
 }
 
 *{box-sizing:border-box}
+/* Hide the native scrollbars; wheel, trackpad, touch and keyboard scrolling work. */
+*{scrollbar-width:none;-ms-overflow-style:none}
+*::-webkit-scrollbar{width:0;height:0;display:none}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);
   font:400 14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
@@ -57,7 +60,7 @@ main{display:grid;grid-template-columns:minmax(260px,400px) minmax(0,1fr);
   gap:16px;padding:16px;align-items:stretch;
   flex:1 1 auto;min-height:0;overflow:hidden}
 .col{display:flex;flex-direction:column;gap:16px;min-width:0;min-height:0;
-  overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+  overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:auto}
 .col>*{flex:none}
 .col.left{grid-area:left}
 .col.right{grid-area:right}

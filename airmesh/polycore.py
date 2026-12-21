@@ -17,6 +17,11 @@ The agglomeration runs in three deterministic phases:
    interior angle threshold.  The fattest candidate is merged first.
 3. *Absorption*: any leftover single triangles are absorbed into an adjacent
    polygon when that stays convex and within ``max_sides``.
+4. *Neighbourhood repair*: a spare triangle is rarely pinned between three
+   fat polygons whose unions with it are all non-convex.  Dissolve the cells
+   around it and exact-cover that small patch with convex fan polygons (around
+   a node with 2..max_sides consecutive incident triangles).  This removes
+   nearly all leftovers without disturbing the rest of the core.
 
 Every input triangle is covered exactly once.  A boundary edge appears in
 exactly one polygon (or leftover triangle); an interior edge is either internal
@@ -433,18 +438,177 @@ def polygonize(
         if not merged_any:
             break
 
+    # ---- Phase 4: neighbourhood repair ------------------------------------
+    # Existing cells carry the polygon shapes; only the cells touching a
+    # leftover triangle are dissolved.  The patch is then exact-covered by
+    # convex fan polygons (contiguous triangles around one node), including
+    # all single-triangle pairs (quads), until no valid cover remains.
+    cells: list[frozenset[int]] = [frozenset(cl.tris) for cl in clusters.values() if cl.active]
+    cells.sort(key=lambda w: (min(w), len(w)))
+    tri_centroids = xy[np.asarray(tri_list, dtype=int)].mean(axis=1)
+    node_order: dict[int, list[int]] = {}
+    for v in sorted(node_tris):
+        inc = node_tris[v]
+        if len(inc) < 2:
+            continue
+        vx, vy = xy[v]
+        node_order[v] = sorted(
+            inc,
+            key=lambda ti: (math.atan2(tri_centroids[ti, 1] - vy, tri_centroids[ti, 0] - vx), ti),
+        )
+    repair_cache: dict[frozenset[int], tuple[tuple[int, ...], float] | None] = {}
+
+    def _cell_geometry(tids: frozenset[int]):
+        if tids in repair_cache:
+            return repair_cache[tids]
+        parity: set[tuple[int, int]] = set()
+        for ti in tids:
+            for e in tri_edges[ti]:
+                if e in parity:
+                    parity.remove(e)
+                else:
+                    parity.add(e)
+        cyc = _boundary_cycle(parity, xy)
+        res = None
+        if cyc is not None:
+            verts, min_angle = cyc
+            if min_sides <= len(verts) <= max_sides and min_angle >= MERGE_MIN_ANGLE:
+                res = (verts, min_angle)
+        repair_cache[tids] = res
+        return res
+
+    def _fan_patch_cover(patch: frozenset[int]):
+        """Exact-cover a patch with convex fan cells; deterministic, bounded."""
+        nodes: set[int] = set()
+        for ti in patch:
+            nodes.update(tri_list[ti])
+        raw: set[frozenset[int]] = set()
+        for v in sorted(nodes):
+            order = node_order.get(v)
+            if not order:
+                continue
+            n = len(order)
+            for k in range(2, min(max_sides, n) + 1):
+                starts = range(n) if k < n else (0,)
+                for s in starts:
+                    w = frozenset(order[(s + j) % n] for j in range(k))
+                    if len(w) > 1 and w <= patch:
+                        raw.add(w)
+        avail = [w for w in sorted(raw, key=lambda w: (len(w), min(w), tuple(sorted(w))))
+                 if _cell_geometry(w) is not None]
+        cover: dict[int, list[frozenset[int]]] = {}
+        for w in avail:
+            for ti in w:
+                cover.setdefault(ti, []).append(w)
+        budget = [200000]
+
+        def rec(rem: frozenset[int]):
+            if not rem:
+                return []
+            budget[0] -= 1
+            if budget[0] <= 0:
+                return None
+            opts = None
+            for ti in sorted(rem):
+                cs = [w for w in cover.get(ti, ()) if w <= rem]
+                if not cs:
+                    return None
+                if opts is None or len(cs) < len(opts):
+                    opts = cs
+                    if len(cs) == 1:
+                        break
+            opts.sort(key=lambda w: (-len(w), min(w), tuple(sorted(w))))
+            for w in opts:
+                rest = rec(rem - w)
+                if rest is not None:
+                    return [w] + rest
+            return None
+
+        return rec(patch)
+
+    cell_edges: list[frozenset[tuple[int, int]]] = []
+    edge_cells: dict[tuple[int, int], set[int]] = {}
+
+    def _rebuild_topology() -> None:
+        cell_edges.clear()
+        edge_cells.clear()
+        for ci, tids in enumerate(cells):
+            parity: set[tuple[int, int]] = set()
+            for ti in tids:
+                for e in tri_edges[ti]:
+                    if e in parity:
+                        parity.remove(e)
+                    else:
+                        parity.add(e)
+            ce = frozenset(parity)
+            cell_edges.append(ce)
+            for e in ce:
+                edge_cells.setdefault(e, set()).add(ci)
+
+    uncovered = {next(iter(w)) for w in cells if len(w) == 1}
+    if uncovered:
+        _rebuild_topology()
+        for _repair_round in range(4):
+            progressed = False
+            for ti in sorted(uncovered):
+                if ti not in uncovered:
+                    continue
+                cur: set[int] = set()
+                for e in tri_edges[ti]:
+                    cur |= edge_cells.get(e, set())
+                sol = None
+                for _ring in range(4):
+                    patch: set[int] = set()
+                    for cj in sorted(cur):
+                        patch |= cells[cj]
+                    sol = _fan_patch_cover(frozenset(patch))
+                    if sol is not None or not cur:
+                        break
+                    nxt: set[int] = set(cur)
+                    for cj in sorted(cur):
+                        for e in cell_edges[cj]:
+                            nxt |= edge_cells.get(e, set())
+                    nxt.discard(-1)
+                    if nxt == cur:
+                        break
+                    cur = nxt
+                if sol is None:
+                    continue
+                replaced: set[int] = set()
+                for cj in cur:
+                    replaced |= cells[cj]
+                sol_union: set[int] = set()
+                for w in sol:
+                    sol_union |= w
+                if sol_union != replaced:
+                    continue
+                kept = [w for cj, w in enumerate(cells) if cj not in cur]
+                kept.extend(frozenset(w) for w in sol)
+                cells[:] = kept
+                _rebuild_topology()
+                uncovered = {next(iter(w)) for w in cells if len(w) == 1}
+                progressed = True
+            if not progressed:
+                break
+
     # ---- Collect results ---------------------------------------------------
     polys: list[tuple[tuple[int, ...], list[int]]] = []
     leftover: list[tuple[int, int, int]] = []
-    for cl in clusters.values():
-        if not cl.active:
-            continue
-        if len(cl.tris) == 1:
-            (ti,) = tuple(cl.tris)
+    for tids in cells:
+        if len(tids) == 1:
+            (ti,) = tuple(tids)
             leftover.append(tri_list[ti])
-        else:
-            assert cl.verts is not None
-            polys.append((cl.verts, list(cl.verts)))
+            continue
+        parity: set[tuple[int, int]] = set()
+        for ti in tids:
+            for e in tri_edges[ti]:
+                if e in parity:
+                    parity.remove(e)
+                else:
+                    parity.add(e)
+        cyc = _boundary_cycle(parity, xy)
+        assert cyc is not None
+        polys.append((cyc[0], list(cyc[0])))
 
     polys.sort(key=lambda item: (min(item[0]), len(item[0]), item[0]))
     leftover.sort(key=lambda t: (min(t), t))
