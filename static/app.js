@@ -1,6 +1,10 @@
 /* airmesh UI — plain ES2020, no build step */
 const $ = (s) => document.querySelector(s);
 const num = (v, d = 0) => (v === "" || v === null || v === undefined ? d : Number(v));
+/* finite, strictly-positive JSON number — a stale saved "0"/negative/NaN field must
+   not turn into a backend "worker terminated" error; use the UI fallback instead. */
+const posNum = (v, d = 0) => { const n = num(v, d); return Number.isFinite(n) && n > 0 ? n : d; };
+const finiteNum = (v, d = 0) => { const n = num(v, d); return Number.isFinite(n) ? n : d; };
 const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v) ? "—" : Number(v).toFixed(d));
 const fmtTime = (s) => (!Number.isFinite(s) ? "—"
   : s >= 1 ? `${fmt(s, 2)} s` : s >= 1e-3 ? `${fmt(s * 1e3, 2)} ms` : `${fmt(s * 1e6, 1)} µs`);
@@ -542,9 +546,9 @@ function drawBL(dy1, growth, layers) {
 }
 
 /* ---------------------------------------------------------------- payload */
-const maxCellSize = () => num($("#maxSize").value, 30);
+const maxCellSize = () => posNum($("#maxSize").value, 30);
 function sizeInMm(input, unit, fallback) {
-  const value = num($(input).value, fallback);
+  const value = posNum($(input).value, fallback);
   return $(unit).value === "pct" ? value * maxCellSize() / 100 : value;
 }
 
@@ -562,8 +566,8 @@ for (const [inputId, unitId] of [["#channelSize", "#channelSizeUnit"], ["#wakeRa
 }
 
 function payload() {
-  const inMMDomain = $("#domainUnit").value === "mm";
-  const mainChord = num(state.elements[0]?.chord_mm, 240.5);
+  const inMMDomain = $("#domainUnit") ? $("#domainUnit").value === "mm" : false;
+  const mainChord = posNum(state.elements[0]?.chord_mm, 240.5);
   const smoothOutline = $("#splineOutline").checked;
   const wakeLegacy = $("#wakeLegacy").value === "1";
   const mesh = {
@@ -571,53 +575,56 @@ function payload() {
     // gmsh's own per-surface spline curve is retired: the outline is smoothed in the
     // geometry itself (see the density), so the wall is always built from points.
     curve_mode: "points",
-    max_size_mm: num($("#maxSize").value, 30),
-    min_size_mm: num($("#minSize").value, 0) || 0.5 * (state.lastDy1 || 0.0105),
+    max_size_mm: posNum($("#maxSize").value, 30),
+    min_size_mm: posNum($("#minSize").value, 0) || 0.5 * posNum(state.lastDy1, 0.0105),
     wake: $("#wake").value === "on",
-    wake_length_c: num($("#wakeLen").value, 2),
-    wake_start_c: wakeLegacy ? 0 : num($("#wakeStart").value, 0),
-    wake_width_c: num($("#wakeWidthStart").value, 0.25),
+    wake_length_c: posNum($("#wakeLen").value, 2),
+    wake_start_c: wakeLegacy ? 0 : finiteNum($("#wakeStart").value, 0),
+    wake_width_c: Math.max(0, finiteNum($("#wakeWidthStart").value, 0.25)),
     wake_ratio: sizeInMm("#wakeRatio", "#wakeSizeUnit", 20) / maxCellSize(),
-    wake_shift_deg: num($("#wakeShift").value, 0),
+    wake_shift_deg: finiteNum($("#wakeShift").value, 0),
     domain: "rect",
     channel_size_mm: state.elements.length > 1 ? sizeInMm("#channelSize", "#channelSizeUnit", 0) : 0,
-    channel_length_c: num($("#channelReach").value, 1),
-    inlet_c: inMMDomain ? num($("#inlet").value, 6) / mainChord : num($("#inlet").value, 6),
-    outlet_c: inMMDomain ? num($("#outlet").value, 10) / mainChord : num($("#outlet").value, 10),
-    top_c: inMMDomain ? num($("#topc").value, 6) / mainChord : num($("#topc").value, 6),
-    bottom_c: inMMDomain ? num($("#bottomc").value, 6) / mainChord : num($("#bottomc").value, 6),
+    channel_length_c: posNum($("#channelReach").value, 1),
+    inlet_c: inMMDomain ? posNum($("#inlet").value, 6) / mainChord : posNum($("#inlet").value, 6),
+    outlet_c: inMMDomain ? posNum($("#outlet").value, 10) / mainChord : posNum($("#outlet").value, 10),
+    top_c: inMMDomain ? posNum($("#topc").value, 6) / mainChord : posNum($("#topc").value, 6),
+    bottom_c: inMMDomain ? posNum($("#bottomc").value, 6) / mainChord : posNum($("#bottomc").value, 6),
     boundary_mode: $("#boundaryMode").value,
   };
   if (!wakeLegacy) {
-    mesh.wake_width_start_c = num($("#wakeWidthStart").value, 0.25);
-    mesh.wake_width_end_c = num($("#wakeWidthEnd").value, 0.3);
+    mesh.wake_width_start_c = Math.max(0, finiteNum($("#wakeWidthStart").value, 0.25));
+    mesh.wake_width_end_c = Math.max(0, finiteNum($("#wakeWidthEnd").value, 0.3));
   }
   mesh.cgrid_wake_columns = num($("#cgridColumns").value, 10);
 
-  const sizing = { mode: $("#mode").value, y_plus: num($("#yplus").value, 1),
-    layers: num($("#layers").value, 16), growth: num($("#growth").value, 1.2) };
+  const growth = posNum($("#growth").value, 1.2);
+  const sizing = { mode: $("#mode").value, y_plus: posNum($("#yplus").value, 1),
+    layers: Math.min(80, Math.max(1, Math.round(posNum($("#layers").value, 16)))),
+    growth: growth > 1 && growth <= 3 ? growth : 1.2 };
   // The first layer is a per-element number (elements[].dy1_mm). The shared field is
   // the main element's, which is what the gmsh boundary-layer field uses and what the
   // stack drawing and the previews are drawn from.
   if ($("#mode").value === "height") {
-    sizing.dy1_mm = defaultFirstLayer();
+    sizing.dy1_mm = posNum(defaultFirstLayer(), 0.0105);
   }
 
   return {
     elements: state.elements.map((e, i) => ({
-      path: e.path, name: e.name, chord_mm: e.chord_mm, aoa_deg: e.aoa_deg,
-      dx_c: e.dx_c, dy_c: e.dy_c,
-      pivot_frac: e.pivot_frac, mode: e.mode || (i === 0 ? "absolute" : "relative"), anchor: e.anchor || "tail",
-      n_per_surface: e.n_per_surface, te_gap_c: 0,
+      path: e.path, name: e.name, chord_mm: posNum(e.chord_mm, 100), aoa_deg: finiteNum(e.aoa_deg, 0),
+      dx_c: finiteNum(e.dx_c, 0), dy_c: finiteNum(e.dy_c, 0),
+      pivot_frac: finiteNum(e.pivot_frac, 0), mode: e.mode || (i === 0 ? "absolute" : "relative"), anchor: e.anchor || "tail",
+      n_per_surface: Math.max(8, Math.round(posNum(e.n_per_surface, 80))), te_gap_c: 0,
       mirror: ORIENT[$("#orientation").value], stack_aoa: 0,
       // Smooth outline is on/off; Surface pts is the only wall-resolution knob.
       spline: smoothOutline,
       spline_density: smoothOutline ? 1 : 0,
       dy1_mm: sizing.mode === "height" && perElementLayers() ? (e.dy1_mm ?? null) : null,
     })),
-    flow: { U: num($("#U").value, 30), rho: num($("#rho").value, 1.225), T_c: num($("#Tc").value, 15),
-            turbulence_intensity_pct: num($("#turbInt").value, 1),
-            turbulent_viscosity_ratio: num($("#turbRatio").value, 10) },
+    flow: { U: posNum($("#U").value, 30), rho: posNum($("#rho").value, 1.225),
+            T_c: finiteNum($("#Tc").value, 15),
+            turbulence_intensity_pct: finiteNum($("#turbInt").value, 1),
+            turbulent_viscosity_ratio: posNum($("#turbRatio").value, 10) },
     sizing, mesh,
     output: { dir: $("#outDir").value, base_name: $("#baseName").value || autoNameStr(),
               layout: "stack" },
@@ -1038,11 +1045,42 @@ function renderDomainUnits() {
     const el = $(id);
     const cur = num(el.value, fallback);
     el.value = mm ? (cur * c).toFixed(0) : (cur / c).toFixed(2);
-    el.step = mm ? "1" : "0.5";
+  }
+  syncDomainUnitLabels();
+}
+function syncDomainUnitLabels() {
+  const mm = $("#domainUnit").value === "mm";
+  for (const [id, fallback] of [["#inlet", 2], ["#outlet", 4], ["#topc", 2], ["#bottomc", 2]]) {
+    const el = $(id);
+    if (el) { el.step = mm ? "1" : "0.5"; const cur = num(el.value, fallback); if (cur <= 0) el.value = String(mm ? fallback * 100 : fallback); }
   }
   for (const tag of document.querySelectorAll("[data-domain-unit]")) {
     tag.textContent = mm ? "mm" : "× chord";
   }
+}
+/* Repair stale saved 0/negative/NaN numeric values in place, without replacing
+   settings that are valid. The payload path also uses posNum as a second guard. */
+function normalizeLoadedNumbers() {
+  const mm = $("#domainUnit").value === "mm";
+  const c = posNum(state.elements[0]?.chord_mm, 240.5);
+  const domainFallback = mm ? (n) => n * c : (n) => n;
+  const rules = [
+    ["#U", 30, (v) => v > 0], ["#rho", 1.225, (v) => v > 0], ["#Tc", 15, Number.isFinite],
+    ["#maxSize", 30, (v) => v > 0], ["#growth", 1.2, (v) => v > 1 && v <= 3],
+    ["#layers", 16, (v) => Number.isFinite(v) && v >= 1 && v <= 80], ["#yplus", 1, (v) => v > 0],
+    ["#inlet", domainFallback(2), (v) => v > 0], ["#outlet", domainFallback(4), (v) => v > 0],
+    ["#topc", domainFallback(2), (v) => v > 0], ["#bottomc", domainFallback(2), (v) => v > 0],
+    ["#wakeLen", 2, (v) => v > 0], ["#wakeRatio", 20, (v) => v > 0], ["#turbRatio", 10, (v) => v > 0],
+    ["#channelReach", 1, (v) => v > 0], ["#cgridColumns", 10, (v) => Number.isFinite(v) && v >= 4 && v <= 80],
+  ];
+  for (const [id, fallback, ok] of rules) {
+    const el = $(id);
+    if (!el || el.value === "") continue;
+    const v = Number(el.value);
+    if (!Number.isFinite(v) || !ok(v)) el.value = String(fallback);
+  }
+  const min = $("#minSize");
+  if (min && min.value !== "") { const v = Number(min.value); if (!Number.isFinite(v) || v <= 0) min.value = ""; }
 }
 
 function setStatus(kind, msg) {
@@ -1216,6 +1254,8 @@ window.airmesh = {
 /* ---------------------------------------------------------------- boot */
 (async () => {
   loadSettings();
+  normalizeLoadedNumbers();
+  syncDomainUnitLabels();
   applyWakeModeBounds();
   let fsError = null;
   try {

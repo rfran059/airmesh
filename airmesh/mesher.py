@@ -158,7 +158,11 @@ class MeshParams:
         sizes = (self.dy1_mm, self.min_size_mm, self.max_size_mm, self.growth,
                  self.inlet_c, self.outlet_c, self.top_c, self.bottom_c)
         if not all(np.isfinite(v) and v > 0 for v in sizes):
-            raise ValueError("C-grid requires finite, positive sizes and domain distances")
+            names = ("dy1_mm", "min_size_mm", "max_size_mm", "growth",
+                     "inlet_c", "outlet_c", "top_c", "bottom_c")
+            bad = [f"{n}={v!r}" for n, v in zip(names, sizes) if not (np.isfinite(v) and v > 0)]
+            raise ValueError("C-grid requires finite, positive sizes and domain distances"
+                             f" ({', '.join(bad)})")
         if self.min_size_mm > self.max_size_mm:
             raise ValueError("C-grid minimum core size must not exceed maximum size")
 
