@@ -54,7 +54,8 @@ def setup(tmp_path):
         "elements": [{"path": str(foil), "chord_mm": 100, "n_per_surface": 35}],
         "mesh": {"topology": "cgrid", "max_size_mm": 25, "boundary_mode": "ground_effect"},
         "sizing": {"mode": "yplus", "layers": 6},
-        "flow": {"U": 27.3, "rho": 1.19, "mu": 1.801e-5},
+        "flow": {"U": 27.3, "rho": 1.19, "mu": 1.801e-5,
+                 "turbulence_intensity_pct": 4, "turbulent_viscosity_ratio": 15},
         "output": {"layout": "stack", "dir": str(tmp_path / "output"), "base_name": "Main + Flap"},
     }
 
@@ -77,6 +78,8 @@ def test_single_run_delivers_registered_fluent_mesh_and_journal(tmp_path):
     assert Path(job.artifacts["fluent_msh"]).as_posix() in journal
     assert "vmag no 27.3" in journal
     assert "constant 1.19" in journal
+    assert journal.count("turb-intensity 4 turb-viscosity-ratio 15") == 2
+    assert "4% turbulence/15 viscosity ratio" in journal
 
     runner.JOBS.clear()
     runner.load_history()
@@ -127,8 +130,46 @@ def test_journal_configures_and_starts_fluent_without_exiting(tmp_path, mode):
     assert f"constant {flow.viscosity():.15g}" in journal
     assert ("motion-bc-moving vmag no 27.3 ni 1 nj 0" in journal) == (mode == "ground_effect")
     assert journal.index('/solve/initialize/hyb-initialization') < journal.index('/solve/iterate 300')
+    assert journal.count("turb-intensity 1 turb-viscosity-ratio 10") == 2
     assert '/file/write-case-data' in journal
     assert '/exit' not in journal
+
+
+def test_journal_writes_selected_turbulence_values(tmp_path):
+    mesh = tmp_path / "wing_fluent.msh"
+    flow = sizing.Flow(U=30.0)
+    journal = fluent_journal.render(mesh, tmp_path / "wing_solution", flow, "free_air",
+                                    turbulence_intensity_pct=0.5,
+                                    turbulent_viscosity_ratio=5.0)
+    assert journal.count("turb-intensity 0.5 turb-viscosity-ratio 5") == 2
+    assert "0.5% turbulence/5 viscosity ratio" in journal
+
+
+@pytest.mark.parametrize(("keywords", "message"), [
+    ({"turbulence_intensity_pct": 0}, "turbulence intensity"),
+    ({"turbulence_intensity_pct": 50.5}, "turbulence intensity"),
+    ({"turbulence_intensity_pct": float("nan")}, "turbulence intensity"),
+    ({"turbulent_viscosity_ratio": 0}, "turbulent viscosity ratio"),
+    ({"turbulent_viscosity_ratio": 1000.5}, "turbulent viscosity ratio"),
+    ({"turbulent_viscosity_ratio": float("inf")}, "turbulent viscosity ratio"),
+])
+def test_journal_rejects_unphysical_turbulence(tmp_path, keywords, message):
+    with pytest.raises(ValueError, match=message):
+        fluent_journal.render(tmp_path / "wing_fluent.msh", tmp_path / "wing_solution",
+                              sizing.Flow(U=30.0), "free_air", **keywords)
+
+
+def test_parse_turbulence_defaults_and_validation():
+    assert fluent_journal.parse_turbulence(None) == (1.0, 10.0)
+    assert fluent_journal.parse_turbulence({}) == (1.0, 10.0)
+    assert fluent_journal.parse_turbulence({"turbulence_intensity_pct": 3,
+                                            "turbulent_viscosity_ratio": 20}) == (3.0, 20.0)
+    for bad in (0, -0.1, float("nan"), float("inf"), 51, True, "loud"):
+        with pytest.raises(ValueError, match="flow.turbulence_intensity_pct"):
+            fluent_journal.parse_turbulence({"turbulence_intensity_pct": bad})
+    for bad in (0, -1, float("nan"), float("inf"), 1001, False, "loud"):
+        with pytest.raises(ValueError, match="flow.turbulent_viscosity_ratio"):
+            fluent_journal.parse_turbulence({"turbulent_viscosity_ratio": bad})
 
 
 def test_stack_sweep_groups_all_three_artifacts_and_lists_them(tmp_path):

@@ -2,6 +2,8 @@
 const $ = (s) => document.querySelector(s);
 const num = (v, d = 0) => (v === "" || v === null || v === undefined ? d : Number(v));
 const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v) ? "—" : Number(v).toFixed(d));
+const fmtTime = (s) => (!Number.isFinite(s) ? "—"
+  : s >= 1 ? `${fmt(s, 2)} s` : s >= 1e-3 ? `${fmt(s * 1e3, 2)} ms` : `${fmt(s * 1e6, 1)} µs`);
 /* names/paths come from the user's own disk; escape before any innerHTML use */
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -23,9 +25,45 @@ const MAX_ELEMENTS = 7;
 const state = { elements: [], job: null, poll: null, fsPath: null, lastRun: null,
   resultJobId: null, jobKind: null, running: false,
   baseDirty: false, selElement: 0, outline: null, previewSeq: 0, previewTimer: null,
-  mapUrl: null, fsReturn: null, healthChecked: false };
+  mapUrl: null, fsReturn: null, healthChecked: false, stackLength: 0 };
 /* car wings want downforce: flip sections that were drawn as lifting wings */
 const ORIENT = { auto: "auto", asdrawn: null, invert: true };
+
+/* Inlet/outlet turbulence presets: clean front-wing air vs wake-exposed rear wing. */
+const TURB_PRESETS = { front: { intensity: 1, ratio: 10 }, rear: { intensity: 4, ratio: 15 } };
+
+function inletChords() {
+  const main = num(state.elements[0]?.chord_mm, 240.5) || 240.5;
+  const v = num($("#inlet").value, 2);
+  return $("#domainUnit").value === "mm" ? v / main : v;
+}
+
+function matchingTurbPreset(intensity, ratio) {
+  return Object.keys(TURB_PRESETS).find((key) => {
+    const p = TURB_PRESETS[key];
+    return Math.abs(p.intensity - intensity) < 1e-9 && Math.abs(p.ratio - ratio) < 1e-9;
+  }) || "custom";
+}
+
+function syncTurbPreset() {
+  const intensity = num($("#turbInt").value, NaN);
+  const ratio = num($("#turbRatio").value, NaN);
+  $("#wingPos").value = Number.isFinite(intensity) && Number.isFinite(ratio)
+    ? matchingTurbPreset(intensity, ratio) : "custom";
+}
+
+function updateTurbHelp() {
+  const pos = $("#wingPos").value;
+  let text = "Inlet and outlet turbulence. Front wing = clean air (1 % / 10). Rear wing = wake-exposed "
+    + "(4 % / 15; the 3–5 % / 10–20 band is the secondary check from the front wing, halo and helmet). "
+    + "Picking a position fills the two boxes; edit them for tunnel-specific values (Custom). "
+    + "The top/bottom boundary preset does not change inlet turbulence.";
+  const chords = inletChords();
+  if (pos === "front" && Number.isFinite(chords) && chords > 0 && chords < 5) {
+    text += ` Inlet is ${chords.toFixed(1)} chords upstream (< 5): 0.5 % / 5 is the cleaner front-wing recommendation at this distance.`;
+  }
+  $("#turbHelp").textContent = text;
+}
 
 const ICON = {
   up: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
@@ -110,7 +148,7 @@ async function upload(fileList) {
         dy1_mm: null, te_gap_c: 0, meta: f,
       });
     });
-    renderFiles(); renderElements(); refreshSizing(); autoName();
+    renderFiles(); renderElements(); refreshSizing(); autoName(); updateTurbHelp();
     schedulePreview();
   } catch (e) { log(`upload failed: ${e.message}`); }
   finally { state.uploading = false; }
@@ -220,6 +258,15 @@ async function drawPlacement(seq) {
     }
     const data = await res.json();
     if (seq !== state.previewSeq) return;
+    // The placed stack's chordwise length drives the time-step reference readout.
+    const em = data.elements_meta || [];
+    const length = em.length
+      ? Math.max(...em.map((m) => m.x_mm[1])) - Math.min(...em.map((m) => m.x_mm[0]))
+      : 0;
+    if (Math.abs(length - (state.stackLength || 0)) > 1e-6) {
+      state.stackLength = length;
+      refreshSizing();
+    }
     // SVG is generated server-side from numeric coordinates and fixed labels only
     // (no file names or other user text), so it is inert markup.
     $("#svgPlace").innerHTML = data.svg;
@@ -368,7 +415,7 @@ function renderElements() {
       else if (act === "up" && i > 0) [state.elements[i - 1], state.elements[i]] = [state.elements[i], state.elements[i - 1]];
       else if (act === "down" && i < state.elements.length - 1)
         [state.elements[i + 1], state.elements[i]] = [state.elements[i], state.elements[i + 1]];
-      renderFiles(); renderElements(); autoName(); refreshSizing(); schedulePreview();
+      renderFiles(); renderElements(); autoName(); refreshSizing(); schedulePreview(); updateTurbHelp();
     };
   });
   host.querySelectorAll("input, select").forEach((inp) => {
@@ -386,6 +433,7 @@ function renderElements() {
       } else state.elements[i][k] = v;
       refreshSizing();
       schedulePreview();
+      updateTurbHelp();
     };
   });
 }
@@ -422,6 +470,7 @@ async function doSizing() {
   if (!state.elements.length) {
     // removing the last element must not leave the old numbers on screen
     $("#sizingOut").replaceChildren();
+    $("#timestepOut").replaceChildren();
     state.lastDy1 = null;
     return;
   }
@@ -433,6 +482,7 @@ async function doSizing() {
     y_plus: num($("#yplus").value, 1), layers: num($("#layers").value, 16), growth: num($("#growth").value, 1.2),
   });
   if (chords.length > 1) p.set("chords", chords.join(","));
+  if (state.stackLength > 0) p.set("stack_length_mm", state.stackLength);
   if ($("#mode").value === "height") {
     const base = defaultFirstLayer();
     p.set("dy1_mm", base);
@@ -448,6 +498,14 @@ async function doSizing() {
       ${p.get("mode") === "yplus" ? `<div><span>first layer (mm)</span><b>${list((e) => fmt(e.dy1_mm, 5))}</b></div>` : ""}
       <div><span>y⁺</span><b>${list((e) => fmt(e.y_plus, 2))}</b></div>
       <div><span>stack total (mm)</span><b>${list((e) => fmt(e.total_mm, 3))}</b></div>`;
+    const ts = s.time_step;
+    if (ts) {
+      $("#timestepOut").innerHTML = `
+        <div><span>stack length L</span><b>${fmt(ts.length_mm, 2)} mm</b></div>
+        <div><span>convective time L/U</span><b>${fmtTime(ts.convective_time_s)}</b></div>
+        <div><span>suggested Δt (100 steps/pass)</span><b>${fmtTime(ts.suggested_dt_s)}</b></div>
+        <div><span>flush (10 passes)</span><b>${fmtTime(ts.flush_time_s)}</b></div>`;
+    } else $("#timestepOut").replaceChildren();
     state.lastDy1 = s.dy1_mm;
     drawBL(s.dy1_mm, num($("#growth").value, 1.2), num($("#layers").value, 16));
   } catch (e) { log(`sizing: ${e.message}`); }
@@ -576,7 +634,9 @@ function payload() {
       spline_density: smoothOutline ? 1 : 0,
       dy1_mm: sizing.mode === "height" && perElementLayers() ? (e.dy1_mm ?? null) : null,
     })),
-    flow: { U: num($("#U").value, 30), rho: num($("#rho").value, 1.225), T_c: num($("#Tc").value, 15) },
+    flow: { U: num($("#U").value, 30), rho: num($("#rho").value, 1.225), T_c: num($("#Tc").value, 15),
+            turbulence_intensity_pct: num($("#turbInt").value, 1),
+            turbulent_viscosity_ratio: num($("#turbRatio").value, 10) },
     sizing, mesh,
     output: { dir: $("#outDir").value, base_name: $("#baseName").value || autoNameStr(),
               layout: "stack" },
@@ -929,10 +989,10 @@ $("#mode").onchange = () => {
   refreshSizing();
 };
 $("#offsetUnit").onchange = () => { renderElements(); schedulePreview(); };
-$("#domainUnit").onchange = () => { renderDomainUnits(); schedulePreview(); };
+$("#domainUnit").onchange = () => { renderDomainUnits(); schedulePreview(); updateTurbHelp(); };
 ["inlet", "outlet", "topc", "bottomc", "orientation"].forEach((id) => {
   const el = $(`#${id}`);
-  if (el) el.onchange = () => schedulePreview();
+  if (el) el.onchange = () => { schedulePreview(); updateTurbHelp(); };
 });
 if ($("#batchOn")) $("#batchOn").onchange = () => $("#batchFields").classList.toggle("hidden", !$("#batchOn").checked);
 ["U", "rho", "Tc", "layers", "growth", "yplus"].forEach((id) => ($(`#${id}`).oninput = refreshSizing));
@@ -941,6 +1001,19 @@ $("#topology").onchange = () => { renderElements(); refreshSizing(); schedulePre
 $("#layeredCore").onchange = () => { renderElements(); refreshSizing(); schedulePreview(); };
 $("#splineOutline").onchange = () => { saveSettings(); schedulePreview(); };
 $("#boundaryMode").onchange = () => { saveSettings(); };
+$("#wingPos").onchange = () => {
+  const preset = TURB_PRESETS[$("#wingPos").value];
+  if (preset) {
+    $("#turbInt").value = String(preset.intensity);
+    $("#turbRatio").value = String(preset.ratio);
+  }
+  updateTurbHelp();
+  saveSettings();
+};
+for (const id of ["#turbInt", "#turbRatio"]) {
+  $(id).addEventListener("input", () => { syncTurbPreset(); updateTurbHelp(); saveSettings(); });
+  $(id).addEventListener("change", () => { syncTurbPreset(); updateTurbHelp(); saveSettings(); });
+}
 $("#wake").onchange = syncWakeRows;
 // Editing any shape control opts into the explicit start/end pair; untouched
 // migrated v6 settings stay on the legacy single-width payload.
@@ -1073,6 +1146,7 @@ const FIELD_IDS = ["U", "rho", "Tc", "layers", "growth", "mode", "yplus", "wallC
   "topology", "splineOutline", "maxSize", "minSize", "curvature", "wake", "wakeLen",
   "wakeStart", "wakeWidthStart", "wakeWidthEnd", "wakeLegacy",
   "inlet", "outlet", "topc", "bottomc", "boundaryMode", "outDir", "window", "teTrim",
+  "wingPos", "turbInt", "turbRatio",
   "wakeRatio", "wakeShift", "cgridColumns", "cgridBlockRows", "coreFirstRow", "layeredCore", "aspectCap", "wakeSizeUnit",
   "channelSize", "channelSizeUnit", "channelReach",
   "offsetUnit", "domainUnit", "orientation", "knob", "start", "stop", "step"];
@@ -1115,6 +1189,7 @@ function loadSettings() {
     $("#wakeWidthEnd").value = String(Number((w0 + 0.10 * len).toPrecision(10)));
   }
   if (!$("#topology").value) $("#topology").value = "quad";
+  if (!$("#wingPos").value) $("#wingPos").value = "front";
   const sectors = $("#cgridColumns");
   if (!sectors.checkValidity()) sectors.value = "10";
   // the case name is derived from the loaded files, never restored from storage
@@ -1244,6 +1319,7 @@ window.airmesh = {
   $("#outChip").textContent = $("#outDir").value || "pick an output folder (default unavailable)";
   if (fsError) setStatus("error", fsError);
   refreshHelps(); updateZoomLabel(); state.lastDy1 = 0.0105; drawBL(0.0105, 1.2, 16);
+  updateTurbHelp();
   setOutlineControls();
   setRunning(false);
   setProgress(0);

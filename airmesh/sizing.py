@@ -181,3 +181,32 @@ def solve_elements(flow: Flow, chords_mm: list[float], **kwargs) -> list[Sizing]
             call["dy1_mm"] = float(dy1[index])
         out.append(solve(element_flow, **call))
     return out
+
+
+def time_step_reference(U: float, length_mm: float, *, steps_per_pass: int = 100,
+                        passes_to_flush: int = 10) -> dict:
+    """Reference transient time-step scales from stack length and airspeed.
+
+    Not used by the steady journal — it is a planning readout: one convective
+    pass over the placed stack takes ``L / U``; stepping that pass in
+    ``steps_per_pass`` equal steps (100 gives 0.01 L/U, a common URANS starting
+    point) gives ``dt = L / (U * steps_per_pass)``; flushing the domain takes
+    roughly ``passes_to_flush`` passes.
+    """
+    if not (np.isfinite(U) and U > 0):
+        raise ValueError("freestream velocity must be a positive number")
+    if not (np.isfinite(length_mm) and length_mm > 0):
+        raise ValueError("stack length must be a positive number")
+    if type(steps_per_pass) is not int or steps_per_pass < 1:
+        raise ValueError("steps per pass must be a positive integer")
+    if type(passes_to_flush) is not int or passes_to_flush < 1:
+        raise ValueError("passes to flush must be a positive integer")
+    convective = (length_mm / 1000.0) / float(U)
+    return {
+        "U": float(U),
+        "length_mm": float(length_mm),
+        "steps_per_pass": steps_per_pass,
+        "convective_time_s": convective,
+        "suggested_dt_s": convective / steps_per_pass,
+        "flush_time_s": convective * passes_to_flush,
+    }

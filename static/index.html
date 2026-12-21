@@ -102,8 +102,22 @@
         <label id="wrapYplus" for="yplus">Target y⁺<input id="yplus" type="number" value="1" step="0.1" min="0.1"></label>
         <label for="wallCells">Wall cells per surface (blank = auto)<input id="wallCells" type="number" value="" placeholder="auto"></label>
       </div>
+      <div class="grid2" id="turbRows">
+        <label for="wingPos">Wing position (inlet turbulence)
+          <select id="wingPos">
+            <option value="front">Front wing — clean air (1 % / 10)</option>
+            <option value="rear">Rear wing — wake air (4 % / 15)</option>
+            <option value="custom">Custom values</option>
+          </select>
+        </label>
+        <label for="turbInt">Turbulence intensity (%)<input id="turbInt" type="number" value="1" step="0.1" min="0.05" max="50"></label>
+        <label for="turbRatio">Turbulent viscosity ratio<input id="turbRatio" type="number" value="10" step="1" min="0.1" max="1000"></label>
+      </div>
+      <p class="help" id="turbHelp"></p>
       <div class="grid2 hidden" id="firstLayerFields"></div>
       <div class="readout" id="sizingOut"></div>
+      <div class="readout" id="timestepOut" aria-live="polite"></div>
+      <p class="help" id="timestepHelp">Time-step reference only — from the placed stack length L and freestream U, not written into the steady .jou. Δt = L / (U × 100) is 100 steps for the flow to cross the stack; halve or double it for a finer or coarser step. Flush time is 10 passes over the stack.</p>
       <canvas id="blCanvas" width="1240" height="300" aria-label="Boundary layer stack, first cells at the wall"></canvas>
     </section>
 
@@ -324,7 +338,7 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=26"></script>
+<script src="/static/app.js?v=27"></script>
 <!-- Open in Gmsh: standalone so it stays out of app.js's run/poll code -->
 <script src="/static/open-gmsh.js?v=2"></script>
 </body>

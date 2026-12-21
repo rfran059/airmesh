@@ -52,6 +52,30 @@ def test_bad_growth_rejected(growth):
         sizing.solve(sizing.Flow(), y_plus=1.0, growth=growth)
 
 
+def test_time_step_reference_from_stack_length_and_speed():
+    ts = sizing.time_step_reference(U=30.0, length_mm=150.0)
+    assert ts["convective_time_s"] == pytest.approx(0.15 / 30.0)
+    assert ts["suggested_dt_s"] == pytest.approx(0.15 / 30.0 / 100)
+    assert ts["flush_time_s"] == pytest.approx(10 * 0.15 / 30.0)
+    assert ts["steps_per_pass"] == 100
+    assert ts["length_mm"] == 150.0 and ts["U"] == 30.0
+    coarse = sizing.time_step_reference(U=30.0, length_mm=150.0, steps_per_pass=50,
+                                        passes_to_flush=5)
+    assert coarse["suggested_dt_s"] == pytest.approx(0.15 / 30.0 / 50)
+    assert coarse["flush_time_s"] == pytest.approx(5 * 0.15 / 30.0)
+
+
+@pytest.mark.parametrize(("U", "length", "message"), [
+    (0.0, 100.0, "velocity"), (-5.0, 100.0, "velocity"),
+    (float("nan"), 100.0, "velocity"),
+    (30.0, 0.0, "stack length"), (30.0, -1.0, "stack length"),
+    (30.0, float("inf"), "stack length"),
+])
+def test_time_step_reference_rejects_bad_inputs(U, length, message):
+    with pytest.raises(ValueError, match=message):
+        sizing.time_step_reference(U, length)
+
+
 def test_aspect_ratio_warns_only_when_extreme():
     """A y+ ~ 1 wall cell is routinely 100-300x longer than thick: that is expected,
     so only a genuinely extreme aspect ratio should raise a note."""

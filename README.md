@@ -363,11 +363,34 @@ Other topologies keep their original sampling.
 In a fresh **Fluent 2026 R1, 2D, double-precision** solver, choose **File → Read → Journal**
 and open the `.jou`. No separate mesh import or boundary setup is needed. The journal reads
 and checks the Fluent mesh, sets steady isothermal air with the run's inlet speed, density
-and dynamic viscosity, a 0 Pa gauge outlet and SST k–ω (1% turbulence intensity, viscosity
-ratio 10). It hybrid-initializes, runs up to 300 iterations, and saves a `_solution.cas.h5`
+and dynamic viscosity, a 0 Pa gauge outlet and SST k–ω with the run's inlet/outlet
+turbulence. It hybrid-initializes, runs up to 300 iterations, and saves a `_solution.cas.h5`
 and `_solution.dat.h5` pair in the case folder. Replays without concurrent writers use a new
 numbered name rather than overwriting an existing result. Check the residuals and your force
 quantities before treating the result as converged.
+
+**Inlet turbulence (section 3).** `Wing position` fills `Turbulence intensity (%)` and
+`Turbulent viscosity ratio`, which the journal writes as `turb-intensity` (Fluent takes the
+percent value) and `turb-viscosity-ratio` on both the velocity inlet and the pressure
+outlet. **Front wing — clean air** uses 1 % / 10; **Rear wing — wake air** uses 4 % / 15, the
+middle of the 3–5 % / 10–20 band used as a secondary check for a wing sitting in the front
+wing, halo and helmet wake. The boxes stay editable (the selector shows `Custom values` when
+they no longer match a preset) for tunnel-measured values. When the wing is set to Front and
+the domain inlet is under 5 chords upstream, the help line suggests 0.5 % / 5, the cleaner
+recommendation at that distance. The payload carries them as
+`flow.turbulence_intensity_pct` and `flow.turbulent_viscosity_ratio`; values outside
+0 < intensity ≤ 50 and 0 < ratio ≤ 1000 are rejected with a 400. The top/bottom boundary
+preset does **not** change inlet turbulence — it only sets the lateral zone types and the
+optional moving road. Older payloads without the two keys keep 1 % / 10.
+
+**Time-step reference (section 3, read only).** The readout under the inflation numbers
+shows the placed stack's chordwise length `L`, the convective time `L / U`, a suggested
+transient step `Δt = L / (U × 100)` (100 steps for the flow to cross the stack; the help
+text says halve or double for finer or coarser) and a flush time of `10 L / U`. It exists for
+planning only and is not written to the `.jou`: the generated journal is a steady run whose
+pseudo-transient time step Fluent computes itself, and a steady run needs no time step. The
+sizing endpoint computes the same numbers from `U` and `stack_length_mm` (defaulting to the
+main chord when the client has not placed the stack yet) as `time_step` in its response.
 
 The journal finds its original job's mesh regardless of the Fluent working directory. If the
 original path no longer exists, keep the journal and Fluent mesh together and start Fluent

@@ -3567,9 +3567,12 @@ def run_job(job: Job, payload: dict) -> None:
                     raise RuntimeError("Fluent mesh conversion failed; no simulation bundle was published")
                 journal = stage / plan.journal.name
                 owned_native = plan.mesh_dir / ".jobs" / job.id / native.name
+                intensity, ratio = fluent_journal.parse_turbulence(payload.get("flow"))
                 journal.write_text(fluent_journal.render(
                     owned_native, plan.fluent_dir / f"{base}_solution",
-                    _freestream(payload, float(specs[0].chord_mm)), _boundary_mode),
+                    _freestream(payload, float(specs[0].chord_mm)), _boundary_mode,
+                    turbulence_intensity_pct=intensity,
+                    turbulent_viscosity_ratio=ratio),
                     encoding="utf-8")
                 result.update(fluent_msh=str(native), fluent_journal=str(journal))
 

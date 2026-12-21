@@ -26,6 +26,7 @@ from . import gmsh_open, io_airfoil as io
 from . import export_fluent as _export_fluent
 from . import output as _output
 from . import runner, sizing, sizefield, wake
+from . import fluent_journal
 from .processes import headless_kwargs
 from .topology import MAX_ELEMENTS
 
@@ -954,7 +955,8 @@ def get_sizing(U: float = 30.0, rho: float = 1.225, T_c: float = 15.0, chord_mm:
               dy1s: str | None = None,
               layers: int = 16, growth: float = 1.2,
               surface_spacing_mm: float | None = None,
-              chords: str | None = None) -> dict:
+              chords: str | None = None,
+              stack_length_mm: float | None = None) -> dict:
     try:
         flow = sizing.Flow(U=U, rho=rho, T_c=T_c, chord_mm=chord_mm)
         requested = [float(v) for v in chords.split(",") if v.strip()] if chords else []
@@ -977,6 +979,10 @@ def get_sizing(U: float = 30.0, rho: float = 1.225, T_c: float = 15.0, chord_mm:
         d["nu"] = flow.viscosity() / rho
         d["elements"] = [dict(size.as_dict(), chord_mm=round(chord, 4))
                          for chord, size in zip(requested or [chord_mm], per)]
+        # Reference-only transient time-step scales: the placed stack's chordwise
+        # length when the client knows it, otherwise the main chord.
+        d["time_step"] = sizing.time_step_reference(
+            U, stack_length_mm if stack_length_mm is not None else chord_mm)
     except HTTPException:
         raise
     except (ValueError, TypeError, ZeroDivisionError) as exc:
@@ -1033,6 +1039,9 @@ def _validate_payload_blocks(payload: dict) -> None:
         _export_fluent.normalize_mode(payload["mesh"].get("boundary_mode"))
     except ValueError as exc:
         raise ValueError(f'"mesh.boundary_mode": {exc}') from exc
+    # Inlet/outlet turbulence: validated here so a bad value is a named 400
+    # before any geometry work, exactly like boundary_mode.
+    fluent_journal.parse_turbulence(payload["flow"])
 
 
 @app.post("/api/sizemap")
