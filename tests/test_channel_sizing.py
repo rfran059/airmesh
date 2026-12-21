@@ -7,7 +7,14 @@ import numpy as np
 import pytest
 
 from airmesh import cgrid, channel_size, mesher, placement, quality, runner
-from airmesh.fluent_cli import read_msh
+from airmesh.fluent_cli import read_msh as _read_msh
+
+
+def read_msh(path):
+    """The channel tests read a classic mesh without polygons; drop the 5th value."""
+    xy, quads, tris, zones, polys = _read_msh(path)
+    return xy, quads, tris, zones
+
 from test_cgrid import sharp_section
 
 
@@ -50,7 +57,7 @@ def test_gap_station_refinement_keeps_inflation_height_and_shrinks_shared_edges(
     walls = foils()
     bands = channel_size.corridors(walls, (-300., -200., 500., 300.), 1.)
     wall, outward, downstream, chord = cgrid._wall_frame(walls[1])
-    p = mesher.MeshParams(topology='cgrid_quad', dy1_mm=.012, layers=10, growth=1.18)
+    p = mesher.MeshParams(topology='quadrilateral', dy1_mm=.012, layers=10, growth=1.18)
     dense, normals = cgrid._gap_stations(wall, outward, bands, p, .6, chord)
     assert len(dense) > len(wall)
     assert all(np.any(np.all(dense == point, axis=1)) for point in wall)
@@ -62,12 +69,12 @@ def test_gap_station_refinement_keeps_inflation_height_and_shrinks_shared_edges(
     np.testing.assert_allclose(np.linalg.norm(xy[len(dense)-1:2*len(dense)-1] - dense, axis=1), p.dy1_mm)
 
 
-@pytest.mark.parametrize('topology', ['quad', 'tri', 'cgrid_quad'])
+@pytest.mark.parametrize('topology', ['quadrilateral'])
 def test_channel_cell_size_refines_the_gap_in_the_export(tmp_path, topology):
     """The knob must change real exported cells: this is the reported bug."""
     walls = foils()
-    payload = {'mesh': {'topology': topology, 'layered_core': True, 'max_size_mm': 14,
-                        'bl_te_trim_c': .002, 'cgrid_wake_guides': 0, 'min_size_mm': .01},
+    payload = {'mesh': {'topology': topology, 'max_size_mm': 14,
+                        'cgrid_wake_guides': 0, 'min_size_mm': .01},
                'sizing': {'layers': 10, 'growth': 1.18}}
 
     def build(target):
@@ -89,8 +96,8 @@ def test_channel_cell_size_refines_the_gap_in_the_export(tmp_path, topology):
 
 def test_channel_size_leaves_the_far_field_alone(tmp_path):
     walls = foils()
-    payload = {'mesh': {'topology': 'quad', 'layered_core': True, 'max_size_mm': 14,
-                        'bl_te_trim_c': .002, 'cgrid_wake_guides': 0, 'min_size_mm': .01},
+    payload = {'mesh': {'topology': 'quadrilateral', 'max_size_mm': 14,
+                        'cgrid_wake_guides': 0, 'min_size_mm': .01},
                'sizing': {'layers': 10, 'growth': 1.18}}
 
     def far_cells(target):
@@ -107,29 +114,26 @@ def test_channel_size_leaves_the_far_field_alone(tmp_path):
     assert fine_med == pytest.approx(base_med, rel=.10)
 
 
-def test_inert_core_start_is_not_exposed_for_a_transfinite_ring():
-    """Only the mapped topology has a working first-core-row control."""
-    p = mesher.MeshParams(topology='cgrid_quad', dy1_mm=.014, layers=16, growth=1.12,
-                          max_size_mm=15, min_size_mm=.01)
-    wall = sharp_section()[::2].copy()
-    sizes = []
-    for mult in (0., 4., 16.):
-        xy, quads, tris, bound, metrics = cgrid.build_grid(
-            [wall], replace(p, core_far_mult=mult), mesher._rect_domain)
-        sizes.append((len(quads), float(np.median(np.linalg.norm(
-            xy[quads[:, 0]] - xy[quads[:, 1]], axis=1)))))
-    assert sizes[0] == sizes[1] == sizes[2], sizes
+def test_removed_core_controls_are_not_exposed():
+    """Geometry layers and the mapped-block core controls were removed in 5.0."""
     html = (__import__('pathlib').Path(__file__).resolve().parent.parent
             / 'static' / 'index.html').read_text(encoding='utf-8')
-    assert 'id="coreGrowth"' not in html
-    assert 'id="coreFirstRow"' in html
+    for gone in ('id="coreGrowth"', 'id="coreFirstRow"', 'id="layeredCore"',
+                 'id="cgridBlockRows"', 'id="wallCells"', 'id="curvature"',
+                 'id="teTrim"', 'id="aspectCap"', 'id="sizeMap"'):
+        assert gone not in html, gone
+    assert 'id="cgridColumns"' in html
+    assert 'id="topology"' in html
+    for mode in ('triangular', 'quadrilateral', 'polyhedral'):
+        assert f'<option value="{mode}"' in html
+    assert '<option value="quad"' not in html
 
 
 def test_channel_size_is_rejected_outside_the_size_range():
     with pytest.raises(ValueError):
         mesher.MeshParams(topology='quad', channel_size_mm=30., max_size_mm=14.).validate()
     with pytest.raises(ValueError):
-        mesher.MeshParams(topology='quad', channel_length_c=0.).validate()
+        mesher.MeshParams(topology='quadrilateral', channel_length_c=0.).validate()
 
 
 def test_the_corridor_grades_into_the_core_instead_of_stepping(tmp_path):
@@ -144,8 +148,9 @@ def test_the_corridor_grades_into_the_core_instead_of_stepping(tmp_path):
     if not foil.is_file():
         pytest.skip('local Highlander Racing section not available')
     spec = {'path': str(foil), 'n_per_surface': 90, 'pivot_frac': 0, 'chord_mm': 100}
-    payload = {'elements': [spec, dict(spec, chord_mm=85, dx_c=.8, dy_c=.1, aoa_deg=14)],
-               'mesh': {'topology': 'quad', 'layered_core': True, 'max_size_mm': 30,
+    payload = {'elements': [spec, dict(spec, chord_mm=85, dx_c=.8, dy_c=.1, aoa_deg=14,
+                                             mode='absolute', anchor='front')],
+               'mesh': {'topology': 'quadrilateral', 'max_size_mm': 30,
                         'min_size_mm': .0072, 'channel_size_mm': .2, 'channel_length_c': 1.5},
                'sizing': {'mode': 'yplus', 'y_plus': .8, 'layers': 20, 'growth': 1.1},
                'flow': {'U': 15}}

@@ -43,9 +43,10 @@ check("Smooth outline is a checkbox, not a numeric density field",
   JSON.stringify({ hasCheckbox: initial.hasCheckbox, hasNumeric: initial.hasNumeric }));
 check("Smooth outline defaults on",
   initial.checked === true, String(initial.checked));
-check("help scopes Surface pts to geometry-layer modes and keeps Wall cells visible",
+check("help names Surface pts as the only wall-resolution control in 5.0",
   initial.help.includes("Surface pts") && initial.help.includes("capped at 4× Surface pts") &&
-  initial.help.includes("Geometry layers") && initial.help.includes("Wall cells") &&
+  initial.help.includes("C-grid geometry layers") &&
+  !initial.help.includes("Geometry layers") && !initial.help.includes("Wall cells") &&
   !initial.help.includes("adds up to") && !initial.help.includes("positive settings are equivalent"),
   initial.help);
 
@@ -89,7 +90,7 @@ for (const [legacyValue, want] of [["0", false], ["6", true]]) {
   const p = await ctx.newPage();
   await p.addInitScript((density) => {
     localStorage.setItem("airmesh.settings.v6", JSON.stringify({
-      splineDensity: density, wake: "off", topology: "quad",
+      splineDensity: density, wake: "off", topology: "quadrilateral",
     }));
   }, legacyValue);
   await p.goto(BASE, { waitUntil: "networkidle" });

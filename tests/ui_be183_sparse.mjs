@@ -85,15 +85,13 @@ try {
   check("raising Surface pts 18 -> 30 refines the preview outline polyline",
     points30 > points18 * 1.5, JSON.stringify({ points18, points30 }));
 
-  // Real meshes. First the operator's stock UI default: quad BL + quad core
-  // with Geometry layers checked, which promotes to cgrid_quad and used to
-  // fail the sharp-TE check on this open-TE file at 18 Surface pts.
+  // Real meshes. The stock UI default is the quadrilateral C-grid topology
+  // (5.0 removed Geometry layers and the old quad-promotion path).
   const defaults = await page.evaluate(() => ({
     topo: document.querySelector("#topology").value,
-    layered: document.querySelector("#layeredCore").checked,
+    layersRemoved: document.getElementById("layeredCore") === null,
   }));
-  check("stock defaults are quad + Geometry layers (reported failure path)",
-    defaults.topo === "quad" && defaults.layered === true, JSON.stringify(defaults));
+  check("stock default is the quadrilateral C-grid topology", defaults.topo === "quadrilateral", JSON.stringify(defaults));
 
   async function meshWall(n, expectedTopology) {
     if (n !== null) {
@@ -130,17 +128,17 @@ try {
     return msh ? wallStations(msh) : 0;
   }
 
-  const wall30Default = await meshWall(30, "quad");
-  const wall18Default = await meshWall(18, "quad");
-  check("default quad+layers builds at stock 18 and refines at 30",
+  const wall30Default = await meshWall(30, "quadrilateral");
+  const wall18Default = await meshWall(18, "quadrilateral");
+  check("default quadrilateral C-grid builds at stock 18 and refines at 30",
     wall18Default === 8 * 18 - 2 && wall30Default === 8 * 30 - 2,
     JSON.stringify({ wall18Default, wall30Default }));
 
-  await page.selectOption("#topology", "cgrid_blocks");
+  await page.selectOption("#topology", "triangular");
   await page.waitForTimeout(300);
-  const wall18Blocks = await meshWall(18, "cgrid_blocks");
-  check("cgrid_blocks also builds stock 18 with the same wall stations",
-    wall18Blocks === wall18Default, JSON.stringify({ wall18Blocks, wall18Default }));
+  const wall18Tri = await meshWall(18, "triangular");
+  check("triangular C-grid also builds stock 18 with the same wall stations",
+    wall18Tri === wall18Default, JSON.stringify({ wall18Tri, wall18Default }));
   check("no page errors", pageErrors.length === 0, pageErrors.slice(0, 2).join(" | "));
 } catch (err) {
   console.error("HARNESS ERROR:", err && err.stack ? err.stack : String(err));

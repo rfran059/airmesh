@@ -1,18 +1,22 @@
 """Mesh quality metrics and the hard gates.
 
 The project gate is the **signed scaled Jacobian** (``sj``) of a quad, minimised
-over its four corners, with a target of ``sj >= 0.6``.  ``sj`` is only defined
-for quads, so triangles are scored with the scaled inverted condition number
-(``SICN``, 1.0 for an equilateral) instead.
+over its four corners, with a target of ``sj >= 0.6``.  Triangles are scored
+with the scaled inverted condition number (``SICN``, 1.0 for an equilateral)
+instead, and polygons (the polyhedral core) with the same corner-sine form as
+``sj``: the smallest ``cross(next, prev) / (|next| |prev|)`` over all vertices,
+which is ``sin(min interior angle)`` and stays positive only while the polygon
+is convex and counter-clockwise.
 
 Gate policy per topology (also reported verbatim in the UI and README):
 
-``tri``     BL quads are all graded: ``min sj >= 0.6``.
-``quad``    a Delaunay core recombined by Blossom cannot certify a *global*
-            minimum: measured on NACA 2405 the worst quad sits around 0.38 while
-            99 % of quads are >= 0.60.  The gate is therefore "no inverted
-            cells", "min sj >= 0.30", and ">= 98 % of quads at sj >= 0.60",
-            with the exact count of cells below 0.6 always reported.
+``triangular``     C-grid layers and fan rings: layer/cap ``sj`` gates, plus the
+                   triangular core's SICN and (when a recombined guide is
+                   present) the core quad floor.
+``quadrilateral``  the same layers, fan rings and recombined-core quad floor.
+``polyhedral``     the same layers and fan rings, plus the polygonal core:
+                   convex, ``min sj >= 0.20`` (about 11.5 degrees) and every
+                   core polygon has 4 to 8 sides.
 """
 
 from __future__ import annotations
@@ -20,6 +24,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+
+from .topology import canonical as _canonical
 
 SJ_GATE = 0.6           # spec target for quad cells
 SJ_SHARE = 0.98         # share of quads that must reach SJ_GATE
@@ -29,6 +35,8 @@ SJ_FLOOR = 0.20         # quad topology: worst-cell floor after BL termination a
 TIP_SJ_GATE = 0.15
 TRI_SHARE_MAX = 0.002   # <=0.2% triangles tolerated in a quad mesh (BL termination)
 ASPECT_WARN = 1000.0    # first-layer aspect ratio warning threshold (y+=1 cells are ~200)
+POLY_MIN_SIDES = 4
+POLY_MAX_SIDES = 8
 
 
 @dataclass
@@ -137,10 +145,67 @@ def quad_min_angle(xy, quads) -> np.ndarray:
     return np.stack(out, axis=1).min(axis=1)
 
 
-def metrics(xy, quads, tris=None) -> dict:
+# --------------------------------------------------------------------------
+# polygon metrics
+# --------------------------------------------------------------------------
+def _poly_arrays(xy, polys):
+    """List of (points, n) per polygon, in float arrays."""
+    xy = np.asarray(xy, dtype=float)
+    return [xy[np.asarray(poly, dtype=int)] for poly in polys]
+
+
+def polygon_sj(xy, polys) -> np.ndarray:
+    """Smallest corner sine of each polygon (positive iff convex CCW).
+
+    ``sin(interior angle)`` at every vertex: 1.0 for a right angle, positive for
+    every convex corner, 0 or negative when the polygon is degenerate, reflex or
+    clockwise.  The minimum over vertices is the polygon's scaled Jacobian.
+    """
+    out = np.zeros(len(polys), dtype=float)
+    for k, p in enumerate(_poly_arrays(xy, polys)):
+        prev = np.roll(p, 1, axis=0) - p
+        nxt = np.roll(p, -1, axis=0) - p
+        cross = nxt[:, 0] * prev[:, 1] - nxt[:, 1] * prev[:, 0]
+        den = np.linalg.norm(prev, axis=1) * np.linalg.norm(nxt, axis=1)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            vals = np.where(den > 0, cross / den, -1.0)
+        out[k] = float(vals.min()) if len(vals) else -1.0
+    return out
+
+
+def polygon_min_angle(xy, polys) -> np.ndarray:
+    """Smallest interior angle of each polygon, in degrees."""
+    out = np.zeros(len(polys), dtype=float)
+    for k, p in enumerate(_poly_arrays(xy, polys)):
+        prev = np.roll(p, 1, axis=0) - p
+        nxt = np.roll(p, -1, axis=0) - p
+        cs = (prev * nxt).sum(1) / (np.linalg.norm(prev, axis=1)
+                                    * np.linalg.norm(nxt, axis=1) + 1e-30)
+        out[k] = float(np.degrees(np.arccos(np.clip(cs, -1.0, 1.0))).min())
+    return out
+
+
+def polygon_summary(xy, polys) -> dict:
+    """Core-polygon summary under the cgrid_* names used in metrics/blocks."""
+    if not len(polys):
+        return {}
+    sj = polygon_sj(xy, polys)
+    ang = polygon_min_angle(xy, polys)
+    sides = np.array([len(p) for p in polys], dtype=int)
+    return {
+        "cgrid_core_poly_sj": float(sj.min()) if np.isfinite(sj).all() else float("-inf"),
+        "cgrid_core_poly_min_angle": float(ang.min()),
+        "cgrid_core_poly_sides_min": int(sides.min()),
+        "cgrid_core_poly_sides_max": int(sides.max()),
+        "cgrid_core_poly_outside": int(((sides < POLY_MIN_SIDES) | (sides > POLY_MAX_SIDES)).sum()),
+    }
+
+
+def metrics(xy, quads, tris=None, polys=None) -> dict:
     """All quality numbers for one mesh, from its node/element arrays."""
     quads = np.zeros((0, 4), dtype=int) if quads is None else np.asarray(quads, dtype=int)
     tris = np.zeros((0, 3), dtype=int) if tris is None else np.asarray(tris, dtype=int)
+    polys = list(polys or [])
     sj = quad_sj(xy, quads)
     # SICN is defined per cell; score quads by their two triangulations so a
     # pure-quad mesh still reports a value.  Real triangles are scored
@@ -150,18 +215,23 @@ def metrics(xy, quads, tris=None) -> dict:
     sc_tri = tri_sicn(xy, tris)
     sc_split = tri_sicn(xy, split)
     sc = np.concatenate([sc_tri, sc_split])
+    psj = polygon_sj(xy, polys) if polys else np.zeros(0)
+    pside = np.array([len(p) for p in polys], dtype=int) if polys else np.zeros(0, int)
+    pangle = polygon_min_angle(xy, polys) if polys else np.zeros(0)
     # Count every inverted cell once, and treat a non-finite score (NaN from a
     # degenerate/duplicated node) as a failure rather than letting the comparison
     # drop it.
     bad_quads = int((~np.isfinite(sj) | (sj <= 0)).sum())
     bad_tris = int((~np.isfinite(sc_tri) | (sc_tri <= 0)).sum())
-    inv = bad_quads + bad_tris
+    bad_polys = int((~np.isfinite(psj) | (psj <= 0)).sum())
+    inv = bad_quads + bad_tris + bad_polys
     below = int((sj < SJ_GATE).sum())
     m = {
         "nodes": int(len(xy)),
         "quads": int(len(quads)),
         "tris": int(len(tris)),
-        "cells": int(len(quads) + len(tris)),
+        "polys": int(len(polys)),
+        "cells": int(len(quads) + len(tris) + len(polys)),
         "min_sj": float(sj.min()) if len(sj) else None,
         "mean_sj": float(sj.mean()) if len(sj) else None,
         "p01_sj": float(np.percentile(sj, 1)) if len(sj) else None,
@@ -177,6 +247,12 @@ def metrics(xy, quads, tris=None) -> dict:
         # which is the number that matches what the eye sees.
         "min_angle_deg": None,
         "quads_below_15deg": 0,
+        "min_poly_sj": float(psj.min()) if len(psj) else None,
+        "poly_min_angle_deg": float(pangle.min()) if len(pangle) else None,
+        "polys_below_15deg": int((pangle < 15.0).sum()) if len(pangle) else 0,
+        "poly_sides_min": int(pside.min()) if len(pside) else None,
+        "poly_sides_max": int(pside.max()) if len(pside) else None,
+        "polys_outside_4_8": int(((pside < POLY_MIN_SIDES) | (pside > POLY_MAX_SIDES)).sum()),
     }
     if len(quads):
         ang = quad_min_angle(xy, quads)
@@ -198,6 +274,21 @@ def metrics(xy, quads, tris=None) -> dict:
     return m
 
 
+def _split_polygons(nodes, counts, index) -> list[np.ndarray]:
+    nodes = [int(v) for v in np.asarray(nodes).ravel()]
+    counts = [int(v) for v in np.asarray(counts).ravel()]
+    missing = [v for v in nodes if v not in index]
+    if missing:
+        raise ValueError(
+            f"gmsh model has {len(missing)} polygon node tag(s) absent from getNodes() "
+            f"(first: {missing[0]}); cannot score the mesh without every node")
+    out, pos = [], 0
+    for n in counts:
+        out.append(np.array([index[v] for v in nodes[pos:pos + n]], dtype=int))
+        pos += n
+    return out
+
+
 def from_gmsh(gmsh, dim: int = 2) -> dict:
     """Metrics straight out of an open gmsh model."""
     types, _, nodes = gmsh.model.mesh.getElements(dim)
@@ -206,7 +297,11 @@ def from_gmsh(gmsh, dim: int = 2) -> dict:
     index = {int(t): i for i, t in enumerate(ntags)}
     quads = np.zeros((0, 4), dtype=int)
     tris = np.zeros((0, 3), dtype=int)
+    polys: list[np.ndarray] = []
+    poly_tags: list[int] = []
     for et, nd in zip(types, nodes):
+        if et == 34:
+            continue                      # read with getPolygons below (variable node counts)
         # Fail closed: a node tag that getNodes() never returned means the report
         # would silently score a subset of the mesh (or an empty one) and report a
         # passing grade for cells it never saw.  Refuse the whole model instead.
@@ -228,7 +323,14 @@ def from_gmsh(gmsh, dim: int = 2) -> dict:
             raise ValueError(
                 f"gmsh model contains element block of unsupported type {et} "
                 f"at dim={dim}; refusing a partial quality report")
-    return metrics(coords, quads, tris)
+    if dim == 2 and any(int(et) == 34 for et in types):
+        ptag, pnodes, pcounts = gmsh.model.mesh.getPolygons(-1)
+        polys = _split_polygons(pnodes, pcounts, index)
+        poly_tags = [int(t) for t in np.asarray(ptag).ravel()]
+    m = metrics(coords, quads, tris, polys)
+    if polys:
+        m["polygon_tags"] = poly_tags
+    return m
 
 
 # --------------------------------------------------------------------------
@@ -236,9 +338,13 @@ def from_gmsh(gmsh, dim: int = 2) -> dict:
 # --------------------------------------------------------------------------
 def evaluate(m: dict, topology: str) -> QualityReport:
     """Apply the gate policy for ``topology`` to a metrics dict."""
+    try:
+        mode = _canonical(topology)
+    except ValueError:
+        mode = topology
     gates: list[Gate] = []
     warn: list[str] = []
-    cells = int(m.get("quads") or 0) + int(m.get("tris") or 0)
+    cells = int(m.get("quads") or 0) + int(m.get("tris") or 0) + int(m.get("polys") or 0)
     # An empty mesh has no inverted cells (vacuously) but must not pass: there is
     # nothing to certify.
     gates.append(Gate("mesh has cells", float(cells), 1.0, cells > 0,
@@ -252,20 +358,31 @@ def evaluate(m: dict, topology: str) -> QualityReport:
         sj_min = m.get("min_sj")
         share = m.get("sj_share_ok")
         below = int(m.get("quads_below_sj_gate") or 0)
-        if topology in ("cgrid", "cgrid_quad", "cgrid_blocks"):
+        if mode in ("triangular", "quadrilateral", "polyhedral"):
             layer_sj = m["cgrid_layer_sj"]
             cap_sj = m["cgrid_cap_sj"]
             gates.append(Gate("layer and fan-ring min sj", layer_sj, SJ_GATE, layer_sj >= SJ_GATE))
             gates.append(Gate("fan-tip min sj", cap_sj, TIP_SJ_GATE, cap_sj >= TIP_SJ_GATE,
                               "Each cusp cell spans 4pi/sectors; fewer sectors give fatter, better tip cells."))
-            core_sj = m["cgrid_core_sj"]
-            if core_sj is not None:
-                gates.append(Gate("core quad min sj", core_sj, SJ_FLOOR,
-                                  core_sj >= SJ_FLOOR - 1e-9))
-        elif topology == "tri":
-            gates.append(Gate("min sj", sj_min, SJ_GATE,
-                              sj_min is not None and sj_min >= SJ_GATE,
-                              f"{below} of {quads} quads below {SJ_GATE}"))
+            if mode == "polyhedral":
+                core = m.get("cgrid_core_poly_sj")
+                gates.append(Gate("core polygon min sj", core, SJ_FLOOR,
+                                  core is not None and core >= SJ_FLOOR - 1e-9,
+                                  "corner sine = sin(min interior angle); convex polygons stay positive"))
+                outside = int(m.get("cgrid_core_poly_outside", m.get("polys_outside_4_8", 0)) or 0)
+                gates.append(Gate("core polygons have 4-8 sides", float(outside), 0.0, outside == 0,
+                                  "" if outside == 0 else f"{outside} polygon(s) outside 4-8 sides"))
+                polys = int(m.get("polys") or 0)
+                if polys:
+                    below_p = int(m.get("polys_below_15deg") or 0)
+                    if below_p:
+                        warn.append(f"{below_p} core polygon(s) below 15 degrees "
+                                    f"(worst {m.get('poly_min_angle_deg')})")
+            else:
+                core_sj = m.get("cgrid_core_sj")
+                if core_sj is not None:
+                    gates.append(Gate("core quad min sj", core_sj, SJ_FLOOR,
+                                      core_sj >= SJ_FLOOR - 1e-9))
         else:
             gates.append(Gate(f"sj >= {SJ_GATE} for {SJ_SHARE:.0%} of quads",
                               share, SJ_SHARE, share is not None and share >= SJ_SHARE,
@@ -279,22 +396,21 @@ def evaluate(m: dict, topology: str) -> QualityReport:
 
     if m.get("tris"):
         tris = int(m["tris"])
-        cells = max(tris + int(m.get("quads") or 0), 1)
-        share = tris / cells
+        cells_t = max(tris + int(m.get("quads") or 0) + int(m.get("polys") or 0), 1)
+        share = tris / cells_t
         if share <= TRI_SHARE_MAX:
             # A handful of triangles where the BL terminates at a sharp cusp is
             # normal in every quad-dominant topology: the cusp forces dy1-scale
             # slivers whose SICN grades low no matter what. Exempt by share, not
-            # by requested topology name — the geometry-layers path promotes
-            # quad -> cgrid_quad, and gating those cusp tris on SICN >= 0.2
-            # rejects healthy 38k-quad meshes over a few 0.002 mm-edge tris.
-            # The worst value is still reported in metrics.
-            worst = m.get("min_core_sicn") if topology in ("cgrid", "cgrid_quad") else m.get("min_tri_sicn", m.get("min_sicn"))
+            # by requested topology name. The worst value is still reported.
+            worst = (m.get("min_core_sicn") if mode in ("triangular", "quadrilateral", "polyhedral")
+                     else m.get("min_tri_sicn", m.get("min_sicn")))
             warn.append(f"{tris} triangle(s) ({share:.3%} of cells) exempt from the SICN gate "
                         f"by share — worst triangle SICN {worst if worst is None else round(float(worst), 3)}; "
                         f"assumed BL-termination slivers, not verified by location")
         else:
-            sc = m.get("min_core_sicn") if topology in ("cgrid", "cgrid_quad") else m.get("min_tri_sicn", m.get("min_sicn"))
+            sc = (m.get("min_core_sicn") if mode in ("triangular", "quadrilateral", "polyhedral")
+                  else m.get("min_tri_sicn", m.get("min_sicn")))
             gates.append(Gate("min SICN (tri)", sc, SICN_GATE,
                               sc is not None and sc >= SICN_GATE,
                               f"{tris} triangles ({share:.2%} of cells)"))

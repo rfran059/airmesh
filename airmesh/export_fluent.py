@@ -1,10 +1,12 @@
-"""Native Fluent ASCII output for 2D quadrilateral and triangular cells."""
+"""Native Fluent ASCII output for 2D quadrilateral, triangular and polygonal cells."""
 from pathlib import Path
 
 import numpy as np
 
-# Fluent cell element types: 1 = triangle, 3 = quadrilateral (the file's last field).
-_TRI, _QUAD = 1, 3
+# Fluent cell element types (the file's per-cell type list): 1 = triangle,
+# 3 = quadrilateral, 7 = polygon (Fluent 2026 R1 2D polyhedral cells; the faces
+# of a polygon cell are still ordinary 2-node linear faces).
+_TRI, _QUAD, _POLY = 1, 3, 7
 
 # (numeric face BC type, Fluent zone type string)
 _BC = {'interior': (2, 'interior'), 'inlet': (10, 'velocity-inlet'),
@@ -38,16 +40,21 @@ def _type(zone, boundary_mode='free_air'):
     return _BC[zone]
 
 
-def write(path: Path, xy_mm, quads, boundary, tris=(), boundary_mode='free_air') -> Path:
+def write(path: Path, xy_mm, quads, boundary, tris=(), boundary_mode='free_air',
+          polys=()) -> Path:
     """Write zone-labelled faces and cell adjacency, scaling mm to metres.
 
-    Cells are counterclockwise and may be quads or triangles: a recombined hybrid core is
-    mostly quads but not all of them, and refusing those meshes made the Fluent button fail
-    with an "edge missing from the boundary zones" error that pointed at the exporter rather
-    than at the topology. Fluent places c0 to the left of each directed 2D face; the cell
-    across it is c1 (zero at an exterior face).
+    Cells are counterclockwise and may be quads, triangles or convex polygons:
+    a recombined hybrid core is mostly quads but not all of them, and refusing
+    those meshes made the Fluent button fail with an "edge missing from the
+    boundary zones" error that pointed at the exporter rather than at the
+    topology. ``polys`` is a sequence of node-index tuples (3..8 vertices); a
+    polygon cell is written with Fluent element type 7 and its faces are the
+    same 2-node linear faces the quad and triangle cells use, so the face code
+    below is shared by every cell kind. Fluent places c0 to the left of each
+    directed 2D face; the cell across it is c1 (zero at an exterior face).
 
-    Both element types go into **one** mixed fluid section (element type 0 plus a
+    All element types go into **one** mixed fluid section (element type 0 plus a
     per-cell type list), as Ansys documents for a zone containing more than one
     element type; two separate cell zones for the same fluid region were invalid.
 
@@ -60,8 +67,11 @@ def write(path: Path, xy_mm, quads, boundary, tris=(), boundary_mode='free_air')
     xy = np.asarray(xy_mm, dtype=float)
     quads = np.asarray(quads, dtype=int).reshape(-1, 4)
     tris = np.asarray(tris, dtype=int).reshape(-1, 3)
+    polys = [tuple(int(i) for i in poly) for poly in polys]
     nodes = len(xy)
-    cells = [tuple(map(int, cell)) for cell in quads] + [tuple(map(int, cell)) for cell in tris]
+    cells = ([tuple(map(int, cell)) for cell in quads]
+             + [tuple(map(int, cell)) for cell in tris] + polys)
+    poly_start = len(quads) + len(tris)
 
     # --- connectivity and orientation, before any file is written -------------
     edge_occurrences: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
@@ -71,6 +81,9 @@ def write(path: Path, xy_mm, quads, boundary, tris=(), boundary_mode='free_air')
                              f"outside 0..{nodes - 1}")
         if len(set(cell)) != len(cell):
             raise ValueError(f"Fluent export: cell {cell_id} repeats a node")
+        if cell_id > poly_start and not 3 <= len(cell) <= 8:
+            raise ValueError(f"Fluent export: polygon cell {cell_id} has {len(cell)} "
+                             "vertices, expected 3..8")
         p = xy[list(cell)]
         area2 = float(np.sum(p[:, 0] * np.roll(p[:, 1], -1)
                              - np.roll(p[:, 0], -1) * p[:, 1]))
@@ -128,19 +141,20 @@ def write(path: Path, xy_mm, quads, boundary, tris=(), boundary_mode='free_air')
         raise ValueError(f'Fluent export found {len(missing)} edge(s) missing from the boundary '
                          f'zones, first near {np.round(p0, 2).tolist()} mm')
 
-    quads_n, tris_n = len(quads), len(tris)
-    cell_count = quads_n + tris_n
+    quads_n, tris_n, polys_n = len(quads), len(tris), len(polys)
+    cell_count = quads_n + tris_n + polys_n
     face_count = sum(map(len, faces.values()))
-    text = ['(0 "airmesh: 2D quads/triangles, coordinates in metres")', '(2 2)',
+    text = ['(0 "airmesh: 2D quads/triangles/polygons, coordinates in metres")', '(2 2)',
             f'(10 (0 1 {nodes:x} 0 2))', f'(12 (0 1 {cell_count:x} 0))',
             f'(13 (0 1 {face_count:x} 0))', f'(10 (1 1 {nodes:x} 1 2)(']
     text.extend(f'{x:.14g} {y:.14g}' for x, y in xy / 1000)
     text.append('))')
     if cell_count:
         # One mixed fluid zone: element type 0 followed by one type code per cell
-        # (1 = triangle, 3 = quadrilateral).
+        # (1 = triangle, 3 = quadrilateral, 7 = polygon).
         text.append(f'(12 (2 1 {cell_count:x} 1 0)(')
-        text.extend(str(_QUAD if k < quads_n else _TRI) for k in range(cell_count))
+        text.extend(str(_QUAD if k < quads_n else _TRI if k < quads_n + tris_n else _POLY)
+                    for k in range(cell_count))
         text.append('))')
     zone_records = ['(45 (2 fluid fluid)())']
     first = 1

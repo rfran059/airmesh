@@ -375,7 +375,7 @@ def _foil_file(tmp_path):
     return p
 
 
-def test_sizemap_shares_wake_validation_and_renders_triangle(tmp_path):
+def test_sizemap_endpoint_is_retired(tmp_path):
     from fastapi.testclient import TestClient
     from airmesh import api
 
@@ -384,40 +384,11 @@ def test_sizemap_shares_wake_validation_and_renders_triangle(tmp_path):
             "flow": {"U": 30.0}, "sizing": {"layers": 4}}
     headers = {"host": "127.0.0.9:8090"}
     client = TestClient(api.app)
-    bad = {**base, "mesh": {"wake": True, "wake_width_start_c": 0.0,
-                            "wake_width_end_c": 0.0}}
-    r = client.post("/api/sizemap", json=bad, headers=headers)
-    assert r.status_code == 400 and "both be zero" in r.json()["detail"]
-    bad2 = {**base, "mesh": {"wake": True, "wake_start_c": 9.0}}
-    r = client.post("/api/sizemap", json=bad2, headers=headers)
-    assert r.status_code == 400 and "Wake start offset" in r.json()["detail"]
     good = {**base, "mesh": {
-        "wake": True, "wake_length_c": 1.0, "wake_start_c": -0.2,
-        "wake_width_start_c": 0.0, "wake_width_end_c": 0.2,
+        "topology": "quadrilateral", "wake": True, "wake_length_c": 1.0,
+        "wake_start_c": -0.2, "wake_width_start_c": 0.0, "wake_width_end_c": 0.2,
         "wake_ratio": 0.2}}
     r = client.post("/api/sizemap", json=good, headers=headers)
-    assert r.status_code == 200, r.text
-    assert r.headers["content-type"].startswith("image/png")
-    assert len(r.content) > 1000
-    for off in ("false", "off", "0"):
-        r = client.post("/api/sizemap",
-                        json={**base, "mesh": {"wake": off,
-                                               "wake_width_start_c": 0.0,
-                                               "wake_width_end_c": 0.0}},
-                        headers=headers)
-        assert r.status_code == 200, (off, r.text)
-    for on in ("true", "on", "1"):
-        r = client.post("/api/sizemap",
-                        json={**base, "mesh": {"wake": on,
-                                               "wake_width_start_c": 0.0,
-                                               "wake_width_end_c": 0.0}},
-                        headers=headers)
-        assert r.status_code == 400 and "both be zero" in r.json()["detail"], (on, r.text)
-    for key, value, msg in (("wake_ratio", "nan", "Wake cell size ratio"),
-                            ("wake_ratio", "inf", "Wake cell size ratio"),
-                            ("wake_shift_deg", "nan", "Wake shift angle"),
-                            ("wake_shift_deg", "inf", "Wake shift angle")):
-        r = client.post("/api/sizemap",
-                        json={**base, "mesh": {"wake": True, key: value}},
-                        headers=headers)
-        assert r.status_code == 400 and msg in r.json()["detail"], (key, value, r.text)
+    # Every topology builds C-grid geometry layers now: the gmsh-layer size-map
+    # preview is retired, and the endpoint says so instead of rendering a lie.
+    assert r.status_code == 400 and "generate the mesh" in r.json()["detail"]

@@ -472,7 +472,7 @@ def test_probe_classifier_distinguishes_real_outcomes(entry):
     def healthy(h):
         from urllib.parse import parse_qs, urlparse as _up
         ch = parse_qs(_up(h.path).query).get("challenge", [""])[0]
-        body = _json.dumps({"ok": True, "gmsh": "4.15.2", "instance": "a" * 16,
+        body = _json.dumps({"ok": True, "gmsh": "5.0.0", "instance": "a" * 16,
                             "challenge_echo": ch, "proof": "a" * 64,
                             "shutdown_nonce": "e" * 32}).encode()
         h.send_response(200)
@@ -688,7 +688,7 @@ def test_probe_never_uses_proxy_and_rejects_redirects(entry, monkeypatch):
     def healthy(h):
         from urllib.parse import parse_qs, urlparse as _up
         ch = parse_qs(_up(h.path).query).get("challenge", [""])[0]
-        body = _json.dumps({"ok": True, "gmsh": "4.15.2", "instance": "f" * 16,
+        body = _json.dumps({"ok": True, "gmsh": "5.0.0", "instance": "f" * 16,
                             "challenge_echo": ch, "shutdown_nonce": "e" * 32,
                             "proof": "a" * 64}).encode()
         h.send_response(200)
@@ -834,7 +834,7 @@ def test_proxy_and_redirect_targets_receive_nothing(entry, monkeypatch):
             bucket.append(h.path)
             from urllib.parse import parse_qs, urlparse as _up
             ch = parse_qs(_up(h.path).query).get("challenge", [""])[0]
-            body = _json.dumps({"ok": True, "gmsh": "4.15.2",
+            body = _json.dumps({"ok": True, "gmsh": "5.0.0",
                                 "instance": "f" * 16,
                                 "challenge_echo": ch,
                                 "shutdown_nonce": "e" * 32,
@@ -889,7 +889,7 @@ def test_shutdown_post_never_touches_proxy_or_redirect(entry, monkeypatch):
             ch = parse_qs(_up(h.path).query).get("challenge", [""])[0]
             proof = _hmac.new(TOK.encode(), f"health-binding:{ch}:{nonce}".encode(),
                               "sha256").hexdigest()
-            body = _json.dumps({"ok": True, "gmsh": "4.15.2",
+            body = _json.dumps({"ok": True, "gmsh": "5.0.0",
                                 "instance": entry["_token_fingerprint"](TOK),
                                 "challenge_echo": ch,
                                 "shutdown_nonce": nonce,
@@ -1209,7 +1209,7 @@ def test_stale_health_proof_cannot_replay(entry, monkeypatch):
         proof1 = _hmac.new(TOK.encode(), f"health-binding:{c1}:{('e' * 32)}".encode(), "sha256").hexdigest()
         import json as _json
         recorded["body"] = _json.dumps({
-            "ok": True, "gmsh": "4.15.2",
+            "ok": True, "gmsh": "5.0.0",
             "instance": entry["_token_fingerprint"](TOK),
             "challenge_echo": c1, "shutdown_nonce": "e" * 32,
             "proof": proof1}).encode()
@@ -1222,7 +1222,7 @@ def test_stale_health_proof_cannot_replay(entry, monkeypatch):
             ch = parse_qs(_up(h.path).query).get("challenge", [""])[0]
             p2 = _hmac.new(TOK.encode(), f"health-binding:{ch}:{('e' * 32)}".encode(), "sha256").hexdigest()
             body = _json.dumps({
-                "ok": True, "gmsh": "4.15.2",
+                "ok": True, "gmsh": "5.0.0",
                 "instance": entry["_token_fingerprint"](TOK),
                 "challenge_echo": ch, "shutdown_nonce": "e" * 32,
                 "proof": p2}).encode()

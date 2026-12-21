@@ -749,9 +749,12 @@ def test_malformed_nested_blocks_are_400_not_500(client, tmp_path):
             _time2.sleep(0.25)
         raise AssertionError(f"control job {jid} never persisted terminally")
 
-    for url in ("/api/placement-preview", "/api/sizemap"):
-        r = client.post(url, json=dict(_ctl))
-        assert r.status_code == 200, (url, r.status_code, r.text[:200])
+    # /api/sizemap is retired: every topology builds C-grid geometry layers,
+    # so there is no gmsh-layer size map to render.
+    r = client.post("/api/placement-preview", json=dict(_ctl))
+    assert r.status_code == 200, r.text[:200]
+    r = client.post("/api/sizemap", json=dict(_ctl))
+    assert r.status_code == 400 and "generate the mesh" in r.json()["detail"]
     _admitted = []
     try:
         r = client.post("/api/mesh", json=dict(_ctl))
@@ -769,11 +772,11 @@ def test_malformed_nested_blocks_are_400_not_500(client, tmp_path):
         for key in ("mesh", "sizing", "flow"):
             payload = dict(base)
             payload[key] = bad
-            for url in ("/api/placement-preview", "/api/sizemap"):
-                r = client.post(url, json=payload)
-                assert r.status_code == 400, \
-                    (url, key, bad, r.status_code, r.text[:200])
-                assert f'"{key}"' in r.json()["detail"]
+            r = client.post("/api/placement-preview", json=payload)
+            assert r.status_code == 400, (key, bad, r.status_code, r.text[:200])
+            assert f'"{key}"' in r.json()["detail"]
+            r = client.post("/api/sizemap", json=payload)
+            assert r.status_code == 400, (key, bad, r.status_code, r.text[:200])
             for url in ("/api/mesh", "/api/batch"):
                 before = _job_ids(client)
                 r = client.post(url, json=payload)
@@ -799,9 +802,10 @@ def test_malformed_nested_blocks_are_400_not_500(client, tmp_path):
     nulls["mesh"] = None
     nulls["sizing"] = None
     nulls["flow"] = None
-    for url in ("/api/placement-preview", "/api/sizemap"):
-        r = client.post(url, json=dict(nulls))
-        assert r.status_code == 200, (url, r.status_code, r.text[:200])
+    r = client.post("/api/placement-preview", json=dict(nulls))
+    assert r.status_code == 200, (r.status_code, r.text[:200])
+    r = client.post("/api/sizemap", json=dict(nulls))
+    assert r.status_code == 400 and "generate the mesh" in r.json()["detail"]
     _null_admitted = []
     try:
         for url in ("/api/mesh", "/api/batch"):
@@ -1666,7 +1670,7 @@ def test_health_draining_readiness_contract(client, monkeypatch):
     monkeypatch.setattr(api, "_exit_process", lambda **k: None)
     _real_version = _md.version
     monkeypatch.setattr(_md, "version",
-                        lambda name: "4.15.2" if name == "gmsh" else _real_version(name))
+                        lambda name: "5.0.0" if name == "gmsh" else _real_version(name))
     loopback = {"host": "127.0.0.9:8090"}
     fp = _hl.sha256(tok.encode()).hexdigest()[:16]
 
@@ -2279,61 +2283,6 @@ def test_response_constructor_failure_no_double_release(client, tmp_path, monkey
             assert api._ADMITTED == 1, "retained preview response double-released"
             assert try_shutdown().status_code == 409
 
-            # --- sizemap handler ---
-            import math as _m2
-            import tempfile as _tf
-
-            def _sm_yt(x):
-                return 5 * 0.12 * (0.2969 * _m2.sqrt(x) - 0.1260 * x
-                                 - 0.3516 * x * x + 0.2843 * x ** 3
-                                 - 0.1015 * x ** 4)
-
-            lines = []
-            for _i in range(41):
-                _x = _i / 40
-                lines.append(f"{_x * 100:.4f} {_sm_yt(_x) * 100:.4f}")
-            for _i in range(39, 0, -1):
-                _x = _i / 40
-                lines.append(f"{_x * 100:.4f} {-_sm_yt(_x) * 100:.4f}")
-            foil = tmp_path / "foil.txt"
-            foil.write_text("\n".join(lines) + "\n")
-            payload = {"elements": [{"label": "main", "path": str(foil),
-                                     "chord_mm": 100}], "flow": {"U": 30.0},
-                       "sizing": {"layers": 8}, "mesh": {}}
-            from airmesh import sizefield as _sf
-
-            def _render_ok(out, *a, **k):
-                out.write_bytes(b"PNG")
-                record["sm_out"] = _P(out)
-
-            monkeypatch.setattr(_sf, "render", _render_ok)
-            made = []
-            real_mkd = _tf.mkdtemp
-
-            def _rec_mkd(*a, **k):
-                d = real_mkd(*a, **k)
-                made.append(_P(d))
-                return d
-
-            monkeypatch.setattr(_tf, "mkdtemp", _rec_mkd)
-            with _pt.raises(RuntimeError) as _ei2:
-                client.post("/api/sizemap", json=payload, headers=loopback)
-            assert _ei2.value is injected_by_class["_OwnedDirResponse"]
-            _ei2.value.__traceback__ = None
-            assert retained, "FileResponse.__init__ never ran for sizemap"
-            assert made and not made[-1].exists(), "handler did not remove sizemap dir"
-            assert api._ADMITTED == 1
-            _wr2 = _weakref.ref(retained[-1]) if retained else None
-            _rm_before = _rmtree_calls[0] if _rmtree_calls else 0
-            _rel_before = _release_calls[0] if _release_calls else 0
-            del retained[:]
-            del _ei2
-            _gc.collect()
-            assert _wr2 is None or _wr2() is None, "sizemap partial response not collected"
-            assert (_rmtree_calls[0], _release_calls[0]) == (_rm_before, _rel_before), \
-                "sizemap destruction attempted a second cleanup/release"
-            assert api._ADMITTED == 1, "retained sizemap response double-released"
-            assert try_shutdown().status_code == 409
         finally:
             monkeypatch.setattr(api.FileResponse, "__init__", real_init)
             keeper.release()
@@ -2384,248 +2333,23 @@ def test_exit_dispatch_failure_server_path(client, monkeypatch, exit_worker_guar
     assert r2.status_code == 503 and "ack_proof" not in r2.text
 
 
-def test_sizemap_lifecycle_blocked_render_and_send(client, tmp_path, monkeypatch):
-    """r49 (judge A/B): sizemap admission held during BLOCKED render
-    AND during BLOCKED ASGI body send (shutdown 409 at both barriers,
-    reservation + temp dir present throughout); completion, then
-    cancellation-style abandonment, restore the count and remove the
-    owned directory. Draining refuses sizemap before rendering; a
-    partial-output renderer failure leaves no temp dir."""
-    import asyncio as _aio
-    import gc as _gc
-    import hmac as _hmac
-    import tempfile as _tf
-    import threading as _thr
-    import time as _time
-    from pathlib import Path as _P
-    from airmesh import runner as _r
-
-    monkeypatch.setattr(api, "_UVICORN_SERVER", _Ctl97())
-    monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
-    monkeypatch.setattr(api, "_DRAINING", _thr.Event())
-    monkeypatch.setattr(api, "_EXIT_SCHEDULED", _thr.Event())
-    monkeypatch.setattr(api, "_exit_process", lambda **k: None)
-    loopback = {"host": "127.0.0.9:8090"}
-
-    def proof_for(nonce):
-        return _hmac.new(b"sekrit", f"shutdown:{nonce}".encode(), "sha256").hexdigest()
-
-    def try_shutdown():
-        r = client.get("/api/health?challenge=" + "c" * 32, headers=loopback)
-        nonce = r.json()["shutdown_nonce"]
-        return client.post("/api/shutdown", headers={**loopback,
-                        "x-airmesh-challenge": nonce,
-                        "x-airmesh-proof": proof_for(nonce)})
-
+def test_sizemap_endpoint_retired_without_admission(client, tmp_path):
+    """5.0: every topology builds C-grid geometry layers, so /api/sizemap is
+    retired up front and never reserves an admission slot or touches disk."""
     foil = tmp_path / "foil.txt"
-    import math as _m2
-
-    def _sm_yt(x):
-        return 5 * 0.12 * (0.2969 * _m2.sqrt(x) - 0.1260 * x
-                         - 0.3516 * x * x + 0.2843 * x ** 3
-                         - 0.1015 * x ** 4)
-
-    _lines = []
-    for _i in range(41):
-        _x = _i / 40
-        _lines.append(f"{_x * 100:.4f} {_sm_yt(_x) * 100:.4f}")
-    for _i in range(39, 0, -1):
-        _x = _i / 40
-        _lines.append(f"{_x * 100:.4f} {-_sm_yt(_x) * 100:.4f}")
-    foil.write_text("\n".join(_lines) + "\n")
-    payload = {"elements": [{"label": "main", "path": str(foil),
-                             "chord_mm": 100}], "flow": {"U": 30.0},
-               "sizing": {"layers": 8}, "mesh": {}}
-    from airmesh import sizefield as _sf
-
-    made_dirs = []
-    _real_mkdtemp = _tf.mkdtemp
-
-    def _rec_mkdtemp(*a, **k):
-        d = _real_mkdtemp(*a, **k)
-        made_dirs.append(_P(d))
-        return d
-
-    monkeypatch.setattr(_tf, "mkdtemp", _rec_mkdtemp)
+    foil.write_text("\n".join(
+        f"{i * 5:.1f} {24 * (i / 20) * (1 - i / 20):.2f}" for i in range(21)) + "\n" +
+        "\n".join(f"{i * 5:.1f} {-24 * (i / 20) * (1 - i / 20):.2f}" for i in range(19, 0, -1)) + "\n",
+        encoding="utf-8")
+    payload = {"elements": [{"label": "main", "path": str(foil), "chord_mm": 100}],
+               "flow": {"U": 30.0}, "sizing": {"layers": 8}, "mesh": {}}
+    assert api._ADMITTED == 0
+    r = client.post("/api/sizemap", json=payload)
+    assert r.status_code == 400
+    assert "C-grid geometry" in r.json()["detail"] and "generate the mesh" in r.json()["detail"]
     assert api._ADMITTED == 0
 
-    # --- blocked render (via HTTP, background thread) ---
-    render_entered = _thr.Event()
-    render_release = _thr.Event()
 
-    def _blocking_render(out, *a, **k):
-        render_entered.set()
-        assert render_release.wait(timeout=60)
-        out.write_bytes(b"PNG")
-
-    monkeypatch.setattr(_sf, "render", _blocking_render)
-    box = {}
-
-    def _do_post():
-        try:
-            box["r"] = client.post("/api/sizemap", json=payload,
-                                   headers=loopback)
-        except BaseException as exc:
-            box["exc"] = exc
-
-    worker = _thr.Thread(target=_do_post, daemon=True)
-    worker.start()
-    _dl = _time.time() + 30
-    while _time.time() < _dl and not render_entered.is_set():
-        _time.sleep(0.05)
-    assert render_entered.is_set(), "sizemap render never started"
-    assert api._ADMITTED == 1
-    assert try_shutdown().status_code == 409
-    render_release.set()
-    worker.join(timeout=30)
-    assert "exc" not in box, box.get("exc")
-    assert box["r"].status_code == 200, box["r"].text[:200]
-    assert api._ADMITTED == 0
-    assert made_dirs and all(not d.exists() for d in made_dirs), made_dirs
-
-    # --- blocked ASGI send (direct response drive) ---
-    def _fast_render(out, *a, **k):
-        out.write_bytes(b"PNGDATA")
-
-    monkeypatch.setattr(_sf, "render", _fast_render)
-    resp = api.post_sizemap(payload)
-    assert api._ADMITTED == 1
-    assert made_dirs and made_dirs[-1].exists()
-    send_blocked = _thr.Event()
-    send_release = _thr.Event()
-    sent = []
-
-    async def _drive():
-        disc = _aio.Event()
-
-        async def receive():
-            await disc.wait()
-            return {"type": "http.disconnect"}
-
-        async def send(msg):
-            sent.append(msg)
-            if msg.get("type") == "http.response.body":
-                send_blocked.set()
-                await _aio.to_thread(send_release.wait, 60)
-                disc.set()
-
-        scope = {"type": "http", "method": "POST", "path": "/api/sizemap",
-                 "headers": [], "query_string": b""}
-        await resp(scope, receive, send)
-
-    send_exc = {}
-
-    def _run_drive():
-        try:
-            _aio.run(_drive())
-        except BaseException as exc:
-            send_exc["x"] = exc
-
-    driver = _thr.Thread(target=_run_drive, daemon=True)
-    driver.start()
-    assert send_blocked.wait(timeout=30), "ASGI body send never blocked"
-    assert api._ADMITTED == 1, "reservation released during streaming"
-    assert made_dirs[-1].exists(), "temp dir removed during streaming"
-    assert try_shutdown().status_code == 409
-    send_release.set()
-    driver.join(timeout=30)
-    assert not driver.is_alive(), "sizemap streaming driver never finished"
-    assert "x" not in send_exc, repr(send_exc.get("x"))
-    assert sent and any(m.get("type") == "http.response.body" and m.get("body")
-                        for m in sent), "no sizemap body streamed"
-    assert api._ADMITTED == 0
-    assert not made_dirs[-1].exists(), "temp dir survived streaming cleanup"
-
-    # --- abandonment: constructed, never invoked, GC releases ---
-    resp2 = api.post_sizemap(payload)
-    assert api._ADMITTED == 1
-    d2 = made_dirs[-1]
-    assert d2.exists()
-    del resp2
-    _gc.collect()
-    assert api._ADMITTED == 0
-    assert not d2.exists()
-
-    # --- partial-output renderer failure: no temp dir survives ---
-    _partial_calls = []
-    _injected_partial = RuntimeError("injected mid-render failure")
-
-    def _partial_render(out, *a, **k):
-        out.write_bytes(b"PARTIAL")
-        _partial_calls.append((_P(out), out.read_bytes()))
-        raise _injected_partial
-
-    monkeypatch.setattr(_sf, "render", _partial_render)
-    _before_dirs = list(made_dirs)
-    import pytest as _pt3
-    with _pt3.raises(RuntimeError) as _ei3:
-        client.post("/api/sizemap", json=payload, headers=loopback)
-    assert _ei3.value is _injected_partial
-    assert _partial_calls, "partial renderer never invoked"
-    assert _partial_calls[0][1] == b"PARTIAL", "partial output was not written"
-    assert api._ADMITTED == 0
-    _new_dirs = made_dirs[len(_before_dirs):]
-    assert _new_dirs, "no new sizemap temp dir was created for this request"
-    assert all(str(d) == str(_partial_calls[0][0].parent) for d in _new_dirs)
-    assert all(not d.exists() for d in _new_dirs), _new_dirs
-
-    # --- cancellation DURING blocked send releases everything ---
-    monkeypatch.setattr(_sf, "render", _fast_render)
-    resp3 = api.post_sizemap(payload)
-    assert api._ADMITTED == 1
-    d3 = made_dirs[-1]
-    assert d3.exists()
-    cancel_blocked = _thr.Event()
-    cancel_release = _thr.Event()
-    driver_exc = {}
-
-    async def _drive_cancel():
-        disc = _aio.Event()
-
-        async def receive():
-            await disc.wait()
-            return {"type": "http.disconnect"}
-
-        async def send(msg):
-            if msg.get("type") == "http.response.body":
-                cancel_blocked.set()
-                await _aio.to_thread(cancel_release.wait, 120)
-                disc.set()
-
-        scope = {"type": "http", "method": "POST", "path": "/api/sizemap",
-                 "headers": [], "query_string": b""}
-        task = _aio.ensure_future(resp3(scope, receive, send))
-        # Cooperative wait (the loop must stay free to run send):
-        await _aio.to_thread(cancel_blocked.wait, 30)
-        assert cancel_blocked.is_set()
-        task.cancel()
-        try:
-            await task
-        except _aio.CancelledError:
-            driver_exc["cancelled"] = True
-        cancel_release.set()
-
-    def _run_cancel():
-        try:
-            _aio.run(_drive_cancel())
-        except BaseException as exc:
-            driver_exc["error"] = exc
-
-    cthr = _thr.Thread(target=_run_cancel, daemon=True)
-    cthr.start()
-    cthr.join(timeout=40)
-    assert "error" not in driver_exc, driver_exc.get("error")
-    assert driver_exc.get("cancelled"), "ASGI task was not cancelled in flight"
-    assert api._ADMITTED == 0
-    assert not d3.exists(), "cancelled sizemap temp dir survived"
-
-    # --- draining refuses before rendering ---
-    calls = []
-    monkeypatch.setattr(_sf, "render", lambda *a, **k: calls.append(a))
-    api._DRAINING.set()
-    r = client.post("/api/sizemap", json=payload, headers=loopback)
-    assert r.status_code == 409, r.text[:200]
-    assert calls == []
 
 
 def test_dispose_cleanup_exception_releases_reservation(tmp_path, monkeypatch):
@@ -4162,7 +3886,7 @@ def test_fluent_commit_ordinary_failure_durable(monkeypatch, tmp_path):
     job, payload, hits, mesh_dir, fluent_dir = _drive_to_fluent_txn(
         monkeypatch, tmp_path, commit_public_spy=_spy)
     _rf3.run_job(job, payload)
-    assert hits["to_fluent"], "Fluent transaction never reached"
+    assert hits["to_fluent"], ("Fluent transaction never reached", job.status, job.error)
     assert any(".jobs" in str(r.get("fluent_msh") or "")
                for r, _a in hits["commit_public"]), hits
     assert job.status == "error", job.status

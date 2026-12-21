@@ -19,7 +19,7 @@
       <path d="M3 16.2c4.6 1.8 7.4-.3 10.3-3.2"/>
     </svg>
     <span class="name">airmesh</span>
-    <span class="sub">multi-element 2D mesher · Gmsh 4.15 → Fluent MSH 2.2</span>
+    <span class="sub">multi-element 2D mesher · Gmsh 5.0 → Fluent MSH 2.2</span>
   </div>
   <div class="head-right">
     <span id="health" class="chip" aria-live="polite">connecting…</span>
@@ -81,11 +81,12 @@
         <label for="splineOutline" class="inline"><input id="splineOutline" type="checkbox" checked> Smooth outline</label>
         <p class="help right" id="splineHelp"></p>
       </div>
-      <p class="help">Each element is positioned <b>absolute</b> (offsets move its rotation centre
-        away from the main element’s: x = chordwise, y = vertical, negative = below) or
-        <b>relative</b> to the element before it (gaps along that element’s chord and normal,
-        anchored leading-edge-to-leading-edge or tail-to-leading-edge). A relative element’s
-        AoA is added to the previous element’s, so incidence changes carry through the stack.</p>
+      <p class="help">Every element after the first is placed <b>relative</b> to the element before it by
+        default: gaps run along that element’s chord and normal, anchored <b>tail to front
+        (TE → LE)</b> unless you choose leading-edge-to-leading-edge. Switch an element to
+        <b>absolute</b> to give offsets from the main element’s rotation centre (x = chordwise,
+        y = vertical, negative = below). A relative element’s AoA is added to the previous
+        element’s, so incidence changes carry through the stack.</p>
       <div id="elements" class="elements"><p class="empty">Upload coordinates to add elements.</p></div>
     </section>
 
@@ -104,7 +105,6 @@
           </select>
         </label>
         <label id="wrapYplus" for="yplus">Target y⁺<input id="yplus" type="number" value="1" step="0.1" min="0.1"></label>
-        <label for="wallCells">Wall cells per surface (blank = auto)<input id="wallCells" type="number" value="" placeholder="auto"></label>
       </div>
       <div class="grid2" id="turbRows">
         <label for="wingPos">Wing position (inlet turbulence)
@@ -130,11 +130,9 @@
       <div class="fieldrow" id="topologyRow">
         <label for="topology">Topology
           <select id="topology">
-            <option value="quad" selected>quad BL + quad core</option>
-            <option value="tri">tri core + quad BL</option>
-            <option value="cgrid">C-grid + triangular core</option>
-            <option value="cgrid_quad">C-grid + quad-dominant core</option>
-            <option value="cgrid_blocks">Structured quads (single airfoil)</option>
+            <option value="triangular">C-grid + triangular core</option>
+            <option value="quadrilateral" selected>C-grid + quad-dominant core</option>
+            <option value="polyhedral">C-grid + polyhedral core (4-8 sided polygons)</option>
           </select>
         </label>
         <p class="help right" id="topologyHelp"></p>
@@ -142,18 +140,12 @@
       <div class="grid2">
         <label for="maxSize">Max size (mm)<input id="maxSize" type="number" value="30" step="any" min="0.000001" required></label>
         <label for="minSize">Min size (mm · blank = ½ dy₁)<input id="minSize" type="number" value="" placeholder="auto"></label>
-        <label for="curvature">Curvature pts<input id="curvature" type="number" value="24" step="2"></label>
-        <label for="teTrim">TE layer cutoff (% chord · 0 = wrap)<input id="teTrim" type="number" value="0" step="0.05" min="0" max="2"></label>
         <div id="channelSizeRow" class="size-pair">
           <label for="channelSize">Channel cell size (0 = off)<input id="channelSize" type="number" value="0" step="any" min="0"></label>
           <select id="channelSizeUnit" aria-label="Channel cell size unit"><option value="mm">mm</option><option value="pct">% of max</option></select>
         </div>
         <label id="channelReachRow" for="channelReach" title="How far past the forward trailing edge refinement follows the facing side of the next element, in main chords. Stops at its trailing edge.">Channel reach (× chord)<input id="channelReach" type="number" value="1" step="0.25" min="0.25" max="4"></label>
-        <label id="aspectCapRow" class="hidden" for="aspectCap" title="Caps every core quad's longest/shortest edge by moving core nodes only; the layers, the fan and the box stay put. 8 = the usual limit; 0 turns it off.">Core aspect cap (0 = off)<input id="aspectCap" type="number" value="8" step="1" min="0" max="40"></label>
-        <label id="layeredCoreRow" class="inline hidden"><input id="layeredCore" type="checkbox" checked> Geometry layers</label>
-        <label id="cgridColumnsRow" class="hidden" for="cgridColumns">TE fan sectors (even)<input id="cgridColumns" type="number" value="10" step="2" min="4" max="80" required aria-describedby="topologyHelp"></label>
-        <label id="cgridBlockRowsRow" class="hidden" for="cgridBlockRows">Core rows per block<input id="cgridBlockRows" type="number" value="56" step="1" min="8" max="160" aria-describedby="topologyHelp"></label>
-        <label id="coreFirstRowRow" class="hidden" for="coreFirstRow">First core row (× last layer)<input id="coreFirstRow" type="number" value="1.5" step="0.1" min="1" max="6" aria-describedby="topologyHelp"></label>
+        <label id="cgridColumnsRow" for="cgridColumns">TE fan sectors (even)<input id="cgridColumns" type="number" value="10" step="2" min="4" max="80" required aria-describedby="topologyHelp"></label>
 
         <label for="wake">Wake refinement
           <select id="wake"><option value="off">off</option><option value="on">on (experimental)</option></select>
@@ -277,13 +269,6 @@
         <figcaption id="placeCap">Upload coordinates or an outline to begin</figcaption>
       </figure>
       <!-- the background size field is a planning view: available before any mesh -->
-      <div class="row toolsrow">
-        <button class="ghost" id="sizeMap" type="button">Show size map</button>
-      </div>
-      <figure class="cropwrap hidden" id="mapFig">
-        <img id="imgMap" class="ph" alt="size field" />
-        <figcaption>background size field · coarse core, stack and wake</figcaption>
-      </figure>
     </section>
 
   <div class="previewstack">
@@ -338,7 +323,7 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=28"></script>
+<script src="/static/app.js?v=29"></script>
 <!-- Open in Gmsh: standalone so it stays out of app.js's run/poll code -->
 <script src="/static/open-gmsh.js?v=2"></script>
 </body>

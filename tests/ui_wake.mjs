@@ -94,7 +94,7 @@ await page.addInitScript(() => {
   // settings the app itself saved (including wakeLegacy).
   if (!localStorage.getItem("airmesh.settings.v6")) {
     localStorage.setItem("airmesh.settings.v6", JSON.stringify({
-      wake: "on", topology: "quad", layeredCore: false, splineOutline: false,
+      wake: "on", topology: "quadrilateral", splineOutline: false,
       layers: "8", wakeLen: "25", wakeWidth: "0.4", wakeRatio: "99",
     }));
   }
@@ -163,17 +163,19 @@ check("legacy wake distinction persists across reload",
     lenMax: reloaded.lenMax, savedLegacy: reloaded.saved?.wakeLegacy }));
 
 // Untouched v6 with length 25 submitted through the real Generate button must
-// pass native validity and produce the historical MathEval text.
+// pass native validity and build the C-grid structured wake fan (5.0 removed
+// the historical gmsh MathEval wake size field).
 const v6 = await submitAndWait("untouched v6 length 25");
 check("untouched v6 submission sends legacy wake fields",
   v6.posted.wake === true && v6.posted.wake_length_c === 25 &&
   v6.posted.wake_start_c === 0 && Math.abs(v6.posted.wake_width_c - 0.4) < 1e-9 &&
   !("wake_width_start_c" in v6.posted) && !("wake_width_end_c" in v6.posted),
   JSON.stringify(v6.posted));
-const LEGACY_V6_EXPR = legacyExpr(2500);
-check("untouched v6 length 25 job MathEval text matches old HEAD",
-  v6.job?.result?.wake_field_expr === LEGACY_V6_EXPR,
-  String(v6.job?.result?.wake_field_expr || "").slice(0, 200));
+check("untouched v6 length 25 job passes without a legacy MathEval wake field",
+  v6.job?.status === "done" && v6.job?.result?.passed === true &&
+  v6.job?.result?.wake_field_expr == null,
+  JSON.stringify({ status: v6.job?.status, passed: v6.job?.result?.passed,
+    expr: v6.job?.result?.wake_field_expr }));
 
 // Legacy length change: displayed end follows start + 0.10*length, persists
 // across reload, and is carried into explicit mode when only start offset is
@@ -269,14 +271,14 @@ check("submitted browser payload carries default length 2 and widths 0/0.22",
     start: tri.posted.wake_start_c, ws: tri.posted.wake_width_start_c, we: tri.posted.wake_width_end_c }));
 
 // Untouched v6 zero-length legacy setting must still pass native validity,
-// Generate, and produce the historical field with length 0.
+// Generate, and build the C-grid structured wake fan with length 0.
 const ctxZero = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
 const pageZero = await ctxZero.newPage();
 track(pageZero);
 await pageZero.addInitScript(() => {
   if (!localStorage.getItem("airmesh.settings.v6")) {
     localStorage.setItem("airmesh.settings.v6", JSON.stringify({
-      wake: "on", topology: "quad", layeredCore: false, splineOutline: false,
+      wake: "on", topology: "quadrilateral", splineOutline: false,
       layers: "8", wakeLen: "0", wakeWidth: "0.4", wakeRatio: "99",
     }));
   }
@@ -298,12 +300,14 @@ check("untouched v6 zero length is valid and submits legacy wake fields",
   JSON.stringify(zeroState));
 page = pageZero;
 const zeroJob = await submitAndWait("untouched v6 zero length");
-check("zero-length v6 submission uses legacy length 0 and old HEAD MathEval",
+check("zero-length v6 submission uses legacy length 0 and builds C-grid wake fan",
   zeroJob.posted.wake === true && zeroJob.posted.wake_length_c === 0 &&
   zeroJob.posted.wake_start_c === 0 && Math.abs(zeroJob.posted.wake_width_c - 0.4) < 1e-9 &&
   !("wake_width_start_c" in zeroJob.posted) && !("wake_width_end_c" in zeroJob.posted) &&
-  zeroJob.job?.result?.wake_field_expr === legacyExpr(0),
-  JSON.stringify({ posted: zeroJob.posted, expr: zeroJob.job?.result?.wake_field_expr }));
+  zeroJob.job?.status === "done" && zeroJob.job?.result?.passed === true &&
+  zeroJob.job?.result?.wake_field_expr == null,
+  JSON.stringify({ posted: zeroJob.posted, status: zeroJob.job?.status,
+    passed: zeroJob.job?.result?.passed }));
 await ctxZero.close();
 
 await browser.close();

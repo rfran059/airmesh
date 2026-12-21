@@ -29,20 +29,29 @@ def _is_executable(path: Path) -> bool:
 
 def _local_native_gmsh() -> Path | None:
     """Project-local native executable (r91/r93): ``gmsh/gmsh.exe`` on
-    Windows, ``gmsh/gmsh`` elsewhere. POSIX requires the execute bit
-    (os.access X_OK) — a plain regular file must not shadow a working
-    executable on PATH and make the GUI launch fail. On Windows os.access
-    X_OK is satisfied by an existing file."""
+    Windows, ``gmsh/gmsh`` elsewhere, or a Gmsh 5 download unpacked straight
+    into the project root (``gmsh-5.0.0-Windows64/gmsh.exe``). POSIX requires
+    the execute bit (os.access X_OK) — a plain regular file must not shadow a
+    working executable on PATH and make the GUI launch fail. On Windows
+    os.access X_OK is satisfied by an existing file."""
     root = Path(__file__).resolve().parent.parent
-    exe = root / "gmsh" / ("gmsh.exe" if os.name == "nt" else "gmsh")
+    name = "gmsh.exe" if os.name == "nt" else "gmsh"
+    candidates = [root / "gmsh" / name]
     try:
-        if not exe.is_file():
-            return None
-        if not _is_executable(exe):
-            return None
+        downloads = sorted(root.glob(f"gmsh-*/{name}"), reverse=True)
     except OSError:
-        return None
-    return exe
+        downloads = []
+    candidates.extend(p for p in downloads if p.is_file())
+    for exe in candidates:
+        try:
+            if not exe.is_file():
+                continue
+            if not _is_executable(exe):
+                continue
+        except OSError:
+            continue
+        return exe
+    return None
 
 
 def find_native_gmsh() -> str | None:

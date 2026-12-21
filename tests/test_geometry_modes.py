@@ -38,12 +38,18 @@ def test_blunt_te_opens_the_trailing_edge():
     assert d == pytest.approx(gap_c * chord, rel=1e-6)
 
 
-def test_wall_cells_and_curve_mode_validation():
-    mesher.MeshParams(curve_mode="spline", wall_cells=(120,)).validate()
-    with pytest.raises(ValueError):
+def test_curve_mode_validation_and_removed_wall_controls():
+    mesher.MeshParams(curve_mode="points").validate()
+    with pytest.raises(ValueError, match="curve_mode"):
         mesher.MeshParams(curve_mode="nurbs").validate()
-    with pytest.raises(ValueError):
-        mesher.MeshParams(wall_cells=(4,)).validate()
+    # every topology builds C-grid geometry layers from imported points only
+    with pytest.raises(ValueError, match="imported points"):
+        mesher.MeshParams(curve_mode="spline").validate()
+    with pytest.raises(ValueError, match="removed in 5.0"):
+        mesher.MeshParams(topology="cgrid_blocks").validate()
+    assert not hasattr(mesher.MeshParams(), "wall_cells")
+    assert not hasattr(mesher.MeshParams(), "layered_core")
+    assert not hasattr(mesher.MeshParams(), "curvature_points")
 
 
 @pytest.mark.slow

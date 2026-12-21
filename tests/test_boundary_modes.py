@@ -145,8 +145,8 @@ def test_automatic_sweep_fluent_export_honours_boundary_mode(tmp_path):
     payload = {
         "elements": [{"path": str(foil), "chord_mm": 100, "n_per_surface": 40,
                       "dx_c": 0, "dy_c": 0, "aoa_deg": 0, "pivot_frac": 0}],
-        "mesh": {"topology": "quad", "max_size_mm": 25, "min_size_mm": 0.05,
-                 "layered_core": False, "boundary_mode": "wind_tunnel"},
+        "mesh": {"topology": "quadrilateral", "max_size_mm": 25, "min_size_mm": 0.05,
+                 "boundary_mode": "wind_tunnel"},
         "sizing": {"mode": "yplus", "y_plus": 2.0, "layers": 4, "growth": 1.2},
         "flow": {"U": 15},
         "output": {"dir": str(tmp_path / "out"), "base_name": "case"},
@@ -241,11 +241,9 @@ def _sweep_payload(foil: Path, out: Path, mode: str) -> dict:
     return {
         "elements": [{"path": str(foil), "chord_mm": 100, "n_per_surface": 40,
                       "dx_c": 0, "dy_c": 0, "aoa_deg": 0, "pivot_frac": 0}],
-        # cgrid_blocks is the deterministic structured build: unlike the
-        # unstructured core, it gives the same geometry on every run, so the
+        # Geometric C-grid build: the same mesh all three runs, so the
         # comparison tests the preset rather than gmsh run-to-run variation.
-        "mesh": {"topology": "cgrid_blocks", "max_size_mm": 25, "min_size_mm": 0.05,
-                 "layered_core": True, "cgrid_block_rows": 12,
+        "mesh": {"topology": "quadrilateral", "max_size_mm": 25, "min_size_mm": 0.05,
                  "cgrid_wake_columns": 6, "boundary_mode": mode},
         "sizing": {"mode": "yplus", "y_plus": 2.0, "layers": 4, "growth": 1.2},
         "flow": {"U": 15},

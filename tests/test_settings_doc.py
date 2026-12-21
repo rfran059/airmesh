@@ -9,11 +9,11 @@ FLOW = sizing.Flow(U=30.0, rho=1.225, T_c=15.0, chord_mm=100.0)
 
 def base_params(**over):
     params = {
-        "topology": "cgrid_blocks", "layered_core": True, "max_size_mm": 25.0,
-        "min_size_mm": 0.02, "curvature_points": 24, "bl_te_trim_c": 0.0,
-        "cgrid_wake_columns": 10, "cgrid_block_rows": 56, "cgrid_core_first_mult": 1.5,
-        "aspect_cap": 8.0, "channel_size_mm": 0.0, "channel_length_c": 1.0,
-        "wall_cells": None, "wake": False, "msh_version": "2.2",
+        "topology": "quadrilateral", "max_size_mm": 25.0,
+        "min_size_mm": 0.02, "core_far_mult": 0.0,
+        "cgrid_wake_columns": 10,
+        "aspect_cap": 0.0, "channel_size_mm": 0.0, "channel_length_c": 1.0,
+        "wake": False, "msh_version": "2.2",
         "inlet_c": 2.0, "outlet_c": 4.0, "top_c": 2.0, "bottom_c": 2.0,
         "layers": 16, "growth": 1.2, "wake_ratio": 0.2, "wake_length_c": 2.0,
         "wake_start_c": 0.0, "wake_width_c": 0.25, "wake_width_start_c": 0.25,
@@ -61,17 +61,13 @@ def test_render_lists_flow_sizing_elements_and_mesh():
         "- Surface points: 30 (nose clustering 1)",
         "- Trailing edge: closed · gap 0 × chord",
         "- Smooth outline: on",
-        "| Topology | structured quads (single airfoil) (`cgrid_blocks`) |",
-        "| Geometry layers | built as geometry (always on for C-grid modes) |",
+        "| Topology | C-grid + quad-dominant core (`quadrilateral`) |",
+        "| Layers | built as C-grid geometry (wall strips, tail fans, nose guides) |",
         "| Max cell size | 25 mm |",
         "| Min cell size | 0.02 mm |",
-        "| Curvature points | 24 |",
-        "| TE layer cutoff | 0 % of chord (layers wrap to the TE) |",
-        "| Core rows per block | 56 |",
-        "| First core row (× last layer) | 1.5 |",
-        "| Core aspect cap | 8 |",
+        "| Core start size (× last layer) | auto (0) |",
+        "| Fan sectors | 10 |",
         "| Channel cell size | off (0 mm) |",
-        "| Wall cells per surface | auto |",
         "| Wake refinement | off |",
         "| MSH version | 2.2 |",
         "| Inlet | 2 × chord (200 mm) |",
@@ -119,19 +115,26 @@ def test_preset_name(intensity, ratio, name):
     assert settings_doc.preset_name(intensity, ratio) == name
 
 
-def test_quad_with_geometry_layers_reports_effective_topology():
-    doc = render(params=base_params(topology="quad", layered_core=True,
-                                    cgrid_wake_columns=16))
-    assert "C-grid + quad-dominant core (`cgrid_quad`) — Geometry layers promotes `quad` to `cgrid_quad`" in doc
-    assert "| TE fan sectors | 16 |" in doc
-    off = render(params=base_params(topology="quad", layered_core=False))
-    assert "quad BL + quad core (`quad`)" in off
-    assert "| Geometry layers | off |" in off
+def test_old_topology_names_map_onto_cgrid_modes():
+    doc = render(params=base_params(topology="quad", cgrid_wake_columns=16))
+    assert "| Topology | C-grid + quad-dominant core (`quadrilateral`) |" in doc
+    assert "| Fan sectors | 16 |" in doc
+    tri = render(params=base_params(topology="cgrid"))
+    assert "C-grid + triangular core (`triangular`)" in tri
+    poly = render(params=base_params(topology="polyhedral", msh_version="4.2"),
+                  result={"msh": "BE122.msh"})
+    for expected in (
+        "| Topology | C-grid + polyhedral (4-8 sided polygon) core (`polyhedral`) |",
+        "| Core cells | convex polygons, 4-8 sides (triangles agglomerated) |",
+        "| MSH version | 4.2 |",
+        "Gmsh MSH 4.2 mesh — polygon/quad/triangle cells",
+    ):
+        assert expected in poly, expected
 
 
 def test_wake_rows_and_relative_element_placement():
     wake = render(params=base_params(topology="cgrid", wake=True, channel_size_mm=0.5,
-                                     channel_length_c=1.5, wall_cells=(40,)))
+                                     channel_length_c=1.5))
     for expected in (
         "| Wake refinement | on (experimental) |",
         "| Wake length (× main chord) | 2 |",
@@ -142,9 +145,8 @@ def test_wake_rows_and_relative_element_placement():
         "| Wake direction shift (°) | 0 |",
         "| Channel cell size | 0.5 mm |",
         "| Channel reach (× main chord) | 1.5 |",
-        "| Wall cells per surface | 40 per surface |",
-        "C-grid + triangular core (`cgrid`)",
-        "| TE fan sectors | 10 |",
+        "C-grid + triangular core (`triangular`)",
+        "| Fan sectors | 10 |",
     ):
         assert expected in wake, expected
     flap = placement.ElementSpec(path="C:/data/flap.dat", chord_mm=70.0, aoa_deg=-5.0,
@@ -194,3 +196,20 @@ def test_sweep_context_with_case_value():
         "- Stack AoA (rotates the whole stack): 2°",
     ):
         assert expected in doc, expected
+
+
+def test_polyhedral_result_rows_report_polygons():
+    doc = render(params=base_params(topology="polyhedral", msh_version="4.2", **_noop()),
+                 result={"cells": 1200, "quads": 900, "triangles": 0, "polygons": 300,
+                         "nodes": 2600, "min_sj": 0.402, "min_poly_sj": 0.61,
+                         "poly_min_angle_deg": 45.2, "poly_sides_min": 4,
+                         "poly_sides_max": 7, "inverted": 0, "gates": []})
+    for expected in ("| Cells | 1,200 (quads 900 + triangles 0 + polygons 300) |",
+                     "| Minimum polygon scaled Jacobian | 0.61 |",
+                     "| Smallest polygon angle | 45.2° |",
+                     "| Polygon sides | 4 to 7 |"):
+        assert expected in doc, expected
+
+
+def _noop():
+    return {}

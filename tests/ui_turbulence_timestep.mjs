@@ -145,7 +145,7 @@ try {
       && !/\"job\"/.test(badText), `HTTP ${bad.status} ${badText.slice(0, 120)}`);
 
   // Generate a mesh with the rear-wing values: the journal must carry 4 / 15.
-  await page.selectOption("#topology", "cgrid_blocks");
+  await page.selectOption("#topology", "quadrilateral");
   await page.fill('.el[data-i="0"] input[data-k="n_per_surface"]', "40");
   await page.fill("#layers", "4");
   await page.waitForTimeout(400);
@@ -197,7 +197,7 @@ try {
     settingsText.includes("# Airmesh settings — ") &&
     settingsText.includes("| Wing position preset | Rear wing — wake air — 4 % / 15 |") &&
     settingsText.includes("| Inlet/outlet turbulence intensity | 4 % |") &&
-    settingsText.includes("| Topology | structured quads (single airfoil) (`cgrid_blocks`) |") &&
+    settingsText.includes("| Topology | C-grid + quad-dominant core (`quadrilateral`) |") &&
     settingsText.includes("- Smooth outline: on") &&
     settingsText.includes("## Fluent journal") &&
     settingsText.includes("## Time-step reference") &&

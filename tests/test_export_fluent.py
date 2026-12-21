@@ -28,8 +28,8 @@ def test_ui_offers_one_run_path_per_job_kind() -> None:
 
 def test_a_normal_build_does_not_write_a_fluent_copy(tmp_path):
     out = tmp_path / "plain.msh"
-    p = mesher.MeshParams(topology="cgrid_blocks", dy1_mm=0.01, layers=8, growth=1.2,
-                          cgrid_wake_columns=6, cgrid_block_rows=12)
+    p = mesher.MeshParams(topology="quadrilateral", dy1_mm=0.01, layers=8, growth=1.2,
+                          cgrid_wake_columns=6)
     result = mesher.build_and_write([sharp_section()], p, out)
     assert result.metrics["inverted"] == 0
     assert out.is_file()
@@ -42,8 +42,8 @@ def job(tmp_path, monkeypatch):
     out = tmp_path / "out"
     out.mkdir()
     msh = out / "wing.msh"
-    p = mesher.MeshParams(topology="cgrid_blocks", dy1_mm=0.01, layers=8, growth=1.2,
-                          cgrid_wake_columns=6, cgrid_block_rows=12)
+    p = mesher.MeshParams(topology="quadrilateral", dy1_mm=0.01, layers=8, growth=1.2,
+                          cgrid_wake_columns=6)
     mesher.build_and_write([sharp_section()], p, msh)
     done = runner.Job(id="fluentdone", kind="mesh", status="done")
     done.outdir, done.base = out, "wing"
@@ -94,13 +94,20 @@ def test_foreign_origin_is_refused(job):
     assert r.status_code == 403
 
 
-def test_layered_core_flag_reaches_the_mesh_params(monkeypatch):
-    """quad/tri build their layers as geometry unless the caller turns it off."""
-    from airmesh import runner
-
+def test_payload_topology_alias_and_msh_version_defaults():
     payload = {"mesh": {"topology": "quad"}, "sizing": {"growth": 1.2, "layers": 16}}
-    assert runner.mesh_params(payload, .0077).layered_core is True
-    payload["mesh"]["layered_core"] = False
-    assert runner.mesh_params(payload, .0077).layered_core is False
-    payload["mesh"]["layered_core"] = True
-    assert runner.mesh_params(payload, .0077).layered_core is True
+    p = runner.mesh_params(payload, .0077)
+    assert (p.topology, p.msh_version) == ("quadrilateral", "2.2")
+    assert runner.mesh_params({"mesh": {}, "sizing": {}}, .01).topology == "quadrilateral"
+    poly = {"mesh": {"topology": "polyhedral"}, "sizing": {"growth": 1.2, "layers": 16}}
+    p = runner.mesh_params(poly, .0077)
+    assert (p.topology, p.msh_version) == ("polyhedral", "4.2")
+    p.validate()
+    bad = runner.mesh_params({**poly, "mesh": {**poly["mesh"], "msh_version": "4.1"}}, .0077)
+    with pytest.raises(ValueError, match="allowlisted"):
+        bad.validate()
+    wrong = runner.mesh_params({**poly, "mesh": {**poly["mesh"], "msh_version": "2.2"}}, .0077)
+    with pytest.raises(ValueError, match="polyhedral writes MSH 4.2"):
+        wrong.validate()
+    with pytest.raises(ValueError, match="removed in 5.0"):
+        runner.mesh_params({"mesh": {"topology": "cgrid_blocks"}}, .01)

@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from airmesh import cgrid_blocks, fluent_journal, output, runner, sizing
+from airmesh import fluent_journal, output, runner, sizing
 
 
 def test_stack_plan_keeps_artifacts_together(tmp_path):
@@ -14,13 +14,6 @@ def test_stack_plan_keeps_artifacts_together(tmp_path):
     assert plan.fluent_msh.parent == plan.journal.parent == plan.msh.parent
     assert plan.journal.name == "Main_+_Flap.jou"
     assert plan.want_fluent
-
-
-def test_graded_side_preserves_seam_interval_and_endpoint():
-    start, end = np.array([1., 2.]), np.array([4., 6.])
-    points = cgrid_blocks._graded(start, end, 8, first_gap=0.73)
-    assert np.linalg.norm(points[1] - start) == pytest.approx(0.73)
-    assert points[-1] == pytest.approx(end)
 
 
 def test_stack_plan_rejects_redirected_stack_folder(tmp_path):
@@ -104,7 +97,7 @@ def test_single_run_delivers_registered_fluent_mesh_and_journal(tmp_path):
         "- Position: absolute — offset x 0 × main chord, offset y 0 × main chord",
         "- Surface points: 35 (nose clustering 1)", "- Trailing edge: closed · gap 0 × chord",
         "- Smooth outline: off",   # payload omits the spline switch -> import points
-        "C-grid + triangular core (`cgrid`)", "| Max cell size | 25 mm |",
+        "C-grid + triangular core (`triangular`)", "| Max cell size | 25 mm |",
         "| Inlet | 2 × chord (200 mm) |", "| Outlet | 4 × chord (400 mm) |",
         "- Top zone: symmetry", "- Bottom zone: moving wall, 27.3 m/s in +x",
         "| Velocity inlet | 27.3 m/s normal to the left inlet (+X), turbulence 4 % / ratio 15 |",

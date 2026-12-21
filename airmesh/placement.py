@@ -9,12 +9,13 @@ Two positioning modes, selected per element:
     The element's pivot is placed at ``(dx_c, dy_c) * main_chord`` from the main
     element's pivot, and its ``aoa_deg`` is measured from the global x axis.
 
-``relative``
+``relative`` (the payload/UI default for every element after the first)
     The element hangs off the element before it in the list: ``dx_c, dy_c`` are
     gaps measured along that element's chord and normal, anchored either
     leading-edge-to-leading-edge (``anchor="front"``) or tail-to-leading-edge
-    (``anchor="tail"``). ``aoa_deg`` is added to the previous element's angle, so
-    every incidence change carries through the rest of the stack.
+    (``anchor="tail"``, the default: spacing measured TE -> LE). ``aoa_deg`` is
+    added to the previous element's angle, so every incidence change carries
+    through the rest of the stack.
 
 A global stack AoA is applied last, about the main element's pivot.
 """

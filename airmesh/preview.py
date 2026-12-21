@@ -47,6 +47,22 @@ def _read(msh_path: str | Path):
         for c in pos_conns:
             if (c < 0).any():
                 raise ValueError("mesh connectivity references unknown nodes")
+        # Gmsh 5.0 MSH 4.2 polygon cells: type 34 blocks carry no per-cell node
+        # count in getElements, so read each 2D surface with getPolygons.
+        for _dim, tag in gmsh.model.getEntities(2):
+            _ptags, pnodes, pcounts = gmsh.model.mesh.getPolygons(tag)
+            counts = np.asarray(pcounts, dtype=np.int64)
+            if not len(counts):
+                continue
+            nodes = np.asarray(pnodes, dtype=np.int64)
+            cells = []
+            for chunk in np.split(nodes, np.cumsum(counts)[:-1]):
+                c = lookup[chunk]
+                if (c < 0).any():
+                    raise ValueError("mesh connectivity references unknown nodes")
+                cells.append(c)
+            pos_conns.append(cells)
+            kinds.append(np.full(len(cells), 34))
         index = {int(t): i for i, t in enumerate(ntags)}
 
         walls = []
@@ -82,6 +98,22 @@ def _edges(conn: np.ndarray, kind: int, xyz: np.ndarray) -> np.ndarray:
     return np.stack([p[:, [0, 1]], p[:, [1, 2]], p[:, [2, 0]]], axis=1)
 
 
+def _polygon_edges(conn: np.ndarray, xyz: np.ndarray) -> np.ndarray:
+    """Consecutive boundary edges around one polygon cell, closing the loop."""
+    p = xyz[conn]
+    return np.stack([p, np.roll(p, -1, axis=0)], axis=1)
+
+
+def _centroids(conns, kinds, xyz: np.ndarray) -> np.ndarray:
+    parts = []
+    for conn, kind in zip(conns, kinds):
+        if int(kind[0]) == 34:
+            parts.append(np.array([xyz[c].mean(axis=0) for c in conn]))
+        else:
+            parts.append(xyz[conn].mean(axis=1))
+    return np.vstack(parts) if parts else xyz[:1]
+
+
 def _style(ax, title: str = "") -> None:
     fig = ax.figure
     fig.patch.set_facecolor(BG)
@@ -109,6 +141,15 @@ def _draw_window(ax, conns, kinds, xyz, wall_edges, *, x_station, wall_y, half, 
     segs = []
     for conn, kind in zip(conns, kinds):
         k = int(kind[0])
+        if k == 34:
+            for cell in conn:
+                cell_xyz = xyz[cell]
+                lo = cell_xyz.min(axis=0)
+                hi = cell_xyz.max(axis=0)
+                if ((lo[0] < x1) & (hi[0] > x0)
+                        & (lo[1] < y1) & (hi[1] > y0)):
+                    segs.append(_polygon_edges(cell, xyz))
+            continue
         p = xyz[conn]
         lo = p.min(axis=1)
         hi = p.max(axis=1)
@@ -183,7 +224,7 @@ def crop_png(msh_path: str | Path, out_png: str | Path, *, station: float = 0.25
 
     # Which side of the wall has fluid? Count cell centroids (quads AND triangles —
     # a tri-core mesh has no quads outside the layers) inside each candidate frame.
-    cen = (np.vstack([xyz[c].mean(axis=1) for c in conns]) if conns else xyz[:1])
+    cen = _centroids(conns, kinds, xyz) if conns else xyz[:1]
     near = cen[(np.abs(cen[:, 0] - x_station) < wide) & (np.abs(cen[:, 1] - wall_y) < wide)]
     up = int(((near[:, 1] - wall_y) > 0).sum())
     down = int(((near[:, 1] - wall_y) < 0).sum())
@@ -210,9 +251,18 @@ def overview_png(msh_path: str | Path, out_png: str | Path, *,
     conns, kinds, xyz, walls, wall_edges = _read(msh_path)
     fig, ax = plt.subplots(figsize=(size_px[0] / 100, size_px[1] / 100), dpi=100)
     step = max(1, int(sum(len(c) for c in conns) / 60000))
+    poly_segs = []
     for conn, kind in zip(conns, kinds):
-        e = _edges(conn[::step], int(kind[0]), xyz)
+        k = int(kind[0])
+        if k == 34:
+            for cell in conn[::step]:
+                poly_segs.append(_polygon_edges(cell, xyz))
+            continue
+        e = _edges(conn[::step], k, xyz)
         ax.add_collection(LineCollection(e.reshape(-1, 2, 2), colors=CORE,
+                                         linewidths=0.3, alpha=0.55))
+    if poly_segs:
+        ax.add_collection(LineCollection(np.concatenate(poly_segs), colors=CORE,
                                          linewidths=0.3, alpha=0.55))
     if len(wall_edges):
         ax.add_collection(LineCollection(wall_edges, colors=WALL, linewidths=1.1))

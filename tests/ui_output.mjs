@@ -37,7 +37,7 @@ check("fresh UI defaults to the dedicated project output folder",
 const page2 = await context.newPage();
 await page2.addInitScript((value) => {
   localStorage.setItem("airmesh.settings.v6", JSON.stringify({
-    outDir: value, wake: "off", topology: "quad",
+    outDir: value, wake: "off", topology: "quadrilateral",
   }));
 }, legacy);
 await page2.goto(BASE, { waitUntil: "networkidle" });

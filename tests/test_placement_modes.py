@@ -103,14 +103,21 @@ def test_payload_fields_reach_the_specs():
     assert (specs[1].mode, specs[1].anchor) == ("relative", "tail")
 
 
-def test_structured_topology_relaxes_the_nose_clustering_only():
-    def cluster(topology):
-        payload = {"elements": [{"path": "a.dat", "chord_mm": 100}],
-                   "mesh": {"topology": topology}}
-        return runner.build_elements(payload)[0].nose_cluster
-
-    # 0.81 mm minimum station at the cusp; 0.6 left 0.49 mm against a 0.22 mm first
-    # core row and produced 300-600:1 slivers at both edges.
-    assert cluster("cgrid_blocks") == pytest.approx(0.3)
-    for other in ("quad", "tri", "cgrid", "cgrid_quad"):
-        assert cluster(other) == pytest.approx(1.0)
+def test_payload_defaults_to_te_le_spacing_after_the_first_element(tmp_path):
+    a = tmp_path / "a.dat"
+    b = tmp_path / "b.dat"
+    loop_a = [(5 * i, 6 * (i / 10) * (1 - i / 10)) for i in range(11)] + \
+             [(5 * i, -6 * (i / 10) * (1 - i / 10)) for i in range(9, 0, -1)]
+    loop_b = [(4 * i, 3 * (i / 10) * (1 - i / 10)) for i in range(11)] + \
+             [(4 * i, -3 * (i / 10) * (1 - i / 10)) for i in range(9, 0, -1)]
+    a.write_text("\n".join(f"{x:g} {y:.6g}" for x, y in loop_a) + "\n", encoding="utf-8")
+    b.write_text("\n".join(f"{x:g} {y:.6g}" for x, y in loop_b) + "\n", encoding="utf-8")
+    payload = {"elements": [{"path": str(a), "chord_mm": 100},
+                            {"path": str(b), "chord_mm": 40}]}
+    specs = runner.build_elements(payload)
+    assert specs[0].nose_cluster == pytest.approx(1.0)
+    assert (specs[1].mode, specs[1].anchor) == ("relative", "tail")
+    assert (specs[0].mode, specs[0].anchor) == ("absolute", "front")
+    # omitted dx/dy for the flap puts its leading edge on the main trailing edge
+    pts = placement.place(specs)
+    assert np.allclose(lead(pts[1]), [100.0, 0.0], atol=1e-6)

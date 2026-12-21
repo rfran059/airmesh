@@ -5,7 +5,7 @@ import dataclasses
 
 import numpy as np
 
-from . import quality
+from . import polycore, quality
 
 
 def _cross(a, b):
@@ -263,7 +263,7 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core)
         best, best_score = None, (-np.inf, -np.inf)
         if p.cgrid_core_algo:
             algorithms = (int(p.cgrid_core_algo),)
-        elif p.topology == 'cgrid_quad':
+        elif p.topology == 'quadrilateral':
             algorithms = (8, 6)          # 8 measured best: 99.99 % quads, core sj 0.64
         else:
             algorithms = (6, 5)
@@ -271,7 +271,7 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core)
             gmsh.option.setNumber('Mesh.Algorithm', algorithm)
             gmsh.model.mesh.generate(2)
             gmsh.model.mesh.optimize('Laplace2D', niter=8)
-            if p.topology == 'cgrid_quad':
+            if p.topology == 'quadrilateral':
                 gmsh.option.setNumber('Mesh.RecombinationAlgorithm', 3)   # blossom, full-quad
                 gmsh.model.mesh.recombine()
             core = _join_core(gmsh, surf, xy, tags, curves, outer_groups, guides)
@@ -284,7 +284,18 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core)
             if sicn >= quality.SICN_GATE and sj >= quality.SJ_FLOOR:
                 break
             gmsh.model.mesh.clear()
-        return best
+        if best is None:
+            raise RuntimeError('C-grid core generated no cells')
+        points, quads, tris, boundary = best
+        polys = []
+        if p.topology == 'polyhedral' and len(tris):
+            # 4-8 sided convex polygons: the triangular core is agglomerated without
+            # touching any boundary edge, so the interface with the quad layers stays
+            # conforming and no nodes are added.
+            polys, leftover = polycore.polygonize(points, tris)
+            tris = (np.asarray(leftover, dtype=int).reshape(-1, 3)
+                    if len(leftover) else np.zeros((0, 3), dtype=int))
+        return points, quads, tris, polys, boundary
     finally:
         gmsh.finalize()
 
@@ -362,7 +373,7 @@ def build_grid(contours, p, rect_domain, configure_core=None):
         wall, outward, downstream, chord = _wall_frame(contour)
         _check_interface(wall[:-1], chord)
         nose_col = None
-        if bands and p.topology == 'cgrid_quad':
+        if bands and p.topology == 'quadrilateral':
             le = wall[len(wall) // 2].copy()
             initial = len(wall)
             wall, outward = _gap_stations(wall, outward, bands, pe, pe.channel_size_mm, chord)
@@ -413,19 +424,23 @@ def build_grid(contours, p, rect_domain, configure_core=None):
     if not np.isfinite(xy).all() or np.any(xy <= box[:2]) or np.any(xy >= box[2:]):
         raise ValueError('C-grid layer/fan patch touches the far field; increase domain clearance or reduce layer depth')
     _check_separation([xy[interface] for interface in interfaces])
-    xy, core_quads, tris, boundary = _core_mesh(xy, interfaces, noses, wake, box, p,
-                                                rect_domain, configure)
+    xy, core_quads, tris, polys, boundary = _core_mesh(xy, interfaces, noses, wake, box, p,
+                                                       rect_domain, configure)
     boundary.update(wall_zones)
     quads = np.vstack((*quad_blocks, core_quads))
-    _check_connectivity(quads, tris, boundary)
-    return xy, quads, tris, boundary, {
+    _check_connectivity(quads, tris, boundary, polys)
+    metrics = {
         'cgrid_wake_quads': wake_quads, 'cgrid_core_quads': len(core_quads),
+        'cgrid_core_polys': len(polys),
         'cgrid_gap_stations_added': added,
         'cgrid_cap_sj': min(cap_scores), 'cgrid_layer_sj': min(layer_scores),
         'cgrid_core_sj': float(quality.quad_sj(xy, core_quads).min()) if len(core_quads) else None,
         'cgrid_guides': len(noses) + len(wake), 'cgrid_wake_guides': len(wake),
         'cgrid_nose_guides': len(noses),
     }
+    if polys:
+        metrics.update(quality.polygon_summary(xy, polys))
+    return xy, quads, tris, polys, boundary, metrics
 
 
 def core_sicn(xy, tris):
@@ -438,8 +453,20 @@ def _cell_edges(*groups):
                       for cells in groups])
 
 
-def _check_connectivity(quads, tris, boundary):
+def _polygon_edges(polys):
+    if not len(polys):
+        return np.zeros((0, 2), dtype=int)
+    return np.vstack([np.stack((np.asarray(poly, dtype=int),
+                                np.roll(np.asarray(poly, dtype=int), -1)), axis=-1)
+                      for poly in polys])
+
+
+def _check_connectivity(quads, tris, boundary, polys=()):
     edges = _cell_edges(quads, tris)
+    if len(polys):
+        # _polygon_edges already returns (M, 2) edge pairs; do not run it through
+        # _cell_edges, which would turn each pair into both directed edges.
+        edges = np.vstack((edges, _polygon_edges(polys)))
     unique, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
     declared = np.sort(np.array([edge for group in boundary.values() for edge in group]), axis=1)
     declared = declared[np.lexsort((declared[:, 1], declared[:, 0]))]

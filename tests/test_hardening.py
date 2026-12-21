@@ -56,7 +56,7 @@ def _patch_pipeline(monkeypatch, metrics, *, ran=None, on_run=None):
     monkeypatch.setattr(runner, "build_elements", lambda payload: [spec])
     monkeypatch.setattr(runner, "resolve_sizing", lambda payload, specs: (size, [size]))
     monkeypatch.setattr(runner, "mesh_params", lambda *a, **k: mesher.MeshParams(
-        topology="quad", dy1_mm=0.01, layers=8, growth=1.2, layered_core=False))
+        topology="triangular", dy1_mm=0.01, layers=8, growth=1.2))
     monkeypatch.setattr(runner.placement, "place", lambda specs, **k: points)
     def fake_emit(path, **k):
         path = Path(path)

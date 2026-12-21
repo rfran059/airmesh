@@ -12,16 +12,14 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from . import fluent_journal, sizing
+from . import fluent_journal, sizing, topology
 
 TOPOLOGY_LABELS = {
-    "quad": "quad BL + quad core",
-    "tri": "tri core + quad BL",
-    "cgrid": "C-grid + triangular core",
-    "cgrid_quad": "C-grid + quad-dominant core",
-    "cgrid_blocks": "structured quads (single airfoil)",
+    "triangular": "C-grid + triangular core",
+    "quadrilateral": "C-grid + quad-dominant core",
+    "polyhedral": "C-grid + polyhedral (4-8 sided polygon) core",
 }
-CGRID_TOPOLOGIES = ("cgrid", "cgrid_quad")
+CGRID_TOPOLOGIES = ("triangular", "quadrilateral", "polyhedral")
 BOUNDARY_LABELS = {
     "free_air": "free air — symmetry top and bottom",
     "ground_effect": "ground effect — moving wall bottom, symmetry top",
@@ -167,7 +165,7 @@ def render(
 
     lines.append(f"# Airmesh settings — {base}")
     lines.append("")
-    lines.append(f"Generated {stamp} by Airmesh (2D multi-element mesher · Gmsh 4.15 → Fluent MSH 2.2).")
+    lines.append(f"Generated {stamp} by Airmesh (2D multi-element mesher · Gmsh 5.0 → Fluent MSH 2.2).")
     folder = f"{stack_name}/sweeps/{sweep['sweep_name']}" if sweep and sweep.get("sweep_name") else stack_name
     lines.append(f"Bundle folder: `{folder}/` inside the chosen output folder.")
     lines.append("")
@@ -175,8 +173,10 @@ def render(
     # ---- files ---------------------------------------------------------
     files_rows = []
     if result:
+        msh_role = ("Gmsh MSH 4.2 mesh — polygon/quad/triangle cells"
+                    if params.get("msh_version") == "4.2" else "Gmsh MSH 2.2 mesh")
         for key, role in (
-            ("msh", "Gmsh MSH 2.2 mesh"),
+            ("msh", msh_role),
             ("fluent_msh", "Fluent MSH 2.2 mesh — zone types follow the top/bottom boundary preset"),
             ("fluent_journal", "Fluent 2026 R1 journal — loads, configures, initializes, iterates 300, saves the solution"),
         ):
@@ -278,46 +278,29 @@ def render(
         lines.append("")
 
     # ---- mesh ----------------------------------------------------------
-    raw = str(params.get("topology", "quad"))
-    layered = bool(params.get("layered_core"))
-    effective = raw
-    if layered and raw in ("quad", "tri"):
-        effective = "cgrid_quad" if raw == "quad" else "cgrid"
-    if effective != raw:
-        topo = (f"{TOPOLOGY_LABELS.get(effective, effective)} (`{effective}`) — "
-                f"Geometry layers promotes `{raw}` to `{effective}`")
-    else:
-        topo = f"{TOPOLOGY_LABELS.get(effective, effective)} (`{effective}`)"
-    mesh_rows = [("Topology", topo)]
-    if raw in ("quad", "tri"):
-        mesh_rows.append(("Geometry layers", "on" if layered else "off"))
-    else:
-        mesh_rows.append(("Geometry layers", "built as geometry (always on for C-grid modes)"))
+    raw = str(params.get("topology", "quadrilateral"))
+    try:
+        raw = topology.canonical(raw)
+    except ValueError:
+        pass
+    mesh_rows = [("Topology", f"{TOPOLOGY_LABELS.get(raw, raw)} (`{raw}`)")]
     mesh_rows.extend([
+        ("Layers", "built as C-grid geometry (wall strips, tail fans, nose guides)"),
         ("Max cell size", f"{_n(params.get('max_size_mm'))} mm"),
         ("Min cell size", f"{_n(params.get('min_size_mm'))} mm"),
-        ("Curvature points", params.get("curvature_points")),
-        ("TE layer cutoff", f"{_n(params.get('bl_te_trim_c', 0.0) * 100, 4)} % of chord"
-                            + (" (layers wrap to the TE)" if float(params.get("bl_te_trim_c", 0.0)) == 0 else "")),
+        ("Core start size (× last layer)", "auto (0)" if not float(params.get("core_far_mult") or 0)
+         else _n(params.get("core_far_mult"), 4)),
+        ("Fan sectors", params.get("cgrid_wake_columns")),
     ])
-    if effective in CGRID_TOPOLOGIES:
-        mesh_rows.append(("TE fan sectors", params.get("cgrid_wake_columns")))
-    if raw == "cgrid_blocks":
-        mesh_rows.append(("Core rows per block", params.get("cgrid_block_rows")))
-        mesh_rows.append(("First core row (× last layer)", _n(params.get("cgrid_core_first_mult"), 4)))
+    if raw == "polyhedral":
+        mesh_rows.append(("Core cells", "convex polygons, 4-8 sides (triangles agglomerated)"))
     aspect = float(params.get("aspect_cap") or 0.0)
-    if raw == "cgrid_blocks" or aspect > 0:
-        mesh_rows.append(("Core aspect cap", "off" if aspect <= 0 else _n(aspect, 4)))
+    if aspect > 0:
+        mesh_rows.append(("Core aspect cap", _n(aspect, 4)))
     channel = float(params.get("channel_size_mm") or 0.0)
     mesh_rows.append(("Channel cell size", "off (0 mm)" if channel <= 0 else f"{_n(channel)} mm"))
     if channel > 0:
         mesh_rows.append(("Channel reach (× main chord)", _n(params.get("channel_length_c"), 4)))
-    wall_cells = params.get("wall_cells")
-    if wall_cells:
-        joined = ", ".join(str(int(c)) for c in wall_cells)
-        mesh_rows.append(("Wall cells per surface", joined if len(wall_cells) > 1 else f"{joined} per surface"))
-    else:
-        mesh_rows.append(("Wall cells per surface", "auto"))
     if params.get("wake"):
         max_size = float(params.get("max_size_mm") or 0.0)
         wake_ratio = float(params.get("wake_ratio") or 0.0)
@@ -431,12 +414,22 @@ def render(
         gate_text = "pass" if chop and not failed else "check" + (f" (failed: {', '.join(failed)})" if failed else "")
         result_rows = []
         if result.get("cells") is not None:
-            result_rows.append(("Cells", f"{int(result['cells']):,} "
-                                f"(quads {int(result.get('quads') or 0):,} + triangles {int(result.get('triangles') or 0):,})"))
+            parts = [f"quads {int(result.get('quads') or 0):,}",
+                     f"triangles {int(result.get('triangles') or 0):,}"]
+            if result.get("polygons"):
+                parts.append(f"polygons {int(result['polygons']):,}")
+            result_rows.append(("Cells", f"{int(result['cells']):,} ({' + '.join(parts)})"))
         if result.get("nodes") is not None:
             result_rows.append(("Nodes", f"{int(result['nodes']):,}"))
         if result.get("min_sj") is not None:
             result_rows.append(("Minimum scaled Jacobian", _n(result["min_sj"], 4)))
+        if result.get("min_poly_sj") is not None:
+            result_rows.append(("Minimum polygon scaled Jacobian", _n(result["min_poly_sj"], 4)))
+        if result.get("poly_min_angle_deg") is not None:
+            result_rows.append(("Smallest polygon angle", f"{_n(result['poly_min_angle_deg'], 4)}°"))
+        if result.get("poly_sides_min") is not None:
+            result_rows.append(("Polygon sides",
+                                f"{result.get('poly_sides_min')} to {result.get('poly_sides_max')}"))
         if result.get("inverted") is not None:
             result_rows.append(("Inverted cells", result["inverted"]))
         result_rows.append(("Quality gates", gate_text))

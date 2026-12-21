@@ -379,19 +379,17 @@ def test_open_blunt_te_close_keeps_a_sharp_cusp_at_dense_spacing(tmp_path):
 @pytest.mark.skipif(not BE183_055_FIXTURE.is_file(),
                     reason="Be 183-055 Benzing fixture not available")
 def test_be183_055_stock_18_builds_every_cgrid_topology():
-    """Stock 18 Surface pts, Smooth outline on: the default quad + Geometry
-    layers (promoted to cgrid_quad), plain cgrid, cgrid_quad and cgrid_blocks
-    must all build instead of failing the sharp trailing-edge check."""
+    """Stock 18 Surface pts, Smooth outline on: all three C-grid topologies
+    must build instead of failing the sharp trailing-edge check."""
     spec = placement.ElementSpec(
         path=str(BE183_055_FIXTURE), chord_mm=100.0, spline=True,
         spline_density=1, n_per_surface=18, nose_cluster=1.0)
     pts = placement.place([spec])
     s = sizing.solve(sizing.Flow(U=15.0, chord_mm=100.0), y_plus=2.0,
                      layers=4, growth=1.2)
-    for topology, layered in (("quad", True), ("cgrid", False),
-                              ("cgrid_quad", False), ("cgrid_blocks", False)):
+    for topology in ("triangular", "quadrilateral", "polyhedral"):
         params = mesher.MeshParams(
-            topology=topology, layered_core=layered, dy1_mm=s.dy1_mm,
+            topology=topology, dy1_mm=s.dy1_mm,
             layers=4, growth=1.2, max_size_mm=25.0, min_size_mm=0.05)
         result = mesher.build(pts, params)
         assert result.metrics["inverted"] == 0, topology
@@ -469,10 +467,9 @@ def test_be122_single_element_structured_builds_with_spline(tmp_path):
     assert len(elements[0]) >= 150
     assert not _self_intersects(elements[0])
 
-    params = mesher.MeshParams(topology="cgrid_blocks", dy1_mm=0.009617,
+    params = mesher.MeshParams(topology="quadrilateral", dy1_mm=0.009617,
                                layers=16, cgrid_wake_columns=16,
-                               cgrid_block_rows=56, inlet_c=2, outlet_c=4,
-                               top_c=2, bottom_c=2)
+                               inlet_c=2, outlet_c=4, top_c=2, bottom_c=2)
     path = tmp_path / "be122_spline.msh"
     result = mesher.build_and_write(elements, params, path)
     assert path.exists() and path.stat().st_size > 1000
@@ -491,7 +488,7 @@ def test_be122_dense_spline_does_not_fold_20_inflation_layers(surface, density):
     contour = placement.place([placement.ElementSpec(
         str(FIXTURE), chord_mm=100.0, n_per_surface=surface,
         spline=True, spline_density=density)])[0]
-    p = mesher.MeshParams(topology="cgrid_quad", dy1_mm=0.014357271075025874,
+    p = mesher.MeshParams(topology="quadrilateral", dy1_mm=0.014357271075025874,
                           layers=20, growth=1.1, cgrid_wake_columns=20)
     wall, outward, downstream, _ = cgrid._wall_frame(contour)
     xy, quads, *_ = cgrid._structured(wall, outward, downstream, p)

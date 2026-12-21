@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from . import gmsh_open, io_airfoil as io
 from . import export_fluent as _export_fluent
 from . import output as _output
-from . import runner, sizing, sizefield, wake
+from . import runner, sizing, wake
 from . import fluent_journal
 from .processes import headless_kwargs
 from .topology import MAX_ELEMENTS
@@ -1079,57 +1079,10 @@ def _sizemap_locked(payload: dict[str, Any], _reservation,
     except (ValueError, FileNotFoundError, KeyError, TypeError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
-    try:
-        m = _cfg_block(payload, "mesh")
-        _sz = _cfg_block(payload, "sizing")
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    if m.get("topology") in ("cgrid", "cgrid_quad", "cgrid_blocks"):
-        raise HTTPException(400, "C-grid uses explicit layer and wake blocks; generate the mesh to inspect them")
-    _tmpdir = Path(tempfile.mkdtemp(prefix="sizemap_"))
-    out = _tmpdir / "sizemap.png"
-    try:
-        wk = wake.parse_wake(m, default_ratio=0.25)
-        sizefield.render(
-            out, elements,
-            max_size_mm=float(m.get("max_size_mm", 30.0)),
-            dy1_mm=float(s.dy1_mm),
-            layers=int(_sz.get("layers", 16)),
-            growth=float(_sz.get("growth", 1.2)),
-            core_far_mult=float(m.get("core_far_mult", 0.0)),
-            channel_size_mm=float(m.get("channel_size_mm", 0.0)),
-            channel_length_c=float(m.get("channel_length_c", 1.0)),
-            wake=wk["wake"],
-            wake_width_c=wk["width_c"],
-            wake_start_c=wk["start_c"],
-            wake_width_start_c=wk["width_start_c"],
-            wake_width_end_c=wk["width_end_c"],
-            wake_length_c=wk["length_c"],
-            wake_ratio=wk["ratio"],
-            wake_shift_deg=wk["shift_deg"],
-            inlet_c=float(m.get("inlet_c", 2.0)), outlet_c=float(m.get("outlet_c", 4.0)),
-            top_c=float(m.get("top_c", 2.0)), bottom_c=float(m.get("bottom_c", 2.0)),
-        )
-    except (ValueError, TypeError, ZeroDivisionError, KeyError) as exc:
-        # a growth of exactly 1 or a malformed mesh block is user input, not a server fault
-        import shutil as _shutil
-        _shutil.rmtree(_tmpdir, ignore_errors=True)
-        raise HTTPException(400, f"size map: {exc}") from exc
-    except BaseException:
-        # Any other render failure (incl. partial output): the temp
-        # directory is ours from mkdtemp onward (r48, judge B).
-        import shutil as _shutil
-        _shutil.rmtree(_tmpdir, ignore_errors=True)
-        raise
-    try:
-        return _OwnedDirResponse(out, owned_dir=_tmpdir,
-                                 reservation=_reservation,
-                                 disposals=_disposals)
-    except BaseException:
-        import shutil as _shutil
-        _shutil.rmtree(_tmpdir, ignore_errors=True)
-        raise
-
+    # Every topology builds the C-grid layers as geometry now (5.0): the old
+    # gmsh BoundaryLayer-field size preview has nothing left to show.
+    raise HTTPException(400, "every topology builds its layers as C-grid geometry; "
+                             "generate the mesh to inspect them")
 
 @app.post("/api/upload-outline")
 async def upload_outline(file: UploadFile = File(...)) -> dict:

@@ -2661,15 +2661,8 @@ def _cfg_block(payload: dict, key: str, *, required: bool = False) -> dict:
 
 def build_elements(payload: dict) -> list[placement.ElementSpec]:
     specs = []
-    # The structured core builds one column per wall station, so its leading-edge fan
-    # needs finite station spacing; every other topology keeps the full cosine clustering.
-    blocked = _cfg_block(payload, "mesh").get("topology") == "cgrid_blocks"
-    # 0.6 left ~0.5 mm stations at the cusp against a 0.22 mm first core row, i.e.
-    # 300-600:1 slivers at the leading and trailing edges. 0.3 measured
-    # 12:1 at the tail and 16:1 at the nose with the same core Jacobian.
-    default_cluster = 0.3 if blocked else 1.0
     single = len(payload["elements"]) == 1
-    for e in payload["elements"]:
+    for index, e in enumerate(payload["elements"]):
         spline, spline_density = _spline_request(e)
         if single:
             # One airfoil: the spline's own leading-edge refinement fills the
@@ -2683,11 +2676,14 @@ def build_elements(payload: dict) -> list[placement.ElementSpec]:
             aoa_deg=float(e.get("aoa_deg", 0.0)),
             dx_c=float(e.get("dx_c", 0.0)),
             dy_c=float(e.get("dy_c", 0.0)),
-            mode=str(e.get("mode", "absolute")),
-            anchor=str(e.get("anchor", "front")),
+            # Default element spacing is tail -> front: each new element sits
+            # relative to the previous one, its leading edge measured from the
+            # previous trailing edge. Element 1 is always placed absolute.
+            mode=("absolute" if index == 0 else str(e.get("mode", "relative"))),
+            anchor=("front" if index == 0 else str(e.get("anchor", "tail"))),
             pivot_frac=float(e.get("pivot_frac", 0.25)),
             n_per_surface=int(e.get("n_per_surface", 80)),
-            nose_cluster=float(e.get("nose_cluster", default_cluster)),
+            nose_cluster=float(e.get("nose_cluster", 1.0)),
             close_te=_as_bool(e.get("close_te"), True),
             te_gap_c=float(e.get("te_gap_c", 0.0)),
             mirror=e.get("mirror", "auto"),
@@ -2703,17 +2699,17 @@ def mesh_params(payload: dict, dy1_mm: float,
                 element_dy1_mm: tuple[float, ...] | None = None) -> mesher.MeshParams:
     m = _cfg_block(payload, "mesh")
     wk = wake.parse_wake(m, default_ratio=0.20)
+    mode = mesher.topology.canonical(str(m.get("topology", "quadrilateral")))
+    default_msh = "4.2" if mode == "polyhedral" else "2.2"
     return mesher.MeshParams(
-        topology=m.get("topology", "quad"),
+        topology=mode,
         dy1_mm=dy1_mm,
         element_dy1_mm=element_dy1_mm,
         growth=float(payload["sizing"].get("growth", 1.2)),
         layers=int(payload["sizing"].get("layers", 16)),
         max_size_mm=float(m.get("max_size_mm", 40.0)),
         min_size_mm=float(m.get("min_size_mm", 0.05)),
-        curvature_points=int(m.get("curvature_points", 24)),
         curve_mode=m.get("curve_mode", "points"),
-        wall_cells=tuple(m["wall_cells"]) if m.get("wall_cells") else None,
         wake=wk["wake"],
         wake_length_c=wk["length_c"],
         wake_start_c=wk["start_c"],
@@ -2722,26 +2718,18 @@ def mesh_params(payload: dict, dy1_mm: float,
         wake_width_end_c=wk["width_end_c"],
         wake_ratio=wk["ratio"],
         wake_shift_deg=wk["shift_deg"],
-        # these two were documented in the UI but never forwarded to the mesher
-        bl_te_trim_c=float(m.get("bl_te_trim_c", 0.001)),
-        te_fan=_as_bool(m.get("te_fan"), False),
-        te_fan_cells=int(m.get("te_fan_cells", 6)),
         cgrid_wake_columns=m.get("cgrid_wake_columns", 16),
-        cgrid_block_rows=m.get("cgrid_block_rows", 56),
-        cgrid_core_first_mult=float(m.get("cgrid_core_first_mult", 1.5)),
         cgrid_wake_guides=m.get("cgrid_wake_guides", 1),
         core_far_mult=float(m.get("core_far_mult", 0.0)),
         channel_size_mm=float(m.get("channel_size_mm", 0.0)),
         channel_length_c=float(m.get("channel_length_c", 1.0)),
-        # quad/tri: build the layers as geometry (default) or as a gmsh layer field
-        layered_core=_as_bool(m.get("layered_core"), True),
         aspect_cap=float(m.get("aspect_cap", 0.0) or 0.0),
         domain=m.get("domain", "rect"),
         inlet_c=float(m.get("inlet_c", 2.0)),
         outlet_c=float(m.get("outlet_c", 4.0)),
         top_c=float(m.get("top_c", 2.0)),
         bottom_c=float(m.get("bottom_c", 2.0)),
-        msh_version=str(m.get("msh_version", "2.2")),
+        msh_version=str(m.get("msh_version", default_msh)),
     )
 
 
@@ -3052,6 +3040,12 @@ def _finish(job: Job, msh: Path, outdir: Path, base: str, params_doc: dict,
         "nodes": metrics.get("nodes"), "quads": metrics.get("quads"),
         "cells": metrics.get("cells"),          # worker total, validated as-is downstream
         "triangles": _tri,
+        "polygons": metrics.get("polys"),
+        "min_poly_sj": metrics.get("min_poly_sj"),
+        "poly_min_angle_deg": metrics.get("poly_min_angle_deg"),
+        "poly_sides_min": metrics.get("poly_sides_min"),
+        "poly_sides_max": metrics.get("poly_sides_max"),
+        "polys_below_15deg": metrics.get("polys_below_15deg"),
         "min_sj": metrics.get("min_sj"), "min_sicn": metrics.get("min_sicn"),
         "min_tri_sicn": metrics.get("min_tri_sicn"),
         "min_core_sicn": metrics.get("min_core_sicn"),
@@ -3061,12 +3055,13 @@ def _finish(job: Job, msh: Path, outdir: Path, base: str, params_doc: dict,
         "element_chord": metrics.get("element_chord"),
         "cgrid_wake_rows": metrics.get("cgrid_wake_rows"),
         "cgrid_wake_columns": metrics.get("cgrid_wake_columns"),
-        "cgrid_blocks": metrics.get("cgrid_blocks"),
-        "cgrid_block_rows": metrics.get("cgrid_block_rows"),
+        "cgrid_block_rows": None,
         "cgrid_far_ratio": metrics.get("cgrid_far_ratio"),
         "cgrid_wake_quads": metrics.get("cgrid_wake_quads"),
         "cgrid_nose_guides": metrics.get("cgrid_nose_guides"),
         "cgrid_core_quads": metrics.get("cgrid_core_quads"),
+        "cgrid_core_polys": metrics.get("cgrid_core_polys"),
+        "cgrid_core_poly_sj": metrics.get("cgrid_core_poly_sj"),
         "cgrid_core_sj": metrics.get("cgrid_core_sj"),
         "cgrid_top_gap_ratio": metrics.get("cgrid_top_gap_ratio"),
         "cgrid_element_dy1_mm": metrics.get("cgrid_element_dy1_mm"),
@@ -3123,7 +3118,10 @@ def _report_problems(report: dict | None) -> list[str]:
         problems.append(f"inverted is missing or not an integer ({inverted!r})")
     elif inverted != 0:
         problems.append(f"{inverted} inverted cell(s)")
-    counts = (report.get("quads"), report.get("triangles"))
+    polys = report.get("polygons")
+    if polys is None:                    # legacy/stub reports predate polygon cells
+        polys = 0
+    counts = (report.get("quads"), report.get("triangles"), polys)
     if not all(type(n) is int and n >= 0 for n in counts):
         problems.append(f"cell counts are missing or not integers ({counts!r})")
     elif sum(counts) <= 0:
@@ -3131,7 +3129,8 @@ def _report_problems(report: dict | None) -> list[str]:
     total = report.get("cells")
     if not (type(total) is int and total > 0
             and all(type(n) is int for n in counts) and total == sum(counts)):
-        problems.append(f"reported cell total {total!r} missing/invalid or contradicts quads+triangles {counts!r}")
+        problems.append(f"reported cell total {total!r} missing/invalid or contradicts "
+                        f"quads+triangles+polygons {counts!r}")
     gates = report.get("gates")
     if not isinstance(gates, list) or not gates:
         problems.append("the report carries no quality gates")
@@ -3150,6 +3149,10 @@ def _report_problems(report: dict | None) -> list[str]:
         problems.append(f"min_sicn is missing or not a finite number ({report.get('min_sicn')!r})")
     elif report.get("min_sicn") is not None and not _finite(report.get("min_sicn")):
         problems.append(f"min_sicn is not finite ({report.get('min_sicn')!r})")
+    polys = counts[2] if type(counts[2]) is int else 0
+    if polys > 0 and not _finite(report.get("min_poly_sj")):
+        problems.append(f"min_poly_sj is missing or not a finite number for a polygon mesh "
+                        f"({report.get('min_poly_sj')!r})")
     return problems
 
 
@@ -3522,10 +3525,6 @@ def run_job(job: Job, payload: dict) -> None:
                 # whose constraints (fan columns, guides, layers, domain, MSH
                 # version) must hold before anything is emitted or executed.
                 effective = mesher.MeshParams(**params)
-                if effective.layered_core and effective.topology in ("tri", "quad"):
-                    effective = mesher.dataclasses.replace(
-                        effective,
-                        topology="cgrid_quad" if effective.topology == "quad" else "cgrid")
                 effective.validate()
                 script = script_emit.emit(adir / f"{base}.py", name=base, params=params, elements=pts)
                 job.say(f"wrote {script.name} + params.json", 0.2)
@@ -4284,7 +4283,7 @@ def run_job(job: Job, payload: dict) -> None:
             raise _primary_term
 def _validate_element_count(payload: dict) -> None:
     mesher.topology.validate_element_count(
-        _cfg_block(payload, "mesh").get("topology", "quad"), len(payload.get("elements") or []))
+        _cfg_block(payload, "mesh").get("topology", "quadrilateral"), len(payload.get("elements") or []))
 
 
 def _unresolved_start_ids() -> list[str]:

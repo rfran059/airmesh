@@ -1,10 +1,11 @@
 # airmesh
 
-Multi-element 2D airfoil mesher: **Gmsh 4.15 → Fluent MSH 2.2**, driven from a local
-browser UI. Upload 1–7 coordinate files (1–7 elements are supported), place the
-elements, set the boundary layer from y⁺ (or a first-layer height), pick a topology, and
-get a Fluent-ready mesh with named zones plus a regenerable script.
-
+Multi-element 2D airfoil mesher: **Gmsh 5.0 → Fluent MSH 2.2 / MSH 4.2**, driven from a local
+browser UI. Upload 1–7 coordinate files, place the elements (each element after the
+first is spaced tail-to-leading-edge, TE → LE, by default), set the boundary layer from
+y⁺ (or a first-layer height), pick one of three C-grid topologies — triangular,
+quadrilateral or polyhedral — and get a Fluent-ready mesh with named zones plus a
+regenerable script.
 
 ## Quickstart (Windows)
 
@@ -12,22 +13,18 @@ get a Fluent-ready mesh with named zones plus a regenerable script.
    everything (or clone the repository). Keep `airmesh.py`, `airmesh.pyw`, `airmesh/`,
    `static/` and the rest of the pack together in one folder — copying only `airmesh.py`
    will not run.
-2. **Put Gmsh inside the airmesh folder.** Copy your Gmsh installation folder (the
-   folder containing `gmsh.py` and the native Gmsh library) into the airmesh folder
-   as `gmsh`, so the layout is:
+2. **Install Gmsh 5.0.** The Python API comes from pip into the Python 3.12 interpreter
+   that runs airmesh:
 
-   ```text
-   airmesh/
-     airmesh.py
-     airmesh.pyw
-     gmsh/
-       gmsh.py             # Gmsh's Python API module
-       gmsh-4.15.dll       # native Gmsh library (Windows)
-       ...
+   ```bash
+   python -m pip install gmsh==5.0.0
    ```
 
-   In other words, `airmesh\gmsh\gmsh.py` and `airmesh\gmsh\gmsh-4.15.dll` must exist.
-   (If you use the pip `gmsh` package instead, see [Requirements](#requirements).)
+   Alternatively copy a Gmsh installation folder (`gmsh.py` + its native library) into
+   the project as `gmsh/`. A Gmsh 5 download unpacked straight into the project root
+   (`gmsh-5.0.0-Windows64/gmsh.exe`, as on this machine) is found automatically for
+   **Open in Gmsh**; `/api/health` reports the Python module's version (must be 5.0.0 —
+   polygonal cells use the 5.0 `addPolygons` API and element type 34).
 3. **Double-click the Python script `airmesh.pyw`.** It starts airmesh without a
    console window and opens `http://127.0.0.9:8090/` in your browser. If anything goes
    wrong (for example the port is occupied or the Python packages are missing), a
@@ -47,45 +44,28 @@ python -m pip install numpy scipy fastapi "uvicorn[standard]" matplotlib python-
 |---|---|
 | Python | 3.12 — `C:\Users\rbf70\AppData\Local\Programs\Python\Python312\python.exe` |
 | Packages | `numpy`, `fastapi`, `uvicorn`, `matplotlib`, `python-multipart`, `pytest` — Gmsh is **not bundled**; see below |
-| Fluent | not required to build meshes; exported `.msh` follows the Fluent binary/ASCII format spec (mixed quad/tri section) — Fluent import itself is **not yet verified**, see below |
+| Fluent | not required to build meshes; exported `.msh` is Fluent 2D binary/ASCII format (mixed quad/tri section, or polygon cells in MSH 4.2 for polyhedral) |
+| Gmsh | **5.0.0** Python package (`pip install gmsh==5.0.0`) or a project-local `gmsh/` 5.0 folder |
 
 ```bash
 python -m pip install numpy scipy fastapi "uvicorn[standard]" matplotlib python-multipart pytest
 ```
 
-### Gmsh is not bundled — place the Gmsh folder in the airmesh folder
+### Gmsh 5.0 is required
 
-This repository does **not** come with Gmsh. Before meshing, put your Gmsh
-folder immediately inside the airmesh project folder, beside `airmesh.py`.
-The Python interface needs **both** `gmsh.py` and the native Gmsh shared
-library in that folder (`gmsh.py` loads the library from beside itself):
-
-```text
-airmesh/
-  airmesh.py
-  gmsh/
-    gmsh.py             # the Gmsh Python API module
-    gmsh-4.15.dll       # Windows native library (libgmsh.so.4.15 on Linux,
-                        # libgmsh.4.15.dylib on macOS) — required
-    ...                 # the rest of that Gmsh folder's files
-```
-
-On Windows, for example, copy `gmsh.py` from your Python
-`Lib\site-packages\` and `gmsh-4.15.dll` from the same Python install's
-`Lib\` folder (or from a Gmsh download that ships `gmsh.py` with its
-library). In other words, the final layout must contain
-`airmesh\gmsh\gmsh.py` and `airmesh\gmsh\gmsh-4.15.dll`. airmesh puts that
-project-local `gmsh` folder first on the module search path when it starts
-(both `--foreground` and detached), so a correctly placed folder works even
-when the `gmsh` Python package is not installed with pip; `/api/health`
-reports the selected module's version. If you use the pip alternative
-instead, install it into the same Python 3.12 interpreter that runs airmesh:
+The mesher targets **Gmsh 5.0.0**: polygons are written with
+`gmsh.model.mesh.addPolygons` (element type 34) and MSH 4.2. Install it into the
+Python 3.12 interpreter that runs airmesh:
 
 ```bash
-python -m pip install gmsh==4.15.2
+python -m pip install gmsh==5.0.0
 ```
 
-If both are present, the project-local `gmsh` folder takes precedence.
+You can instead place a Gmsh 5.0 installation folder in the project as `gmsh/`
+(`gmsh.py` plus the native library beside it); a project-local `gmsh/` folder takes
+precedence over the pip package. The **Open in Gmsh** button also accepts a Gmsh 5
+download unpacked in the project root (`gmsh-5.0.0-Windows64/gmsh.exe`). `/api/health`
+reports the selected Python module's version.
 
 ## Run
 
@@ -192,21 +172,23 @@ above.
    any chord scale). Each file is normalised to unit chord (LE at 0,0, TE at 1,0), so a
    file in 0–100 units and one in 0–1 give identical geometry.
 2. **Elements** — main element + flap/slat: chord (mm), AoA, position, rotation centre
-   (default 25 % chord). Position is either **absolute** — x/y offset from the main
-   element's pivot, in main chords or mm — or **relative** to the preceding element:
-   the gap runs along that element's chord and normal, anchored **front to front**
-   (LE→LE) or **tail to front** (previous TE→LE). A relative element's AoA adds to the
-   previous element's angle, so changing the main incidence rotates the whole stack.
-   A global stack AoA can still be applied at generate time or swept. **Smooth outline**
-   (on/off; see the spline section) sits here because it shapes the wall outline of every
-   element.
+   (default 25 % chord). Every element after the first is **relative** by default: the
+   gap runs along the previous element's chord and normal, anchored **tail to front**
+   (previous TE→LE) — the default spacing is TE→LE. **absolute** offsets from the main
+   element's pivot, and relative **front to front** (LE→LE), are still selectable per
+   element. A relative element's AoA adds to the previous element's angle, so changing
+   the main incidence rotates the whole stack. A global stack AoA can still be applied at
+   generate time or swept. **Smooth outline** (on/off; see the spline section) sits here
+   because it shapes the wall outline of every element.
 3. **Flow & boundary layer** — U, ρ, T (Sutherland viscosity) and either target y⁺ or a
    first-layer height; layer count and growth. The readout shows Re, dy₁, y⁺ and the
    total stack thickness, with a live cross-section sketch.
-4. **Mesh** — topology (`quad` = quad BL + recombined core, `tri` = tri core + quad BL,
-   `cgrid` / `cgrid_quad` = structured layers and tail fans + triangular or quad-dominant core), max/min size,
-   and optional wake refinement. Quad and Tri also offer separate wall-geometry controls.
-5. **Domain** — inlet/outlet/top/bottom as multiples of chord.
+4. **Mesh** — topology: **C-grid + triangular core**, **C-grid + quad-dominant core**
+   (default), or **C-grid + polyhedral core**. Max/min size, TE fan sectors, optional
+   channel cell size (multi-element) and optional wake refinement. Every topology builds
+   the C-grid layers as geometry; there is no Geometry-layers switch any more.
+5. **Domain** — inlet/outlet/top/bottom as multiples of chord, and the Fluent top/bottom
+   boundary preset.
 6. **Output** — folder, base name, and optionally a parametric sweep of stack AoA or the
    last element's AoA.
 
@@ -255,62 +237,31 @@ The default case name includes each airfoil's file stem and chord (for example,
 The generated `.py` and params JSON are temporary job files; a successful run
 keeps the simulation bundle, each settings list and any previews.
 
-## C-grid: tail fans
+## Topologies: C-grid families
 
-Choose **C-grid + triangular core** or **C-grid + quad-dominant core**. Every imported,
-resampled wall segment gets the requested number of geometric-growth quad layers,
-including the last segment on each side of the tip. At the tip both stacks continue
-into a radial, all-quad fan. The core outside those blocks is meshed as one region with
-gmsh's Frontal-Delaunay-for-Quads (algorithm 8) and the full-quad recombination (algorithm
-3), which measured best of the options tried: 99.99 % quads and a core minimum scaled
-Jacobian of 0.64 on BE122, versus 0.48 for triangulate-then-recombine.
+All three topologies build the same structured C-grid geometry around each sharp-trailed
+element: wall-normal quad inflation strips, radial quad tail fans, and nose guides. The
+core outside the interface rings is meshed with Gmsh 5.0 and differs by topology:
 
-There are deliberately **no embedded structure lines**. An inlet-to-leading-edge line and
-a wake line were both built and measured: they split a row of cells but did not order the
-core (and clipped lines landed mid-edge, which broke the exported boundary set).
+- **C-grid + triangular core** (`triangular`) — isotropic Frontal-Delaunay triangles.
+- **C-grid + quad-dominant core** (`quadrilateral`, default) — Frontal-Delaunay for Quads
+  with Blossom full-quad recombination; the best measured core: 99.99 % quads and a core
+  minimum scaled Jacobian of 0.64 on BE122, versus 0.48 for triangulate-then-recombine.
+- **C-grid + polyhedral core** (`polyhedral`) — the triangular core is agglomerated into
+  convex 4–8 sided polygons by `airmesh/polycore.py` (greedy convex merging, no node
+  added, every triangulation boundary edge kept whole so the core stays conforming with
+  the quad layers). Written as Gmsh 5.0 polygon elements (MSH 4.2 ASCII, element type 34)
+  and as native Fluent 2D polyhedral cells (cell type 7, MSH 2.2). Quality gates: layer
+  and fan-tip `sj`, core polygon `sj >= 0.20` (corner sine = `sin(min interior angle)`,
+  positive only for convex CCW polygons), and every core polygon has 4–8 sides. Any
+  triangles that cannot be merged remain triangles and are reported. The polygonal core
+  is new in 5.0; verify it in your Fluent version before production use.
 
-### C-grid + structured quad blocks
-
-Use this mode for one sharp-tailed airfoil. For multiple elements, use either
-C-grid core mode or the quad/tri modes. Existing mesh files remain usable.
-
-For a single airfoil, five mapped blocks share one periodic grid outside the unchanged inflation
-stack. The rails start close to normal to the inflation ring and curve toward the
-rectangle. Rows above the first three are then solved harmonically with those rows and
-the box held fixed, which removes the column-width disparity that otherwise shows as
-stretched cells along all four block diagonals (BE122 100 mm at 5°: worst neighbouring
-column ratio 2.46x → 1.68x, core sj 0.311 → 0.414). For difficult shapes, a bounded
-quality smoother moves only interior core nodes; it cannot alter the inflation stack or
-the domain. These follow the boundary angle and spacing principles described by
-[Sorenson and Steger, NASA][nasa-grid].
-
-The upper/wake block boundary is placed by the mesher and the two sides share the same
-cell width there, with smooth grading toward the corners, so no seam or spacing step is
-visible on the top edge. The wake can take additional stations from the aft surfaces;
-far-field resolution is not set by the tip sectors alone.
-
-**The rear wall gets its own share of the columns.** The wake block owns the whole outlet
-and the columns are allocated by outer length between the top edge and the outlet, with the
-worst outlet cell capped at 1.8x the median. Before that, one block took a geometric ramp up
-the outlet and left a single 279 mm cell at the rear wall; now every outlet column is the
-same size (MSHD 0 deg: 23 cells at 12.6-34.8 mm, median 17.3 mm) and the far-field rows are
-also clustered at the outer end (`_fractions(..., two_sided=0.3)`), so the last row is
-~28 mm instead of ~44 mm.
-
-**All four box sides aim at one cell width.** The layout search measures the median cell on
-the inlet, top, outlet and bottom and penalises their spread (`1.1 * (max/min - 1)`), which
-also moves the wake attachments forward when the outlet needs more columns than the shared
-ring currently gives it. Measured on MSHD at 0 deg: inlet 12.1 mm and outlet 13.5 mm
-(ratio 1.12, 31 columns each) versus 7.8 and 17.3 before. Total column count is fixed by
-the wall stations, so matching the two ends moves the mid-point: to refine both, raise
-`Surface pts` (90 -> 140 gives 6.4 and 8.7 mm) or the TE sectors.
-
-**No growth toward the corners.** Each side used to ramp geometrically from its seam gap to
-the corner, so cells grew steadily along the top and inlet edges. The distribution now
-transitions over six intervals and is flat after that (measured side spread max/min
-1.17-1.72, was up to 2.0), and the balance pass moves the block cuts until the outlet is
-**0.90x the inlet** — slightly finer, as requested. Across MSHD/BE122/BE153/E174/e423 the
-outlet/inlet ratio is 0.89-0.92.
+Old payload names `quad`, `tri`, `cgrid`, `cgrid_quad` are accepted as aliases mapping
+onto the three C-grid modes above. The structured `cgrid_blocks` topology and the old
+unstructured `quad`/`tri` gmsh BoundaryLayer-field construction were removed in 5.0.
+There are deliberately **no embedded structure lines**: an inlet-to-leading-edge line
+and a wake line were both built and measured and did not order the core.
 
 **Smooth outline (spline).** Imported coordinate files are often coarse — BE122 125 is 33
 points — so the wall reads as a polygon, facets and all. *Smooth outline* fits an
@@ -326,50 +277,23 @@ loader's closure duplicate is appended: the short TE face remains a straight bri
 instead of being fitted as a cubic surface edge, which previously overshot by about
 1.14 % chord on sparse Benzing points and tripped the deviation gate.
 *Smooth outline* is an on/off switch in section 2 (Elements), next to each element's
-orientation, because it shapes the wall outline rather than a mesh size. On fits the curve and samples it at
-**4× `Surface pts` per side** (the documented station cap), so raising `Surface pts`
-refines both the spline outline between the file knots and the wall stations: a sparse
-33-point open-TE file such as Be 183-055 goes 18 → 30 → 40 `Surface pts` = 143 → 239 →
-319 wall stations, instead of plateauing at its knot count. Open/blunt contours are
-sampled off-knot too; before this, `samples_per_edge = 1` returned only the original
-knots until `Surface pts` exceeded them. For an open/blunt TE the two physical endpoints
-are moved to their midpoint *before* cosine resampling, so dense stations follow the
-collapsed cusp instead of kinking around the old endpoints; at stock 18 Surface pts Be
-183-055 builds in quad + Geometry layers (promoted `cgrid_quad`), `cgrid`, `cgrid_quad`
-and `cgrid_blocks` without the sharp-trailing-edge rejection. Off uses the straight segments between the
+orientation, because it shapes the wall outline rather than a mesh size. On fits the curve
+and samples it at **4× `Surface pts` per side** (the documented station cap), so raising
+`Surface pts` refines both the spline outline between the file knots and the wall stations:
+a sparse 33-point open-TE file such as Be 183-055 goes 18 → 30 → 40 `Surface pts` =
+143 → 239 → 319 wall stations. For an open/blunt TE the two physical endpoints are moved
+to their midpoint *before* cosine resampling, so dense stations follow the collapsed cusp
+instead of kinking around the old endpoints. Off uses the straight segments between the
 imported points at `Surface pts` per side (`2 × Surface pts − 1` wall stations) and is
-byte-identical. In the geometry-layer modes (C-grid, or Geometry layers checked),
-`Surface pts` is the numeric wall-resolution setting: it sets the wall stations and
-therefore the number of inflation columns per element. When Geometry layers is unchecked
-in the unstructured mode, `Wall cells per surface` remains the numeric target instead;
-the two modes should not be conflated. Smoothing can change the resulting station count
-by refining near the nose, but the wall-station count per side is capped at 4×
-`Surface pts`, and when Smooth outline is on the spline is sampled at that cap
-(`8 × Surface pts − 1` wall stations for a closed wall loop). The former numeric `Spline density` box was replaced by the switch: zero was off, positive
-values fitted the spline, and positive values above 1 produced the same station count
-once the cap applied. The API still accepts legacy `spline_density` integers
-for older payloads and multi-element scripts (a single-element request is collapsed to
-0/1), but it is not a UI control. The resampler refuses self-intersections, folded
-outlines, non-finite input and subsampling below the knot count. Smooth outline works in
-every topology including C-grid, independently of the older gmsh `curveMode` spline,
-which is still gmsh-only.
+byte-identical.
 
-**The core grades from the last layer to the far-field size and then holds it.** A single
-geometric series over 56 rows spent 27 of them below 1 mm, which is the thick "extra
-inflation" band the operator sees around the stack, and then overshot the far field (the
-outermost row measured 24-27 mm against a 13 mm tangential cell). `_fractions` now grows the
-rows at 1.30 until they reach `perimeter / columns` and keeps that size for the rest: 9 rows
-are below 1 mm and the outlet's outer row is 10.7-11.6 mm, so the far-field cells are
-nearly square. The first core row is 1.5x the last layer (`cgrid_core_first_mult`), which
-removes the 0.15 mm first row without a visible jump. Core sj is unchanged (0.330 MSHD 0 deg).
-Every adjoining block uses identical node IDs, including where the core meets the
-inflation stack. No unstructured fallback is used. This five-block form takes a single
-airfoil.
-
-The core builds **one column per wall station**, so wall resampling affects how the
-grid leaves the nose and tail. The structured mode blends cosine spacing toward uniform
-(`nose_cluster = 0.3`).
-Other topologies keep their original sampling.
+Every topology builds C-grid geometry layers, so **Surface pts** is the only wall-resolution
+control: it sets the wall stations and therefore the number of inflation columns per
+element. The old `Wall cells per surface`, `Curvature pts` and `TE layer cutoff` controls
+and the Geometry layers checkbox were removed in 5.0 (they only existed for the retired
+gmsh BoundaryLayer-field path). The legacy `spline_density` payload is still accepted.
+Smooth outline works in every topology, independently of the older gmsh `curveMode`
+spline, which is not used.
 
 ### Run the Fluent journal
 
@@ -432,18 +356,14 @@ not a factor — but y⁺ then matches on both elements instead of drifting on t
 smaller one. The panel lists the per-element first layer, and the job log reports
 each element's Re.
 
-**The first core cell is `perimeter / surface points`, in every topology.** That is why a
-"core start" multiplier never moved it: with geometry layers the ring spacing already
-exceeds it (×2 and ×8 of the last layer both produced identical meshes), and in `quad`/`tri`
-gmsh ignores the layer field's far size outright (0.24 / 0.94 / 8.0 mm gave identical
-cores). The control is therefore disabled and points at the knob that does the job, each
-element's **Surface pts**.
-
-**Geometry layers** (default on for `quad`/`tri`) build the inflation stack as geometry —
-the C-grid strips and fans — and let gmsh mesh or recombine what is left. That is the only
-construction where the layer height, the per-element sizing and the inter-element grading
-are real, and it removes the gmsh boundary-layer quirks; `Wall cells`, `Curvature` and
-`Wake` are gmsh-field controls and are locked while it is on.
+**The first core cell is `perimeter / surface points`, in every topology.** The old
+`quad`/`tri` topologies meshed the wall with a gmsh BoundaryLayer field (gmsh ignored its
+far size); those topologies, the **Geometry layers** checkbox it depended on, and the
+`Wall cells`/`Curvature`/`TE layer cutoff`/`Core aspect cap` (UI) controls were removed
+in 5.0. Every mesh is now built with the C-grid geometry layers. `Surface pts` per
+element is the wall-resolution control; `core_far_mult`/`Core start size` and
+`channel_size_mm` remain available through the API. **Channel cell size** is described
+below.
 
 **The gap grading is floored against the along-surface spacing.** Grading the
 inter-element band from the last layer alone means a very fine y⁺ thins it without limit:
@@ -451,21 +371,10 @@ at y⁺ 0.3 the band grew to 80 rows across a 14 mm gap and the worst interior a
 from 23.6° to 21.1°. Flooring the grading at a tenth of the column spacing clamps that
 (21.1° → 26.3°, 80 → 67 rows) and leaves the default case untouched (23.6°, 37 rows).
 
-**Core start size only exists where the layers are geometry.** In `quad`/`tri` the layer
-stack is a gmsh `BoundaryLayer` field, and gmsh 4.15 ignores its `SizeFar`: 0.24, 0.94 and
-8.0 mm gave byte-identical cores (26,290 quads, same sj). The documented alternative — a
-Distance/Threshold background on the distance to the wall — inverts cells right where the
-layers sit (measured 1,805 concave quads, min scaled Jacobian -1.0 and 4.6x the cell
-count), and prescribing finer wall spacing kills the quad recombination (16 -> 1,991
-triangles, sj 0.328 -> 0.287). The geometry-layer C-grid modes cannot move it either:
-`setTransfiniteCurve(curve, 2)` pins one segment per interface edge, so ring point sizes
-0 / 1 / 2 / 4 / 8 / 16 x the last layer gave identical meshes (3,866 core quads, first-row
-median 1.862 mm every time). Only the mapped topologies have a real first-row control
-(`cgrid_core_first_mult`), and the UI now locks "Core start size" in every topology where it
-cannot act — it was still live in `cgrid`/`cgrid_quad`, which is where it was reported — with
-the reason in the tooltip.
+**Core start size** (`core_far_mult`) is honoured by all three C-grid topologies: the core
+resumes at `dy1 · growth^(layers-1) · multiple` instead of jumping straight to max size.
 
-**Channel cell size** is what refines the gap in every non-mapped topology. It takes a
+**Channel cell size** refines the gap between elements. It takes a
 target size in millimetres and builds a *geometry-only* corridor from the facing surfaces
 of neighbouring elements, following the exposed facing surface of the aft element up to
 `channel_length_c` main chords past the forward trailing edge, but never beyond the aft
@@ -497,25 +406,6 @@ holds 0.2 mm cells from the gap all the way past the second trailing edge. No ce
 appeared in any of the three builds; the worst scaled Jacobian in each sits at a far-field
 box corner, not in the corridor.
 
-**Core aspect cap** defaults to 8 in the structured quad mode. It moves only core nodes,
-leaving the inflation layers, fan and box fixed. Set it to 0 to skip the optimization.
-
-**First core row** sets the ramp off the inflation stack as a multiple of the last
-layer (default 1.5). It is the one control that moves the core's first cell: measured
-on a 12-layer stack, the near-wall core thickness at the 5th percentile runs
-0.072 / 0.109 / 0.221 / 0.391 mm for 1.0 / 1.5 / 3.0 / 6.0.
-
-**The inter-element gap is held near-wall fine.** Each channel is graded from both
-inflation faces with the widest cell capped at 4× the first core row, rather than
-relaxing toward the far-field size in the middle, because that is where the two
-boundary layers meet. On the BE122/MSHD pair the gap went from 36 rows (1.07 mm
-median step) to 43 rows (0.71 mm widest).
-
-For the MSHD test section at 100 mm, 16 layers, 16 TE sectors, 56 core rows, and a
-2/4/2/2-chord domain, the structured mesh passes at −12°, 0°, and +12°. The core
-minimum scaled Jacobian is around 0.44 at 0° and +12° (quality floor 0.20); every
-cell is a quad.
-
 [nasa-grid]: https://ntrs.nasa.gov/citations/19810006208
 
 
@@ -529,27 +419,20 @@ clip the next element is dropped rather than left as a stub (a stub measurably t
 core SICN from 0.29 to 0.013). For the quad core, if a guide degrades the recombination
 below the core floor the mesh is rebuilt without it and the job log says so.
 
-**Core start size** (× last layer) is honoured by the C-grid: the core resumes at
-`dy1 · growth^(layers-1) · multiple` instead of jumping straight to max size, capped at
-6× the local ring spacing. Measured on BE122: 6431 / 6246 / 5975 cells for 0 / 2 / 6.
+**Core start size** (`core_far_mult`, × last layer, default auto/0) sets the core's first
+ring target at each geometry-layer interface.
 
 **TE fan sectors** (even, 4–80; default 10 in the UI and 16 in the Python API)
-sets the angular subdivisions in each fan.
-The first ring pairs sectors into quads at the cusp; subsequent rings use one quad per
-sector. Radial spacing follows the wall stack. Because each cusp cell spans 4π/sectors,
-more sectors means thinner tip cells: measured minimum tip sj is 0.69 at 8 sectors, 0.37
-at 16, 0.30 at 20 and 0.15 at 40, while the layer and core cells stay above 0.36 and 0.38.
-The tip is graded separately (`fan-tip min sj`, floor 0.15) so a fine fan is not reported
-as a broken mesh. **Wake refinement** sizes only the unstructured core; the wake itself
-is the structured fan. Min/max size applies to the core, not to the prescribed layers.
-Its band takes a start offset along the wake axis (negative moves it ahead of the
-trailing edge) and separate start/end half-widths, so it can be shaped as a triangle,
-trapezoid or square.
-TE thickness and native fan settings are not offered. Controls the C-grid block cannot
-honour (wall splines, the global wall-cell count, curvature sizing, the TE layer cutoff)
-stay visible but disabled, with the reason in the tooltip, so the difference between
-topologies is explained rather than hidden. Wall density comes from each element's
-**Surface pts** field, and the approximate size-map preview is not available for C-grid.
+sets the angular subdivisions in each fan. The first ring pairs sectors into quads at the
+cusp; subsequent rings use one quad per sector. Radial spacing follows the wall stack.
+Because each cusp cell spans 4π/sectors, more sectors means thinner tip cells: measured
+minimum tip sj is 0.69 at 8 sectors, 0.37 at 16, 0.30 at 20 and 0.15 at 40, while the layer
+and core cells stay above 0.36 and 0.38. The tip is graded separately (`fan-tip min sj`,
+floor 0.15) so a fine fan is not reported as a broken mesh. **Wake refinement** sizes the
+core (triangular, quadrilateral and polygonal); the wake itself is the structured fan.
+Min/max size applies to the core, not to the prescribed layers. Its band takes a start
+offset along the wake axis (negative moves it ahead of the trailing edge) and separate
+start/end half-widths, so it can be shaped as a triangle, trapezoid or square.
 
 1–7 elements are supported, each with its own layers and fan, joined to one
 shared core; five elements mesh in 1.7 s (tri core) / 2.2 s (quad core). Rectangular
@@ -575,8 +458,9 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
   match the sector setting. (Nose structure lines are NOT used: `cgrid.build_grid`
   deliberately clears them — measured to split a cell row without ordering the core.
   Historical runs below that report nose guides predate that removal.)
-- Live jobs: two-element BE122 125 + BE153 105 stack, both C-grid modes — 310 fan quads
-  per element, 0 inverted, gates pass; quad-dominant leaves 8 triangles.
+- Historical pre-5.0 live jobs on the same C-grid blocking (then named `cgrid` /
+  `cgrid_quad`): two-element BE122 125 + BE153 105 stack — 310 fan quads per element,
+  0 inverted, gates pass; the recombined core left 8 triangles.
   Twenty-four single-element runs (4 sections × 0/±18°, × both C-grid modes) pass with 0
   inverted and tip sj 0.365–0.375 at the default 16 sectors.
   Browser end-to-end: upload → C-grid + quad core → 10 230 cells, 7 zones, gates pass, both
@@ -593,34 +477,27 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 - **The legacy all-structured O-grid is gone.** Its analytic shell blending produced 78
   inverted quads and cells up to 1.6e6 mm², so the mode could only ever raise. The
   C-grid supersedes it with blocking that conforms.
-- **Wake refinement** is experimental and **off** by default. gmsh's `BoundaryLayer`
-  field cannot be combined in a `Min`, so wake sizing is registered as the background
-  field instead (this does keep the layers: dy₁ stays correct). Measured on NACA2405:
-  with `wake_strict=False` (default) the mesh stays clean — 0 inverted, 24 triangles —
-  but the wake is only ~1.15x denser than the surrounding field; with
-  `wake_strict=True` the wake is 3.6x denser and one cell inverts. Strong, inversion-free
-  wake refinement needs a wake block in the blocking, not a size field.
-- **Trailing-edge fan**: the classic Gmsh boundary-layer modes do not build one
-  at a sharp cusp. C-grid modes build an explicit quad patch instead.
+- **Wake refinement** is experimental and **off** by default. It is a background size
+  field, so the wake is only moderately denser than the surrounding core; strong,
+  inversion-free wake control needs a wake block in the blocking.
+- **Polyhedral core** is new with Gmsh 5.0 / airmesh 5.0: MSH 4.2 polygon cells (type 34)
+  round-trip in Gmsh 5.0, and the native Fluent exporter writes polyhedral cells (type 7).
+  Verified end to end: a 35-surface-point single-element C-grid (6 layers, 25 mm max size)
+  built as 1664 polygons + 326 leftover triangles + 496 quads (2486 cells, 3002 nodes);
+  Fluent 2026 R1 opened the native `.msh` and passed `/mesh/check` (5488 faces, 6 face
+  zones). Polygons merged away leave no triangles when the triangulation allows it; the
+  leftover triangles are reported in the job metrics and quality gates.
+- **Trailing-edge fan**: C-grid topologies build an explicit quad patch at a sharp cusp.
 - Worst-cell quality sits around 0.20–0.24 at a sharp trailing edge (99.9 % of quads are
   above 0.6) for the same reason.
-- Element limit is seven: upload, placement, and the browser UI accept up to seven elements
-  for every topology (they are topology-agnostic). `cgrid_blocks` (structured quad blocks)
-  mesh requests reject stacks with more than one element — that topology takes one
-  sharp-tailed airfoil. Seven-element meshing and export was verified end-to-end by a
-  four-topology matrix of real `/api/mesh` jobs on a seven-element synthetic stack
-  (NACA-like profiles, chords 100, 80, 55, 70, 90, 110, 65 mm, vertical offsets 2.2 chord
-  each, aoa 0): `cgrid` and `cgrid_quad` with default sizing; classic `quad` and classic
-  `tri` (`layered_core` off) with height-mode sizing (dy1 0.02 mm, 12 layers, growth 1.2).
-  All four jobs finished `done` (the enforced quality gates passed) and each reopened
-  MSH 2.2 had 118 boundary lines in every `airfoil_1_wall`..`airfoil_7_wall` zone plus a
-  non-empty 2D `fluid` zone. The browser harness uses its own synthetic seven-element
-  fixture and verifies only the UI default (`quad` + Geometry layers checked): it posts
-  `layered_core=true` and the completed job reports effective topology `cgrid_quad`
-  (positive `cgrid_core_quads` and wake rows/columns, seven wall zone names in job
-  metadata) without reading the MSH artifact. Classic `quad`/`tri` at the default y+1
-  16-layer sizing are not part of the verified matrix; not every placement is meshable.
-  The mesh and generated journal are 2D only.
+- Element limit is seven: upload, placement, and the browser UI accept up to seven
+  elements for every topology. Seven-element meshing and export was verified end-to-end
+  by a real `/api/mesh` matrix on a seven-element synthetic stack (NACA-like profiles,
+  chords 100, 80, 55, 70, 90, 110, 65 mm, vertical offsets 2.2 chord each, aoa 0), with
+  each reopened MSH having 118 boundary lines in every `airfoil_1_wall`..`airfoil_7_wall`
+  zone plus a non-empty 2D `fluid` zone. The browser harness uses its own synthetic
+  seven-element fixture and checks the UI default (`quadrilateral`). The mesh and
+  generated journal are 2D only.
 
 ## Layout
 
@@ -636,16 +513,17 @@ airmesh/io_airfoil.py         parse / normalise / resample contours
 airmesh/placement.py          element transforms (chord, AoA, offsets, TE treatment)
 airmesh/placement_preview.py  placement SVG + outline/camber reference geometry
 airmesh/sizing.py             y⁺ ↔ first layer, growth, totals
-airmesh/sizefield.py          background size field for previews
+airmesh/sizefield.py          legacy size-field helper (size-map preview retired in 5.0)
 airmesh/spline.py             smooth-outline interpolation (arclength cubic)
 airmesh/thin_airfoil.py       thin-airfoil outline lift estimate
-airmesh/mesher.py             gmsh model, BL field, topologies, MSH export
-airmesh/cgrid*.py             C-grid blocks, relaxation, aspect cap
-airmesh/block_tfi.py          transfinite block interpolation
+airmesh/mesher.py             gmsh 5.0 model, C-grid build, MSH 2.2/4.2 export
+airmesh/cgrid*.py             C-grid wall strips, fans, guides, relaxation, aspect cap
+airmesh/polycore.py           triangular core → convex 4–8 sided polygons
 airmesh/channel_size.py       inter-element channel size field
-airmesh/quality.py            signed Jacobian + gates
-airmesh/topology.py           quad/tri/structured strategies
-airmesh/export_msh.py         MSH 2.2 writer/reader
+airmesh/quality.py            signed Jacobian, polygon metrics, gates
+airmesh/topology.py           triangular / quadrilateral / polyhedral
+
+airmesh/export_msh.py         MSH 2.2 and 4.2 (polygon) writer/readers
 airmesh/export_fluent.py      native Fluent MSH writer
 airmesh/fluent_cli.py         subprocess converter for Fluent export
 airmesh/fluent_journal.py     renders the Fluent solver journal for each case

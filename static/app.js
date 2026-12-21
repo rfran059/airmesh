@@ -11,14 +11,13 @@ const seg = (p) => String(p).split("/").map(encodeURIComponent).join("/");
 const basename = (p) => String(p).split(/[\\/]/).pop();
 
 const TOPOLOGY_HELP = {
-  quad: "All-quad mesh: boundary layers are recombined quads and the core is recombined front-Delaunay. Best for Fluent, 2–5 % of cells near a sharp trailing edge may come out as triangles.",
-  tri: "Triangular core with quad boundary layers. More forgiving of awkward geometry, but Fluent resolves triangles more diffusely — use when quad meshing fails.",
-  cgrid: "Each sharp-trailed element gets structured wall layers and a quad tail fan. The core is triangular. Fewer fan sectors give wider tip cells; more sectors resolve the wake angle more finely.",
-  cgrid_quad: "Structured wall layers and quad tail fans with a recombined, quad-dominant core. Some core triangles can remain.",
-  cgrid_blocks: "Mapped all-quad blocks with full inflation for one airfoil. Surface points and core rows set density.",
+  triangular: "Each sharp-trailed element gets structured wall layers and a quad tail fan (C-grid geometry). The core is triangular. Fewer fan sectors give wider tip cells; more sectors resolve the wake angle more finely.",
+  quadrilateral: "Structured C-grid wall layers and quad tail fans with a recombined, quad-dominant core. Some core triangles can remain.",
+  polyhedral: "Structured C-grid wall layers and quad tail fans; the triangular core is merged into convex 4-8 sided polygons. Written as Gmsh MSH 4.2 polygon cells and Fluent 2D polyhedral cells.",
 };
-const isCgridMode = (mode) => ["cgrid", "cgrid_quad", "cgrid_blocks"].includes(mode);
-const SPLINE_HELP = "On fits a smooth curve through every file point and keeps the trailing-edge cusp; it samples that curve at 4× Surface pts per side (the wall-station count is capped at 4× Surface pts per side), so raising Surface pts refines both the outline and the wall stations. Off uses the straight segments between the file points. In the geometry-layer modes (C-grid, or Geometry layers checked), Surface pts sets wall stations; when Geometry layers is unchecked in the unstructured mode, Wall cells per surface still applies.";
+const isCgridMode = (mode) => ["triangular", "quadrilateral", "polyhedral"].includes(mode);
+const TOPO_MIGRATE = { quad: "quadrilateral", tri: "triangular", cgrid: "triangular", cgrid_quad: "quadrilateral", cgrid_blocks: "quadrilateral" };
+const SPLINE_HELP = "On fits a smooth curve through every file point and keeps the trailing-edge cusp; it samples that curve at 4× Surface pts per side (the wall-station count is capped at 4× Surface pts per side), so raising Surface pts refines both the outline and the wall stations. Off uses the straight segments between the file points. Every topology builds C-grid geometry layers, so Surface pts is the only wall-resolution control.";
 
 /* Maximum number of airfoil elements accepted by the backend (/api/upload). */
 const MAX_ELEMENTS = 7;
@@ -141,7 +140,7 @@ async function upload(fileList) {
       const n = state.elements.length;
       state.elements.push({
         name: f.name, path: f.path, chord_mm: n === 0 ? 100 : Math.max(40, 100 - 15 * n),
-        aoa_deg: 0, dx_c: 0, dy_c: 0, mode: "absolute", anchor: "front",
+        aoa_deg: 0, dx_c: 0, dy_c: 0, mode: n === 0 ? "absolute" : "relative", anchor: "tail",
         // the file's own density: one wall station per imported point on the denser
         // surface, so a 33-point section opens at 17 per surface, not an invented 90
         pivot_frac: 0, n_per_surface: f.n_per_surface || Math.max(8, Math.round(((f.points_in || f.points) + 1) / 2)),
@@ -439,7 +438,7 @@ function renderElements() {
 }
 
 /* ---------------------------------------------------------------- sizing */
-const perElementLayers = () => isCgridMode($("#topology").value) || $("#layeredCore").checked;
+const perElementLayers = () => true;   // every topology builds C-grid layers and per-element stacks
 const defaultFirstLayer = () => state.elements[0]?.dy1_mm ?? 0.0105;
 
 function renderFirstLayerFields() {
@@ -565,8 +564,6 @@ for (const [inputId, unitId] of [["#channelSize", "#channelSizeUnit"], ["#wakeRa
 function payload() {
   const inMMDomain = $("#domainUnit").value === "mm";
   const mainChord = num(state.elements[0]?.chord_mm, 240.5);
-  const cellsRaw = $("#wallCells").value.trim();
-  const isCgrid = isCgridMode($("#topology").value);
   const smoothOutline = $("#splineOutline").checked;
   const wakeLegacy = $("#wakeLegacy").value === "1";
   const mesh = {
@@ -576,14 +573,12 @@ function payload() {
     curve_mode: "points",
     max_size_mm: num($("#maxSize").value, 30),
     min_size_mm: num($("#minSize").value, 0) || 0.5 * (state.lastDy1 || 0.0105),
-    curvature_points: num($("#curvature").value, 24),
     wake: $("#wake").value === "on",
     wake_length_c: num($("#wakeLen").value, 2),
     wake_start_c: wakeLegacy ? 0 : num($("#wakeStart").value, 0),
     wake_width_c: num($("#wakeWidthStart").value, 0.25),
     wake_ratio: sizeInMm("#wakeRatio", "#wakeSizeUnit", 20) / maxCellSize(),
     wake_shift_deg: num($("#wakeShift").value, 0),
-    bl_te_trim_c: num($("#teTrim").value, 0) / 100,
     domain: "rect",
     channel_size_mm: state.elements.length > 1 ? sizeInMm("#channelSize", "#channelSizeUnit", 0) : 0,
     channel_length_c: num($("#channelReach").value, 1),
@@ -597,21 +592,7 @@ function payload() {
     mesh.wake_width_start_c = num($("#wakeWidthStart").value, 0.25);
     mesh.wake_width_end_c = num($("#wakeWidthEnd").value, 0.3);
   }
-  if (cellsRaw) mesh.wall_cells = [Math.max(8, parseInt(cellsRaw, 10) || 8)];
-  if (isCgrid) {
-    mesh.cgrid_wake_columns = num($("#cgridColumns").value, 10);
-  }
-  if (mesh.topology === "quad" || mesh.topology === "tri") {
-    // Layers as geometry: the core start and the inter-element grading only work then.
-    mesh.layered_core = $("#layeredCore").checked;
-  }
-  if (mesh.topology === "cgrid_blocks") {
-    mesh.cgrid_block_rows = num($("#cgridBlockRows").value, 56);
-    // The first core row is the ramp off the inflation stack: 1.5 x the last layer.
-    mesh.cgrid_core_first_mult = num($("#coreFirstRow").value, 1.5);
-    mesh.wake = false;
-    mesh.aspect_cap = num($("#aspectCap").value, 8);
-  }
+  mesh.cgrid_wake_columns = num($("#cgridColumns").value, 10);
 
   const sizing = { mode: $("#mode").value, y_plus: num($("#yplus").value, 1),
     layers: num($("#layers").value, 16), growth: num($("#growth").value, 1.2) };
@@ -626,7 +607,7 @@ function payload() {
     elements: state.elements.map((e, i) => ({
       path: e.path, name: e.name, chord_mm: e.chord_mm, aoa_deg: e.aoa_deg,
       dx_c: e.dx_c, dy_c: e.dy_c,
-      pivot_frac: e.pivot_frac, mode: e.mode || "absolute", anchor: e.anchor || "front",
+      pivot_frac: e.pivot_frac, mode: e.mode || (i === 0 ? "absolute" : "relative"), anchor: e.anchor || "tail",
       n_per_surface: e.n_per_surface, te_gap_c: 0,
       mirror: ORIENT[$("#orientation").value], stack_aoa: 0,
       // Smooth outline is on/off; Surface pts is the only wall-resolution knob.
@@ -702,12 +683,9 @@ function setProgress(pct) {
 }
 
 function meshInputsValid() {
-  const mode = $("#topology").value;
-  if (mode === "cgrid_blocks" && state.elements.length !== 1) return false;
   for (const field of ["#maxSize", "#channelSize", "#wakeRatio"]) {
     if (!$(field).reportValidity()) return false;
   }
-  if (!isCgridMode(mode)) return true;
   return $("#cgridColumns").reportValidity();
 }
 
@@ -848,7 +826,7 @@ function showResult(jobId, r) {
   const ok = r.passed !== false;
   renderHistogram(r);
   $("#metrics").innerHTML = `
-    <div><b>${(r.quads + (r.triangles || 0)).toLocaleString()}</b><span>cells</span></div>
+    <div><b>${(r.quads + (r.triangles || 0) + (r.polygons || 0)).toLocaleString()}</b><span>cells</span></div>
     <div><b>${fmt(r.min_sj, 3)}</b><span>Minimum scaled Jacobian</span></div>
     <div><b>${r.zones.length}</b><span>zones</span></div>
     <div><b style="color:${ok ? "var(--good)" : "var(--warn)"}">${ok ? "pass" : "check"}</b><span>gates</span></div>`;
@@ -865,9 +843,9 @@ function showResult(jobId, r) {
   $("#cropCap").textContent =
     `element ${state.selElement + 1} trailing edge · window ${(win * 100).toFixed(2)} %c `
     + `(${(win * num((r.element_chord || [])[state.selElement] || 100, 100)).toFixed(2)} mm) · `
-    + `${r.quads} quads` + (r.triangles ? ` + ${r.triangles} tri` : "")
+    + `${r.quads} quads` + (r.triangles ? ` + ${r.triangles} tri` : "") + (r.polygons ? ` + ${r.polygons} polys` : "")
+    + (r.polygons && r.poly_min_angle_deg != null ? ` (min polygon angle ${fmt(r.poly_min_angle_deg, 1)}°` + (r.poly_sides_min != null ? `, ${r.poly_sides_min}-${r.poly_sides_max} sides)` : ")") : "")
     + (r.cgrid_wake_columns ? ` · TE fan: ${r.cgrid_wake_rows} radial rows, ${r.cgrid_wake_columns} sectors` : "")
-    + (r.cgrid_blocks ? ` · ${r.cgrid_blocks} structured core blocks, ${r.cgrid_block_rows} far-field rows` : "")
     + (r.cgrid_slot_rows ? ` · ${r.cgrid_slot_rows} slot rows` : "")
     + (r.cgrid_far_ratio > 1 ? ` · far-field width step ${r.cgrid_far_ratio.toFixed(2)}x` : "")
     + (failed.length ? ` · ${failed.length} gate(s) failed: ${failed.map((g) => g.name).join(", ")}` : " · gates pass");
@@ -952,37 +930,6 @@ function renderElementButtons(r) {
 }
 $("#refreshCrop").onclick = () => { if (state.lastRun) showResult(state.lastRun.jobId, state.lastRun.r); };
 
-/* Size map: rendered server-side from the same payload, before any meshing runs.
-   It toggles, so the button always names the state it will produce. */
-$("#sizeMap").onclick = async () => {
-  const fig = $("#mapFig");
-  const btn = $("#sizeMap");
-  if (!fig.classList.contains("hidden")) {
-    fig.classList.add("hidden");
-    btn.textContent = "Show size map";
-    return;
-  }
-  if (!state.elements.length) return log("upload coordinates first");
-  btn.disabled = true;
-  try {
-    const res = await api("/api/sizemap", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload()),
-    });
-    const blob = await res.blob();
-    if (state.mapUrl) URL.revokeObjectURL(state.mapUrl);   // old object URL, once
-    state.mapUrl = URL.createObjectURL(blob);
-    const img = $("#imgMap");
-    img.onload = () => {
-      img.classList.remove("ph");                          // reveal the image, not just the figure
-      fig.classList.remove("hidden");
-      btn.textContent = "Hide size map";
-    };
-    img.src = state.mapUrl;
-  } catch (e) { log(`size map: ${e.message}`); }
-  finally { btn.disabled = false; }
-};
-
 /* ---------------------------------------------------------------- chrome */
 $("#mode").onchange = () => {
   renderElements();
@@ -997,8 +944,6 @@ $("#domainUnit").onchange = () => { renderDomainUnits(); schedulePreview(); upda
 if ($("#batchOn")) $("#batchOn").onchange = () => $("#batchFields").classList.toggle("hidden", !$("#batchOn").checked);
 ["U", "rho", "Tc", "layers", "growth", "yplus"].forEach((id) => ($(`#${id}`).oninput = refreshSizing));
 $("#topology").onchange = () => { renderElements(); refreshSizing(); schedulePreview(); };
-// The switch changes which controls apply, so the locks have to follow it.
-$("#layeredCore").onchange = () => { renderElements(); refreshSizing(); schedulePreview(); };
 $("#splineOutline").onchange = () => { saveSettings(); schedulePreview(); };
 $("#boundaryMode").onchange = () => { saveSettings(); };
 $("#wingPos").onchange = () => {
@@ -1058,7 +1003,7 @@ function applyWakeModeBounds() {
 
 /* the wake-shape numbers only mean anything while refinement is on */
 function syncWakeRows() {
-  const off = $("#wake").value !== "on" || $("#topology").value === "cgrid_blocks";
+  const off = $("#wake").value !== "on";
   $("#wakeRows").classList.toggle("hidden", off);
   for (const id of ["#wakeLen", "#wakeStart", "#wakeWidthStart", "#wakeWidthEnd",
                     "#wakeRatio", "#wakeSizeUnit", "#wakeShift"]) {
@@ -1069,49 +1014,20 @@ function syncWakeRows() {
 
 function refreshHelps() {
   const topology = $("#topology").value;
-  const cgrid = isCgridMode(topology);
-  const blocked = topology === "cgrid_blocks";
   const multi = state.elements.length > 1;
-  const incompatible = blocked && multi;
-  $('#topology option[value="cgrid_blocks"]').disabled = multi;
-  $("#topologyHelp").textContent = incompatible
-    ? "Structured quad blocks require one airfoil. Choose another topology or remove the extra elements."
-    : TOPOLOGY_HELP[topology] || "";
-  $("#topologyHelp").classList.toggle("invalid", incompatible);
+  $("#topologyHelp").textContent = TOPOLOGY_HELP[topology] || "";
   for (const id of RUN_IDS) {
     const b = $(id);
-    b.dataset.lock = incompatible ? "1" : "";
-    b.disabled = incompatible || state.running;
+    b.dataset.lock = "";
+    b.disabled = state.running;
   }
-  $("#cgridColumnsRow").classList.toggle("hidden", !cgrid);
-  $("#cgridBlockRowsRow").classList.toggle("hidden", !blocked);
-  $("#coreFirstRowRow").classList.toggle("hidden", !blocked);
-  const layered = (topology === "quad" || topology === "tri") && $("#layeredCore").checked;
-  $("#layeredCoreRow").classList.toggle("hidden", !(topology === "quad" || topology === "tri"));
-
-  $("#cgridBlockRows").disabled = !blocked;
-  $("#coreFirstRow").disabled = !blocked;
   for (const id of ["#channelSizeRow", "#channelReachRow"]) {
-    $(id).classList.toggle("hidden", !multi || blocked);
-    $(id).querySelectorAll("input, select").forEach(el => { el.disabled = !multi || blocked; });
-  }
-  $("#aspectCapRow").classList.toggle("hidden", !blocked);
-  $("#aspectCap").disabled = !blocked;
-  for (const field of ["#maxSize", "#minSize", "#wake"]) {
-    const el = $(field);
-    el.disabled = blocked;
-    el.closest("label").classList.toggle("hidden", blocked);
+    $(id).classList.toggle("hidden", !multi);
+    $(id).querySelectorAll("input, select").forEach(el => { el.disabled = !multi; });
   }
   $("#splineHelp").textContent = SPLINE_HELP;
   lockField("#yplus", $("#mode").value !== "yplus" && "Fixed-height mode calculates y⁺ from the first-layer height.");
-  lockField("#wallCells", (cgrid || layered) && "Geometry layers take wall density from each element’s Surface pts.");
-  lockField("#curvature", (cgrid || layered) && "C-grid sizes come from the layer stack, the fan and max/min size; gmsh curvature sizing is not used.");
-  lockField("#teTrim", (cgrid || layered) && "The tail fan terminates the layers at the tip, so a layer cutoff is not needed.");
-
   syncWakeRows();
-  $("#sizeMap").classList.toggle("hidden", cgrid);
-  $("#sizeMap").parentElement.classList.toggle("hidden", cgrid);
-  if (cgrid) $("#mapFig").classList.add("hidden");
 }
 /* The select converts the four domain numbers and renames their unit tag, so a
    value typed in mm is never read as a chord multiple afterwards. */
@@ -1142,12 +1058,12 @@ function log(line) {
 
 /* ---------------------------------------------------------------- settings persistence */
 const SKEY = "airmesh.settings.v6";   // v6: the spline outline is an on/off switch
-const FIELD_IDS = ["U", "rho", "Tc", "layers", "growth", "mode", "yplus", "wallCells",
-  "topology", "splineOutline", "maxSize", "minSize", "curvature", "wake", "wakeLen",
+const FIELD_IDS = ["U", "rho", "Tc", "layers", "growth", "mode", "yplus",
+  "topology", "splineOutline", "maxSize", "minSize", "wake", "wakeLen",
   "wakeStart", "wakeWidthStart", "wakeWidthEnd", "wakeLegacy",
-  "inlet", "outlet", "topc", "bottomc", "boundaryMode", "outDir", "window", "teTrim",
+  "inlet", "outlet", "topc", "bottomc", "boundaryMode", "outDir", "window",
   "wingPos", "turbInt", "turbRatio",
-  "wakeRatio", "wakeShift", "cgridColumns", "cgridBlockRows", "coreFirstRow", "layeredCore", "aspectCap", "wakeSizeUnit",
+  "wakeRatio", "wakeShift", "cgridColumns", "wakeSizeUnit",
   "channelSize", "channelSizeUnit", "channelReach",
   "offsetUnit", "domainUnit", "orientation", "knob", "start", "stop", "step"];
 
@@ -1165,10 +1081,13 @@ function loadSettings() {
   if (!("splineOutline" in s) && "splineDensity" in s) {
     s.splineOutline = Number(s.splineDensity) > 0;
   }
+  // v6 topologies (quad/tri/cgrid/cgrid_adjacent names) map onto the three 5.0 C-grid modes.
+  if (s.topology && TOPO_MIGRATE[s.topology]) s.topology = TOPO_MIGRATE[s.topology];
   FIELD_IDS.forEach((id) => {
     const el = $(`#${id}`);
     if (el && id in s) { if (el.type === "checkbox") el.checked = !!s[id]; else el.value = s[id]; }
   });
+  if (!isCgridMode($("#topology").value)) $("#topology").value = "quadrilateral";
   // v6 saved a single wakeWidth (half-width at the TE) and implicitly flared it
   // by 0.10 chord per chord downstream. Restore that as the equivalent
   // start/end half-width pair, matching the legacy Gmsh field.
@@ -1188,7 +1107,7 @@ function loadSettings() {
     const len = num($("#wakeLen").value, 2);
     $("#wakeWidthEnd").value = String(Number((w0 + 0.10 * len).toPrecision(10)));
   }
-  if (!$("#topology").value) $("#topology").value = "quad";
+
   if (!$("#wingPos").value) $("#wingPos").value = "front";
   const sectors = $("#cgridColumns");
   if (!sectors.checkValidity()) sectors.value = "10";

@@ -14,8 +14,16 @@ from pathlib import Path
 import numpy as np
 
 
-def read_msh(msh: str | Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, list]]:
-    """(xy_mm, quads, tris, {zone: [(a, b), ...]}) from an airmesh MSH 2.2 file."""
+def read_msh(msh: str | Path) -> tuple[np.ndarray, np.ndarray, np.ndarray,
+                                       dict[str, list], list[tuple[int, ...]]]:
+    """(xy_mm, quads, tris, {zone: [(a, b), ...]}, polys) from an airmesh MSH file.
+
+    Reads both MSH 2.2 and MSH 4.2 (Gmsh 5.0 polygon cells): quads (type 3) and
+    triangles (type 2) come from the 2D entities' element blocks, polygons from
+    ``getPolygons`` (which returns the polygon node tags concatenated, split by
+    the per-polygon node counts), and boundary edges from the 1D line elements
+    of the named physical groups.
+    """
     import gmsh
 
     gmsh.initialize()
@@ -28,7 +36,7 @@ def read_msh(msh: str | Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[
         xy = np.asarray(xyz, dtype=float).reshape(-1, 3)[:, :2]
         row = {int(tag): i for i, tag in enumerate(tags)}
 
-        quads, tris = [], []
+        quads, tris, polys = [], [], []
         for dim, tag in gmsh.model.getEntities(2):
             types, _, nodes = gmsh.model.mesh.getElements(dim, tag)
             for kind, block in zip(types, nodes):
@@ -38,7 +46,12 @@ def read_msh(msh: str | Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[
                 elif kind == 2:
                     tris.append(np.array([row[int(v)] for v in np.asarray(block).ravel()],
                                          dtype=int).reshape(-1, 3))
-        if not quads and not tris:
+            _, poly_nodes, poly_counts = gmsh.model.mesh.getPolygons(tag)
+            flat = [row[int(v)] for v in np.asarray(poly_nodes).ravel()]
+            polys.extend(tuple(part.tolist()) for part in
+                         np.split(np.array(flat, dtype=int), np.cumsum(poly_counts)[:-1])
+                         if len(part))
+        if not quads and not tris and not polys:
             raise ValueError("no cells in this mesh")
 
         boundary: dict[str, list] = {}
@@ -51,7 +64,7 @@ def read_msh(msh: str | Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[
                                  dtype=int).reshape(-1, 2)
                 boundary.setdefault(name, []).extend(map(tuple, edges.tolist()))
         return (xy, np.vstack(quads) if quads else np.empty((0, 4), int),
-                np.vstack(tris) if tris else np.empty((0, 3), int), boundary)
+                np.vstack(tris) if tris else np.empty((0, 3), int), boundary, polys)
     finally:
         gmsh.finalize()
 
@@ -73,11 +86,11 @@ def main(argv: list[str] | None = None) -> int:
 
     from . import export_fluent
 
-    xy, quads, tris, boundary = read_msh(args.msh)
+    xy, quads, tris, boundary, polys = read_msh(args.msh)
     written = export_fluent.write(Path(args.out), xy, quads, boundary, tris,
-                                  boundary_mode=args.boundary_mode)
-    print(f"wrote {written} ({len(quads)} quads + {len(tris)} triangles, "
-          f"{len(boundary)} zones)")
+                                  boundary_mode=args.boundary_mode, polys=polys)
+    print(f"wrote {written} ({len(quads)} quads + {len(tris)} triangles + "
+          f"{len(polys)} polygons, {len(boundary)} zones)")
     return 0
 
 

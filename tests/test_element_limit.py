@@ -74,8 +74,7 @@ def test_placement_accepts_seven_and_rejects_eight(tmp_path):
 def test_cgrid_builder_rejects_eight_elements_before_gmsh(tmp_path):
     elems = [np.zeros((4, 2)) for _ in range(8)]
     with pytest.raises(ValueError, match=r"C-grid requires 1 to 7 elements"):
-        mesher._build_cgrid(elems, SimpleNamespace(topology="cgrid"),
-                            str(tmp_path / "x.msh"))
+        mesher.build(elems, mesher.MeshParams(topology="triangular"))
 
 
 def test_ui_and_readme_are_aligned_with_seven():

@@ -12,13 +12,11 @@
 // Asserts:
 //  - three uploads in successive batches retain 7 elements (3 + 4 in the UI)
 //  - an eighth upload is refused client-side with the seven-element message
-//  - cgrid_blocks is disabled for a multi-element stack
-//  - the default Generate (quad + Geometry layers checked) posts
-//    mesh.layered_core = true and the completed job carries a positive
-//    cgrid_core_quads count plus cgrid fan metrics, proving build() promoted
-//    quad -> cgrid_quad (the effective topology); job metadata is checked here,
-//    while exported-MSH artifact readback (non-empty airfoil_N_wall boundaries)
-//    is verified by the 7-element E2E script.
+//  - every topology is a C-grid build (5.0 removed Geometry layers and cgrid_blocks)
+//  - the default Generate posts the quadrilateral C-grid topology and the
+//    completed job carries positive cgrid_core_quads plus cgrid fan metrics;
+//    exported-MSH artifact readback (non-empty airfoil_N_wall boundaries) is
+//    verified by the 7-element E2E script.
 import { chromium } from "playwright-core";
 import fs from "node:fs";
 import os from "node:os";
@@ -111,24 +109,30 @@ try {
     afterEight.n === 7 && afterEight.log.includes("At most 7 airfoil elements can be loaded at once."),
     JSON.stringify({ n: afterEight.n, log: afterEight.log.slice(0, 160) }));
 
-  // 3) cgrid_blocks option disabled for the multi-element stack
-  const blockedOption = await page.evaluate(() => document.querySelector('#topology option[value="cgrid_blocks"]').disabled);
-  check("cgrid_blocks disabled for a multi-element stack", blockedOption === true);
+  // 3) only the three C-grid topologies exist; the removed controls are gone
+  const topoOptions = await page.evaluate(() => ({
+    values: [...document.querySelectorAll("#topology option")].map((o) => o.value),
+    legacy: ["layeredCore", "cgridBlockRows", "coreFirstRow", "aspectCap",
+             "wallCells", "curvature", "teTrim", "sizeMap"]
+      .filter((id) => document.getElementById(id)),
+  }));
+  check("topology select exposes triangular / quadrilateral / polyhedral only",
+    JSON.stringify(topoOptions.values) === JSON.stringify(["triangular", "quadrilateral", "polyhedral"])
+      && topoOptions.legacy.length === 0,
+    JSON.stringify(topoOptions));
 
-  // Separate the seven sections (offsets in main chords) and keep the
-  // documented default topology (quad) with Geometry layers checked.
+  // Separate the seven sections (offsets in main chords).
   await page.uncheck("#splineOutline");
   for (let i = 1; i < 7; i++) {
     await page.fill(`.el[data-i="${i}"] input[data-k="dy"]`, String(2.2 * i));
   }
   const uiState = await page.evaluate(() => ({
     topology: document.querySelector("#topology").value,
-    layeredCore: document.querySelector("#layeredCore").checked,
     dys: state.elements.map((e) => e.dy_c),
     orientation: document.querySelector("#orientation").value,
   }));
-  check("UI defaults: quad topology with Geometry layers checked",
-    uiState.topology === "quad" && uiState.layeredCore === true, JSON.stringify(uiState));
+  check("UI default is the quadrilateral C-grid topology",
+    uiState.topology === "quadrilateral", JSON.stringify(uiState));
 
   // 4) submit the job through the real Generate button and watch it complete
   const responsePromise = page.waitForResponse(
@@ -148,10 +152,10 @@ try {
     if (job.status === "done" || job.status === "error") break;
     await new Promise((r) => setTimeout(r, 600));
   }
-  const reqOk = !!meshPayload && meshPayload.mesh?.topology === "quad"
-    && meshPayload.mesh?.layered_core === true && (meshPayload.elements || []).length === 7;
-  check("posted payload: 7 elements, topology quad, layered_core true", reqOk,
-    meshPayload ? JSON.stringify({ n: meshPayload.elements?.length, topology: meshPayload.mesh?.topology, layered_core: meshPayload.mesh?.layered_core }) : "no payload captured");
+  const reqOk = !!meshPayload && meshPayload.mesh?.topology === "quadrilateral"
+    && !("layered_core" in (meshPayload.mesh || {})) && (meshPayload.elements || []).length === 7;
+  check("posted payload: 7 elements, topology quadrilateral, no retired layered_core", reqOk,
+    meshPayload ? JSON.stringify({ n: meshPayload.elements?.length, topology: meshPayload.mesh?.topology }) : "no payload captured");
 
   const res = job?.result || {};
   const walls = Array.from({ length: 7 }, (_, i) => `airfoil_${i + 1}_wall`);
@@ -164,7 +168,7 @@ try {
     JSON.stringify(zones));
   const effectiveCgrid = (res.cgrid_core_quads || 0) > 0 && (res.cgrid_wake_rows || 0) > 0
     && (res.cgrid_wake_columns || 0) > 0;
-  check("effective topology is cgrid_quad: positive cgrid_core_quads + fan metrics",
+  check("C-grid build: positive cgrid_core_quads + fan metrics",
     effectiveCgrid, JSON.stringify({ cgrid_core_quads: res.cgrid_core_quads, cgrid_wake_rows: res.cgrid_wake_rows, cgrid_wake_columns: res.cgrid_wake_columns }));
   check("no browser page errors", pageErrors.length === 0, pageErrors.slice(0, 2).join(" | "));
   if (process.env.AIRMESH_SCREENSHOT) {
@@ -182,4 +186,4 @@ if (failures.length) {
   console.log(`RESULT FAIL: ${failures.length} check(s): ${failures.join("; ")}`);
   process.exit(1);
 }
-console.log("RESULT PASS: seven-element browser upload cap + default layered-core effective topology verified");
+console.log("RESULT PASS: seven-element browser upload cap + default C-grid topology verified");

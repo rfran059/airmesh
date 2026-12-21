@@ -1,50 +1,61 @@
-"""The gmsh topologies behind one interface.
+"""The three C-grid topologies behind one interface.
 
-``quad``       quad boundary layers + a recombined (Blossom) quad-dominant core.
-``tri``        quad boundary layers + an isotropic triangular core.
-``cgrid``      structured wall strips, radial tail fans and nose guides, then a
-               triangular core outside all interface rings.
-``cgrid_quad`` the same structured blocks with a recombined quad-dominant core.
+Every topology builds the structured wall strips, radial tail fans and nose
+guides as geometry (the C-grid blocking in :mod:`airmesh.cgrid`), so the
+inflation stack, the wake channel and the core interface are real geometry
+boundaries instead of a gmsh BoundaryLayer field. The topology selects what
+fills the core outside the interface rings:
 
-``quad`` and ``tri`` are configured on a gmsh session (:func:`configure`).
-C-grid blocking is analytic (:mod:`airmesh.cgrid`). The legacy all-structured
-O-grid was removed: its shell blending could not produce a valid grid, and the
-C-grid replaces it with a blocking that actually conforms.
+``triangular``     an isotropic triangular core (gmsh Frontal-Delaunay).
+``quadrilateral``  a recombined quad-dominant core (Frontal-Delaunay for quads
+                   or Delaunay + Blossom full-quad recombination).
+``polyhedral``     the triangular core agglomerated into 4-8 sided convex
+                   polygons (:mod:`airmesh.polycore`), written as Gmsh polygon
+                   elements (MSH 4.2, type 34) and Fluent 2D polyhedral cells.
+
+The legacy unstructured ``quad``/``tri`` modes (gmsh BoundaryLayer field) and
+the single-element mapped ``cgrid_blocks`` mode were removed in 5.0: the
+former were always promoted to the C-grid modes by the default geometry-layer
+setting, and the latter only worked for one airfoil. Their names are accepted
+as aliases where an old payload still uses them, except ``cgrid_blocks``.
 """
 
 from __future__ import annotations
 
 MAX_ELEMENTS = 7
-CGRID_MODES = ("cgrid", "cgrid_quad", "cgrid_blocks")
+TOPOLOGIES = ("triangular", "quadrilateral", "polyhedral")
+CGRID_MODES = TOPOLOGIES
+
+# Old payload / script names kept as aliases; they map onto the C-grid mode
+# with the same cell type (the old quad/tri modes ended up C-grid builds once
+# geometry layers were on by default).
+_ALIASES = {
+    "cgrid": "triangular",
+    "tri": "triangular",
+    "cgrid_quad": "quadrilateral",
+    "quad": "quadrilateral",
+    "cgrid_poly": "polyhedral",
+    "poly": "polyhedral",
+}
+_REMOVED = {
+    "cgrid_blocks": ("The structured all-quad blocks topology was removed in 5.0; "
+                     "choose 'quadrilateral' (C-grid + quad-dominant core) instead."),
+}
+
+
+def canonical(name: str) -> str:
+    """Canonical topology name; old names map onto their C-grid successor."""
+    if name in TOPOLOGIES:
+        return name
+    if name in _REMOVED:
+        raise ValueError(_REMOVED[name])
+    if name in _ALIASES:
+        return _ALIASES[name]
+    raise ValueError(f"topology must be one of {', '.join(TOPOLOGIES)}; got {name!r}")
 
 
 def validate_element_count(mode: str, count: int) -> None:
-    if mode == "cgrid_blocks" and count != 1:
-        raise ValueError("Structured quad blocks require a single element. Choose another topology for multiple elements.")
-TOPOLOGIES = ("quad", "tri", *CGRID_MODES)
-
-
-# --------------------------------------------------------------------------
-# gmsh topologies
-# --------------------------------------------------------------------------
-def configure(gmsh, params) -> None:
-    """Mesh options for the unstructured topologies (call before generate)."""
-    quad = params.topology == "quad"
-    gmsh.option.setNumber("Mesh.Algorithm", 8 if quad else 6)
-    gmsh.option.setNumber("Mesh.RecombineAll", 1 if quad else 0)
-    if quad:
-        gmsh.option.setNumber("Mesh.RecombinationAlgorithm", 1)
-    gmsh.option.setNumber("Mesh.BoundaryLayerFanElements", int(params.bl_fan_elements))
-
-
-def optimize(gmsh, topology: str) -> list[str]:
-    """Smoothing passes; returns the names actually applied."""
-    wanted = ("Laplace2D", "Laplace2D") if topology == "quad" else ("Laplace2D",)
-    done = []
-    for name in wanted:
-        try:
-            gmsh.model.mesh.optimize(name)
-            done.append(name)
-        except Exception:
-            pass
-    return done
+    """Every C-grid topology builds a stack of 1..MAX_ELEMENTS elements."""
+    canonical(mode)
+    if not 1 <= count <= MAX_ELEMENTS:
+        raise ValueError(f"C-grid requires 1 to {MAX_ELEMENTS} elements")
