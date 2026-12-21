@@ -10,9 +10,9 @@ regenerable script.
 ## Quickstart (Windows)
 
 1. **Download the entire pack.** On GitHub choose **Code → Download ZIP** and extract
-   everything (or clone the repository). Keep `airmesh.py`, `airmesh.pyw`, `airmesh/`,
-   `static/` and the rest of the pack together in one folder — copying only `airmesh.py`
-   will not run.
+   everything (or clone the repository). The headless entry point `airmesh.py` sits alone
+   at the top of the folder; keep it beside the `airmesh/`, `static/`, `docs/`, `desktop/`
+   and `tests/` folders — copying only `airmesh.py` will not run.
 2. **Install Gmsh 5.0.** The Python API comes from pip into the Python 3.12 interpreter
    that runs airmesh:
 
@@ -25,11 +25,10 @@ regenerable script.
    (`gmsh-5.0.0-Windows64/gmsh.exe`, as on this machine) is found automatically for
    **Open in Gmsh**; `/api/health` reports the Python module's version (must be 5.0.0 —
    polygonal cells use the 5.0 `addPolygons` API and element type 34).
-3. **Double-click the Python script `airmesh.pyw`.** It starts airmesh without a
-   console window and opens `http://127.0.0.9:8090/` in your browser. If anything goes
-   wrong (for example the port is occupied or the Python packages are missing), a
-   message box explains what happened. From a terminal you can also run
-   `python airmesh.py`.
+3. **Run `python airmesh.py` from the top folder** — it starts airmesh, serves
+   `http://127.0.0.9:8090/` and opens your browser. For a no-console launch,
+   double-click `desktop/airmesh.pyw`; if anything goes wrong (for example the port is
+   occupied or the Python packages are missing), a message box explains what happened.
 
 On a fresh machine, install Python 3.12 and the packages once:
 
@@ -564,7 +563,9 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
 ## Layout
 
 ```
-airmesh.py                    entry point (host/port/browser)
+airmesh.py                    headless entry point — the only file at the top level
+docs/README.md                this guide
+desktop/airmesh.pyw           optional no-console Windows double-click wrapper
 airmesh/api.py                FastAPI: upload, sizing, mesh, batch, jobs, preview, fs,
                               downloads + on-demand Fluent export (registry-authorized)
 airmesh/output.py             output plans, publication primitives, journals, locks,
@@ -596,5 +597,6 @@ airmesh/preview.py            crop/overview rendering
 airmesh/preview_cli.py        preview subprocess entry
 airmesh/processes.py          subprocess/headless helpers
 static/                       single-page UI (no build step)
-tests/                        pytest suite (unit + gmsh integration + hardening)
+tests/                        pytest suite (unit + gmsh integration + hardening);
+                              its package.json/pytest.ini and browser harness live here
 ```

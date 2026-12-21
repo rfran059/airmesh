@@ -83,7 +83,7 @@ def test_ui_and_readme_are_aligned_with_seven():
     assert "> MAX_ELEMENTS" in js
     html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
     assert "1–7 files" in html
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    readme = (ROOT / "docs" / "README.md").read_text(encoding="utf-8")
     assert "Upload 1–7 coordinate files" in readme
     assert "1–7 elements are supported" in readme
     assert "Element limit is seven" in readme

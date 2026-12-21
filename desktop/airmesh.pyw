@@ -1,8 +1,9 @@
 """Windows Explorer entry point: start airmesh without opening a console.
 
-Double-clicking starts the detached host (or reuses one that is already
-running and opens its page). Because pythonw.exe has no console, a failed
-launch is reported in a native message box instead of vanishing silently.
+Double-clicking (from the desktop/ folder) starts the detached host (or reuses
+one that is already running and opens its page). Because pythonw.exe has no
+console, a failed launch is reported in a native message box instead of
+vanishing silently.
 """
 import io
 import runpy
@@ -53,7 +54,9 @@ def _exit_message(exc: SystemExit) -> str:
 
 
 def _run() -> int:
-    entry = Path(__file__).with_name("airmesh.py")
+    # This wrapper lives in desktop/ beside the package; the headless entry
+    # point stays at the repository root so it is the one file to find.
+    entry = Path(__file__).resolve().parent.parent / "airmesh.py"
     if sys.stdout is not None and sys.stderr is not None:
         # Console mode: let the original SystemExit (or any other exception)
         # propagate unchanged so CPython 3.12 handles exit status, stderr text

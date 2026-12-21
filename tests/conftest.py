@@ -29,6 +29,12 @@ import pytest  # noqa: E402
 from airmesh import runner  # noqa: E402
 
 
+def pytest_configure(config):
+    # Registered here (not only in tests/pytest.ini) so plain `pytest` from the
+    # repo root works after the config moved next to the tests.
+    config.addinivalue_line("markers", "slow: real gmsh meshing (>1s)")
+
+
 @pytest.fixture(autouse=True)
 def _isolated_history(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "HISTORY", tmp_path / "runs" / "jobs.json")

@@ -1,8 +1,9 @@
-"""airmesh.pyw double-click entry point.
+"""desktop/airmesh.pyw double-click entry point.
 
 pythonw.exe has no console, so a refused/failed launch must not vanish: the
-entry redirects output while running airmesh.py and reports a non-zero exit
-in a native message box (captured here by monkeypatching ``_message_box``).
+entry redirects output while running airmesh.py at the repository root and
+reports a non-zero exit in a native message box (captured here by
+monkeypatching ``_message_box``).
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PYW = ROOT / "airmesh.pyw"
+PYW = ROOT / "desktop" / "airmesh.pyw"
 
 
 def _load_pyw(path: Path):
@@ -27,7 +28,8 @@ def _load_pyw(path: Path):
 
 def _tmp_entry(tmp_path: Path, body: str) -> Path:
     (tmp_path / "airmesh.py").write_text(body, encoding="utf-8")
-    pyw = tmp_path / "airmesh.pyw"
+    (tmp_path / "desktop").mkdir(exist_ok=True)
+    pyw = tmp_path / "desktop" / "airmesh.pyw"
     pyw.write_text(PYW.read_text(encoding="utf-8"), encoding="utf-8")
     return pyw
 
@@ -105,7 +107,7 @@ def test_no_console_exception_is_reported_as_failure(tmp_path, monkeypatch):
 
 def test_console_mode_preserves_string_exit_message(tmp_path, capsys):
     # Console mode propagates the original SystemExit to CPython; compare the
-    # real subprocess result of `python airmesh.pyw` with `python airmesh.py`
+    # real subprocess result of `desktop/airmesh.pyw` with `python airmesh.py`
     # byte-for-byte (status, stdout, stderr) for the SystemExit edge cases.
     import os
     import shutil
@@ -143,10 +145,11 @@ def test_console_mode_preserves_string_exit_message(tmp_path, capsys):
         wrapped.mkdir()
         (direct / "airmesh.py").write_text(body, encoding="utf-8")
         (wrapped / "airmesh.py").write_text(body, encoding="utf-8")
-        shutil.copy2(PYW, wrapped / "airmesh.pyw")
+        (wrapped / "desktop").mkdir()
+        shutil.copy2(PYW, wrapped / "desktop" / "airmesh.pyw")
         a = subprocess.run([sys.executable, "airmesh.py"], cwd=direct, env=env,
                            capture_output=True, text=True, timeout=30)
-        b = subprocess.run([sys.executable, "airmesh.pyw"], cwd=wrapped, env=env,
+        b = subprocess.run([sys.executable, "desktop/airmesh.pyw"], cwd=wrapped, env=env,
                            capture_output=True, text=True, timeout=30)
         norm = lambda s, d: s.replace(str(d), "<dir>")  # traceback shows the temp dir
         assert (b.returncode, norm(b.stdout, wrapped), norm(b.stderr, wrapped)) == (
