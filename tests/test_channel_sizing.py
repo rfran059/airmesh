@@ -124,7 +124,7 @@ def test_removed_core_controls_are_not_exposed():
         assert gone not in html, gone
     assert 'id="cgridColumns"' in html
     assert 'id="topology"' in html
-    for mode in ('triangular', 'quadrilateral', 'polyhedral'):
+    for mode in ('triangular', 'quadrilateral', 'polyhedral', 'hexagonal'):
         assert f'<option value="{mode}"' in html
     assert '<option value="quad"' not in html
 

@@ -6,6 +6,8 @@ Topologies
 ``quadrilateral`` : C-grid geometry layers + recombined quad-dominant core
 ``polyhedral``    : C-grid geometry layers + 4-8 sided polygonal core
                     (Gmsh 5.0 polygon elements, MSH 4.2)
+``hexagonal``     : C-grid geometry layers + hexagon-dominant dual polygon core
+                    of the recombined quad core (MSH 4.2 polygons)
 
 Every topology builds the wall strips, tail fans and nose guides as geometry
 (:mod:`airmesh.cgrid`); there is no gmsh BoundaryLayer field path any more.
@@ -98,7 +100,7 @@ class MeshParams:
         mismatched ``msh_version`` token.
         """
         mode = topology.canonical(self.topology)
-        version = "4.2" if mode == "polyhedral" else "2.2"
+        version = "4.2" if mode in ("polyhedral", "hexagonal") else "2.2"
         if mode == self.topology and version == self.msh_version:
             return self
         return dataclasses.replace(self, topology=mode, msh_version=version)
@@ -113,7 +115,7 @@ class MeshParams:
         if self.msh_version not in MSH_VERSIONS:
             raise ValueError("msh_version must be '2.2' or '4.2' (it is interpolated "
                              "into generated case scripts, so it must be an allowlisted token)")
-        expected_msh = "4.2" if mode == "polyhedral" else "2.2"
+        expected_msh = "4.2" if mode in ("polyhedral", "hexagonal") else "2.2"
         if self.msh_version != expected_msh:
             raise ValueError(
                 f"{mode} writes MSH {expected_msh}; got msh_version {self.msh_version!r}")

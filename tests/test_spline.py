@@ -379,7 +379,7 @@ def test_open_blunt_te_close_keeps_a_sharp_cusp_at_dense_spacing(tmp_path):
 @pytest.mark.skipif(not BE183_055_FIXTURE.is_file(),
                     reason="Be 183-055 Benzing fixture not available")
 def test_be183_055_stock_18_builds_every_cgrid_topology():
-    """Stock 18 Surface pts, Smooth outline on: all three C-grid topologies
+    """Stock 18 Surface pts, Smooth outline on: all four C-grid topologies
     must build instead of failing the sharp trailing-edge check."""
     spec = placement.ElementSpec(
         path=str(BE183_055_FIXTURE), chord_mm=100.0, spline=True,
@@ -387,7 +387,7 @@ def test_be183_055_stock_18_builds_every_cgrid_topology():
     pts = placement.place([spec])
     s = sizing.solve(sizing.Flow(U=15.0, chord_mm=100.0), y_plus=2.0,
                      layers=4, growth=1.2)
-    for topology in ("triangular", "quadrilateral", "polyhedral"):
+    for topology in ("triangular", "quadrilateral", "polyhedral", "hexagonal"):
         params = mesher.MeshParams(
             topology=topology, dy1_mm=s.dy1_mm,
             layers=4, growth=1.2, max_size_mm=25.0, min_size_mm=0.05)

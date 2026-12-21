@@ -5,7 +5,7 @@ import dataclasses
 
 import numpy as np
 
-from . import polycore, quality
+from . import hexcore, polycore, quality
 
 
 def _cross(a, b):
@@ -221,6 +221,7 @@ def _wake_guide_start(xy, arc, downstream, fraction):
 
 def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core):
     import gmsh
+    prefix_count = len(xy)
 
     gmsh.initialize(readConfigFiles=False)
     try:
@@ -299,7 +300,7 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core)
         best, best_score = None, (-np.inf, -np.inf)
         if p.cgrid_core_algo:
             algorithms = (int(p.cgrid_core_algo),)
-        elif p.topology == 'quadrilateral':
+        elif p.topology in ('quadrilateral', 'hexagonal'):
             algorithms = (8, 6)          # 8 measured best: 99.99 % quads, core sj 0.64
         else:
             algorithms = (6, 5)
@@ -307,7 +308,7 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core)
             gmsh.option.setNumber('Mesh.Algorithm', algorithm)
             gmsh.model.mesh.generate(2)
             gmsh.model.mesh.optimize('Laplace2D', niter=8)
-            if p.topology == 'quadrilateral':
+            if p.topology in ('quadrilateral', 'hexagonal'):
                 gmsh.option.setNumber('Mesh.RecombinationAlgorithm', 3)   # blossom, full-quad
                 gmsh.model.mesh.recombine()
             core = _join_core(gmsh, surf, xy, tags, curves, outer_groups, guides)
@@ -331,6 +332,15 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core)
             polys, leftover = polycore.polygonize(points, tris)
             tris = (np.asarray(leftover, dtype=int).reshape(-1, 3)
                     if len(leftover) else np.zeros((0, 3), dtype=int))
+        elif p.topology == 'hexagonal':
+            # The hex topology replaces the whole quad core with the dual cell
+            # complex of its triangulation: boundary cells own the ring edges
+            # (conforming, no ring node moves) and interior vertices become the
+            # 4-8 sided core cells, mostly hexagons.
+            points, polys, boundary = hexcore.hexagonize(
+                points, quads, tris, boundary, preserve=prefix_count)
+            quads = np.zeros((0, 4), dtype=int)
+            tris = np.zeros((0, 3), dtype=int)
         return points, quads, tris, polys, boundary, len(guides)
     finally:
         gmsh.finalize()
@@ -409,7 +419,7 @@ def build_grid(contours, p, rect_domain, configure_core=None):
         wall, outward, downstream, chord = _wall_frame(contour)
         _check_interface(wall[:-1], chord)
         nose_col = None
-        if bands and p.topology == 'quadrilateral':
+        if bands and p.topology in ('quadrilateral', 'hexagonal'):
             le = wall[len(wall) // 2].copy()
             initial = len(wall)
             wall, outward = _gap_stations(wall, outward, bands, pe, pe.channel_size_mm, chord)

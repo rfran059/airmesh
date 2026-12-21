@@ -202,6 +202,59 @@ def test_polyhedral_core_writes_convex_polygons_in_msh42(tmp_path, angle):
         box_area - area(wall), rel=1e-9)
 
 
+@pytest.mark.parametrize('angle', [0, 12])
+def test_hexagonal_core_is_hexagon_dominant_and_conforming(tmp_path, angle):
+    """The separate hex topology writes a dual polygon core whose majority cells are hexagons."""
+    wall = sharp_section(angle)
+    p = mesher.MeshParams(topology='hexagonal', dy1_mm=0.01, layers=16, max_size_mm=30,
+                          inlet_c=2, outlet_c=4, top_c=2, bottom_c=2)
+    out = tmp_path / 'hex.msh'
+    result = mesher.build_and_write([wall], p, out)
+    assert result.passed, result.gates
+    assert result.metrics['polys'] > 0 and result.metrics['tris'] == 0
+    hist = result.metrics['poly_sides_hist']
+    assert set(hist) <= {'4', '5', '6', '7', '8'}
+    assert int(max(hist, key=lambda k: hist[k])) == 6
+    assert hist['6'] > sum(v for k, v in hist.items() if k != '6')
+    text = out.read_text(encoding='ascii', errors='replace')[:80]
+    assert '$MeshFormat' in text and '4.2' in text
+    xy, quads, tris, polys, zones = read_mesh(out)
+    assert len(tris) == 0 and len(polys) == result.metrics['polys']
+    assert set(zones) == {'inlet', 'outlet', 'top', 'bottom', 'airfoil_1_wall', 'fluid'}
+    assert all(4 <= len(poly) <= 8 for poly in polys)
+    assert np.all(quality.polygon_sj(xy, polys) > 0)
+    assert result.metrics['min_poly_sj'] >= quality.SJ_FLOOR - 1e-9
+    assert result.metrics['polys_below_15deg'] == 0
+    def area(polygons):
+        following = np.roll(polygons, -1, axis=-2)
+        return (polygons[..., 0] * following[..., 1] - polygons[..., 1] * following[..., 0]).sum() / 2
+    box_area = 7 * np.ptp(wall[:, 0]) * (np.ptp(wall[:, 1]) + 4 * np.ptp(wall[:, 0]))
+    poly_area = sum(area(xy[np.asarray(poly)]) for poly in polys)
+    assert area(xy[quads]) + poly_area == pytest.approx(box_area - area(wall), rel=1e-9)
+    edges = Counter(tuple(sorted((int(a), int(b)))) for cells in (quads, polys)
+                    for cell in cells for a, b in zip(cell, np.roll(cell, -1)))
+    assert max(edges.values()) == 2
+    assert {edge for edge, n in edges.items() if n == 1} == {
+        edge for boundary in zones.values() for edge in boundary}
+
+
+def test_hexagonal_two_elements_build_and_pass(tmp_path):
+    walls = [sharp_section(), sharp_section(12) * 0.72 + [70, -18]]
+    p = mesher.MeshParams(topology='hexagonal', layers=16, cgrid_wake_columns=20)
+    out = tmp_path / 'hex_stack.msh'
+    result = mesher.build_and_write(walls, p, out)
+    assert result.passed, result.gates
+    assert result.metrics['inverted'] == 0
+    assert result.metrics['polys'] > 0
+    hist = result.metrics['poly_sides_hist']
+    assert int(max(hist, key=lambda k: hist[k])) == 6
+    xy, quads, tris, polys, zones = read_mesh(out)
+    assert len(tris) == 0 and len(polys) == result.metrics['polys']
+    assert len(zones['airfoil_1_wall']) == len(zones['airfoil_2_wall']) == 180
+    assert max(Counter(tuple(sorted((int(a), int(b)))) for cells in (quads, polys)
+                       for cell in cells for a, b in zip(cell, np.roll(cell, -1))).values()) == 2
+
+
 def test_metrics_report_the_worst_quad_angle():
     """A thin quad can keep a positive scaled Jacobian, so report the angle too."""
     from airmesh import quality
@@ -251,7 +304,7 @@ BE_123_125 = """Be 123-125 Benzing
 """
 
 
-@pytest.mark.parametrize('mode', ['triangular', 'quadrilateral', 'polyhedral'])
+@pytest.mark.parametrize('mode', ['triangular', 'quadrilateral', 'polyhedral', 'hexagonal'])
 def test_shallow_domain_with_oversized_min_size_still_passes(tmp_path, mode):
     """A shallow top clips a tilted wake guide; a 20 mm floor against a 0.09 mm
     layer interface forces slivers. Neither may turn a deliverable case into a
@@ -272,7 +325,10 @@ def test_shallow_domain_with_oversized_min_size_still_passes(tmp_path, mode):
     assert result.metrics['cgrid_wake_guides'] == 0
     assert result.passed, result.gates
     assert any('min cell size capped' in w for w in result.warnings)
-    assert result.metrics['min_core_sicn'] >= quality.SICN_GATE
+    if mode == 'hexagonal':
+        assert result.metrics['min_poly_sj'] >= quality.SJ_FLOOR - 1e-9
+    else:
+        assert result.metrics['min_core_sicn'] >= quality.SICN_GATE
 
 
 BE_123_155 = """Be 123-155 Benzing
@@ -313,12 +369,12 @@ BE_123_155 = """Be 123-155 Benzing
 
 
 @pytest.mark.parametrize('mode,n', [
-    ('triangular', 80), ('quadrilateral', 100), ('polyhedral', 100)])
+    ('triangular', 80), ('quadrilateral', 100), ('polyhedral', 100), ('hexagonal', 100)])
 def test_high_surface_points_with_default_clustering_pass(tmp_path, mode, n):
     """Full cosine clustering leaves micrometre stations at the TE/LE at 80-100
     Surface pts; the 0.18 mm ring target then makes SICN slivers on triangular
     and quad-recombined cores. The default 0.8 cosine blend keeps a finite first
-    station and all three topologies pass."""
+    station and all four topologies pass."""
     path = tmp_path / 'Be_123-155.txt'
     path.write_text(BE_123_155, encoding='ascii')
     spec = placement.ElementSpec(path=str(path), name=path.name, chord_mm=100.0,
@@ -332,4 +388,7 @@ def test_high_surface_points_with_default_clustering_pass(tmp_path, mode, n):
     p.cgrid_wake_guides = 1
     result = mesher.build([wall], p)
     assert result.passed, result.gates
-    assert result.metrics['min_core_sicn'] >= quality.SICN_GATE
+    if mode == 'hexagonal':
+        assert result.metrics['min_poly_sj'] >= quality.SJ_FLOOR - 1e-9
+    else:
+        assert result.metrics['min_core_sicn'] >= quality.SICN_GATE

@@ -132,6 +132,17 @@ def test_old_topology_names_map_onto_cgrid_modes():
         assert expected in poly, expected
 
 
+def test_hexagonal_topology_label_and_core_cells_row():
+    doc = render(params=base_params(topology="hexagonal", msh_version="4.2"),
+                 result={"msh": "BE122.msh"})
+    for expected in (
+        "| Topology | C-grid + hexagon-dominant polygonal core (`hexagonal`) |",
+        "| Core cells | hexagon-dominant convex polygons, 4-8 sides (dual of the triangulated quad core) |",
+        "| MSH version | 4.2 |",
+    ):
+        assert expected in doc, expected
+
+
 def test_wake_rows_and_relative_element_placement():
     wake = render(params=base_params(topology="cgrid", wake=True, channel_size_mm=0.5,
                                      channel_length_c=1.5))

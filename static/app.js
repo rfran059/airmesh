@@ -18,9 +18,10 @@ const TOPOLOGY_HELP = {
   triangular: "Each sharp-trailed element gets structured wall layers and a quad tail fan (C-grid geometry). The core is triangular. Fewer fan sectors give wider tip cells; more sectors resolve the wake angle more finely.",
   quadrilateral: "Structured C-grid wall layers and quad tail fans with a recombined, quad-dominant core. Some core triangles can remain.",
   polyhedral: "Structured C-grid wall and fan quads carry the boundary-layer resolution; the triangular core is agglomerated into convex 4-8 sided polygons. Like an ANSYS polyhedral mesh this is a hybrid: prism/quad inflation at the wall plus a polygonal core. The wall rows stay quads by design; the core's polygon side counts are reported with each result. Written as Gmsh MSH 4.2 polygon cells and Fluent 2D polyhedral cells.",
+  hexagonal: "Structured C-grid wall and fan quads, then a hexagon-dominant dual core from the recombined quad core: every quad is triangulated with diagonal choices that put interior vertices at valence 6, and each primal vertex becomes one convex 4-8 sided polygon. Boundary cells own the ring edges, so the interface stays conforming with no node moves. The core polygon side histogram is reported with each result; written as Gmsh MSH 4.2 polygon cells and Fluent 2D polyhedral cells.",
 };
-const isCgridMode = (mode) => ["triangular", "quadrilateral", "polyhedral"].includes(mode);
-const TOPO_MIGRATE = { quad: "quadrilateral", tri: "triangular", cgrid: "triangular", cgrid_quad: "quadrilateral", cgrid_blocks: "quadrilateral" };
+const isCgridMode = (mode) => ["triangular", "quadrilateral", "polyhedral", "hexagonal"].includes(mode);
+const TOPO_MIGRATE = { quad: "quadrilateral", tri: "triangular", cgrid: "triangular", cgrid_quad: "quadrilateral", cgrid_blocks: "quadrilateral", hex: "hexagonal", cgrid_hex: "hexagonal" };
 const SPLINE_HELP = "On fits a smooth curve through every file point and keeps the trailing-edge cusp; it samples that curve at 4× Surface pts per side (the wall-station count is capped at 4× Surface pts per side), so raising Surface pts refines both the outline and the wall stations. Off uses the straight segments between the file points. Every topology builds C-grid geometry layers, so Surface pts is the only wall-resolution control.";
 
 /* Maximum number of airfoil elements accepted by the backend (/api/upload). */

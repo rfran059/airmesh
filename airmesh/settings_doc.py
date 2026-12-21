@@ -18,8 +18,9 @@ TOPOLOGY_LABELS = {
     "triangular": "C-grid + triangular core",
     "quadrilateral": "C-grid + quad-dominant core",
     "polyhedral": "C-grid + polyhedral (4-8 sided polygon) core",
+    "hexagonal": "C-grid + hexagon-dominant polygonal core",
 }
-CGRID_TOPOLOGIES = ("triangular", "quadrilateral", "polyhedral")
+CGRID_TOPOLOGIES = ("triangular", "quadrilateral", "polyhedral", "hexagonal")
 BOUNDARY_LABELS = {
     "free_air": "free air — symmetry top and bottom",
     "ground_effect": "ground effect — moving wall bottom, symmetry top",
@@ -294,6 +295,9 @@ def render(
     ])
     if raw == "polyhedral":
         mesh_rows.append(("Core cells", "convex polygons, 4-8 sides (triangles agglomerated)"))
+    elif raw == "hexagonal":
+        mesh_rows.append(("Core cells", "hexagon-dominant convex polygons, 4-8 sides "
+                                       "(dual of the triangulated quad core)"))
     aspect = float(params.get("aspect_cap") or 0.0)
     if aspect > 0:
         mesh_rows.append(("Core aspect cap", _n(aspect, 4)))

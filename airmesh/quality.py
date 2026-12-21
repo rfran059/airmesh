@@ -17,6 +17,8 @@ Gate policy per topology (also reported verbatim in the UI and README):
 ``polyhedral``     the same layers and fan rings, plus the polygonal core:
                    convex, ``min sj >= 0.20`` (about 11.5 degrees) and every
                    core polygon has 4 to 8 sides.
+``hexagonal``      the same layer/fan and polygon gates as ``polyhedral``; the
+                   core is the hexagon-dominant dual of the recombined quad core.
 """
 
 from __future__ import annotations
@@ -360,13 +362,13 @@ def evaluate(m: dict, topology: str) -> QualityReport:
         sj_min = m.get("min_sj")
         share = m.get("sj_share_ok")
         below = int(m.get("quads_below_sj_gate") or 0)
-        if mode in ("triangular", "quadrilateral", "polyhedral"):
+        if mode in ("triangular", "quadrilateral", "polyhedral", "hexagonal"):
             layer_sj = m["cgrid_layer_sj"]
             cap_sj = m["cgrid_cap_sj"]
             gates.append(Gate("layer and fan-ring min sj", layer_sj, SJ_GATE, layer_sj >= SJ_GATE))
             gates.append(Gate("fan-tip min sj", cap_sj, TIP_SJ_GATE, cap_sj >= TIP_SJ_GATE,
                               "Each cusp cell spans 4pi/sectors; fewer sectors give fatter, better tip cells."))
-            if mode == "polyhedral":
+            if mode in ("polyhedral", "hexagonal"):
                 core = m.get("cgrid_core_poly_sj")
                 gates.append(Gate("core polygon min sj", core, SJ_FLOOR,
                                   core is not None and core >= SJ_FLOOR - 1e-9,
@@ -405,13 +407,13 @@ def evaluate(m: dict, topology: str) -> QualityReport:
             # normal in every quad-dominant topology: the cusp forces dy1-scale
             # slivers whose SICN grades low no matter what. Exempt by share, not
             # by requested topology name. The worst value is still reported.
-            worst = (m.get("min_core_sicn") if mode in ("triangular", "quadrilateral", "polyhedral")
+            worst = (m.get("min_core_sicn") if mode in ("triangular", "quadrilateral", "polyhedral", "hexagonal")
                      else m.get("min_tri_sicn", m.get("min_sicn")))
             warn.append(f"{tris} triangle(s) ({share:.3%} of cells) exempt from the SICN gate "
                         f"by share — worst triangle SICN {worst if worst is None else round(float(worst), 3)}; "
                         f"assumed BL-termination slivers, not verified by location")
         else:
-            sc = (m.get("min_core_sicn") if mode in ("triangular", "quadrilateral", "polyhedral")
+            sc = (m.get("min_core_sicn") if mode in ("triangular", "quadrilateral", "polyhedral", "hexagonal")
                   else m.get("min_tri_sicn", m.get("min_sicn")))
             gates.append(Gate("min SICN (tri)", sc, SICN_GATE,
                               sc is not None and sc >= SICN_GATE,

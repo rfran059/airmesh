@@ -2700,7 +2700,7 @@ def mesh_params(payload: dict, dy1_mm: float,
     m = _cfg_block(payload, "mesh")
     wk = wake.parse_wake(m, default_ratio=0.20)
     mode = mesher.topology.canonical(str(m.get("topology", "quadrilateral")))
-    default_msh = "4.2" if mode == "polyhedral" else "2.2"
+    default_msh = "4.2" if mode in ("polyhedral", "hexagonal") else "2.2"
     return mesher.MeshParams(
         topology=mode,
         dy1_mm=dy1_mm,

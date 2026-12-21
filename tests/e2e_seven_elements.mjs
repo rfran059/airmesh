@@ -109,15 +109,15 @@ try {
     afterEight.n === 7 && afterEight.log.includes("At most 7 airfoil elements can be loaded at once."),
     JSON.stringify({ n: afterEight.n, log: afterEight.log.slice(0, 160) }));
 
-  // 3) only the three C-grid topologies exist; the removed controls are gone
+  // 3) the four C-grid topologies exist; the removed controls are gone
   const topoOptions = await page.evaluate(() => ({
     values: [...document.querySelectorAll("#topology option")].map((o) => o.value),
     legacy: ["layeredCore", "cgridBlockRows", "coreFirstRow", "aspectCap",
              "wallCells", "curvature", "teTrim", "sizeMap"]
       .filter((id) => document.getElementById(id)),
   }));
-  check("topology select exposes triangular / quadrilateral / polyhedral only",
-    JSON.stringify(topoOptions.values) === JSON.stringify(["triangular", "quadrilateral", "polyhedral"])
+  check("topology select exposes the four C-grid topologies",
+    JSON.stringify(topoOptions.values) === JSON.stringify(["triangular", "quadrilateral", "polyhedral", "hexagonal"])
       && topoOptions.legacy.length === 0,
     JSON.stringify(topoOptions));
 
