@@ -77,6 +77,10 @@
           </select>
         </label>
       </div>
+      <div class="fieldrow" id="splineRow">
+        <label for="splineOutline" class="inline"><input id="splineOutline" type="checkbox" checked> Smooth outline</label>
+        <p class="help right" id="splineHelp"></p>
+      </div>
       <p class="help">Each element is positioned <b>absolute</b> (offsets move its rotation centre
         away from the main element’s: x = chordwise, y = vertical, negative = below) or
         <b>relative</b> to the element before it (gaps along that element’s chord and normal,
@@ -123,7 +127,7 @@
 
     <section>
       <h2>4 · Mesh</h2>
-      <div class="fieldrow">
+      <div class="fieldrow" id="topologyRow">
         <label for="topology">Topology
           <select id="topology">
             <option value="quad" selected>quad BL + quad core</option>
@@ -134,10 +138,6 @@
           </select>
         </label>
         <p class="help right" id="topologyHelp"></p>
-      </div>
-      <div class="fieldrow" id="splineRow">
-        <label for="splineOutline" class="inline"><input id="splineOutline" type="checkbox" checked> Smooth outline</label>
-        <p class="help right" id="splineHelp"></p>
       </div>
       <div class="grid2">
         <label for="maxSize">Max size (mm)<input id="maxSize" type="number" value="30" step="any" min="0.000001" required></label>
@@ -215,7 +215,7 @@
         <label for="start">Start (deg)<input id="start" type="number" value="0" step="1"></label>
         <label for="stop">Stop (deg)<input id="stop" type="number" value="10" step="1"></label>
       </div>
-      <p class="help">Writes all three files per angle and a manifest CSV to <span class="mono">&lt;case name&gt;/sweeps/&lt;sweep label&gt;/</span>.</p>
+      <p class="help">Writes all four files per angle (Gmsh mesh, Fluent mesh, Fluent journal, settings list) and a manifest CSV to <span class="mono">&lt;case name&gt;/sweeps/&lt;sweep label&gt;/</span>.</p>
     </section>
 
     <section>
@@ -228,7 +228,7 @@
       <div class="grid2 outgrid">
         <label for="baseName">Case name (auto from files · editable)<input id="baseName" class="mono" value="wing"></label>
       </div>
-      <p class="help">The Gmsh mesh, Fluent mesh and Fluent journal go together in <span class="mono">&lt;folder&gt;/&lt;case name&gt;/</span>. In a fresh Fluent 2026 R1 2D double-precision solver, choose <b>File → Read → Journal</b>. If the bundle was moved, start Fluent with the bundle folder as its working directory.</p>
+      <p class="help">The Gmsh mesh, Fluent mesh, Fluent journal and settings list (<span class="mono">&lt;case&gt;_settings.md</span>, a readable record of every setting) go together in <span class="mono">&lt;folder&gt;/&lt;case name&gt;/</span>. In a fresh Fluent 2026 R1 2D double-precision solver, choose <b>File → Read → Journal</b>. If the bundle was moved, start Fluent with the bundle folder as its working directory.</p>
     </section>
 
   </div>
@@ -338,7 +338,7 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=27"></script>
+<script src="/static/app.js?v=28"></script>
 <!-- Open in Gmsh: standalone so it stays out of app.js's run/poll code -->
 <script src="/static/open-gmsh.js?v=2"></script>
 </body>

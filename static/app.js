@@ -881,7 +881,7 @@ function showResult(jobId, r) {
     loadPreviewImage("#imgOver", "#phOver",
       `/api/file/${jobId}/${seg(basename(r.overview))}?t=${bust}`);
   }
-  const names = [r.fluent_journal, r.fluent_msh, r.msh, r.params_json, r.script].filter(Boolean).map(basename);
+  const names = [r.settings_md, r.fluent_journal, r.fluent_msh, r.msh, r.params_json, r.script].filter(Boolean).map(basename);
   names.push(...[r.crop, r.overview].filter(Boolean).map(basename));
   $("#artifacts").replaceChildren(...names.map((name) => artifactLink(jobId, name)));
   $("#meshSec").classList.remove("hidden");

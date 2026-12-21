@@ -22,7 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
-from . import export_fluent, mesher, output, placement, script_emit, sizing, wake
+from . import (export_fluent, mesher, output, placement, script_emit, settings_doc,
+               sizing, wake)
 from .processes import headless_kwargs
 
 JOBS: dict[str, "Job"] = {}
@@ -3315,7 +3316,8 @@ def _publish_artifacts(job: Job, plan: output.Plan, result: dict) -> str:
             artifacts: dict[str, str] = {"msh": str(msh)}
             if plan.bundle:
                 for key, shared in (("fluent_msh", plan.fluent_msh),
-                                    ("fluent_journal", plan.journal)):
+                                    ("fluent_journal", plan.journal),
+                                    ("settings_md", plan.settings)):
                     owned_install = output.InstallJournal()
                     shared_install = output.InstallJournal()
                     _owned_journals.append(owned_install)
@@ -3568,13 +3570,24 @@ def run_job(job: Job, payload: dict) -> None:
                 journal = stage / plan.journal.name
                 owned_native = plan.mesh_dir / ".jobs" / job.id / native.name
                 intensity, ratio = fluent_journal.parse_turbulence(payload.get("flow"))
+                flow = _freestream(payload, float(specs[0].chord_mm))
                 journal.write_text(fluent_journal.render(
                     owned_native, plan.fluent_dir / f"{base}_solution",
-                    _freestream(payload, float(specs[0].chord_mm)), _boundary_mode,
+                    flow, _boundary_mode,
                     turbulence_intensity_pct=intensity,
                     turbulent_viscosity_ratio=ratio),
                     encoding="utf-8")
                 result.update(fluent_msh=str(native), fluent_journal=str(journal))
+                # The readable settings record lands beside the journal as a
+                # bundle artifact, so the folder documents itself.
+                settings = stage / plan.settings.name
+                settings.write_text(settings_doc.render(
+                    base=base, payload=payload, specs=specs, sizes=per_element,
+                    params=doc, meta=doc["_meta"], flow=flow,
+                    boundary_mode=_boundary_mode, turbulence=(intensity, ratio),
+                    result=result, stack_length=settings_doc.stack_length_mm(pts)),
+                    encoding="utf-8")
+                result["settings_md"] = str(settings)
 
             staged_msh = _publish_artifacts(job, plan, result)
             if plan.want_fluent and not plan.bundle:
@@ -4774,6 +4787,7 @@ def _run_batch(job: Job, payload: dict) -> None:
                              "fluent_msh": r.get("fluent_msh")})
                 if want_bundle:
                     rows[-1]["fluent_journal"] = r["fluent_journal"]
+                    rows[-1]["settings"] = r.get("settings_md")
 
             # Manifest: write privately in this batch job's stage, publish a
             # job-owned immutable copy (registered), then the shared operator
@@ -4796,7 +4810,7 @@ def _run_batch(job: Job, payload: dict) -> None:
                     w = csv.DictWriter(_fh, fieldnames=list(rows[0].keys()))
                     w.writeheader()
                     if want_bundle:
-                        path_keys = ("msh", "fluent_msh", "fluent_journal")
+                        path_keys = ("msh", "fluent_msh", "fluent_journal", "settings")
                         w.writerows({**row, **{key: Path(row[key]).name for key in path_keys}}
                                     for row in rows)
                     else:

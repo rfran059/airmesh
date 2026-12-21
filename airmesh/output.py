@@ -1517,6 +1517,10 @@ class Plan:
     def journal(self) -> Path:
         return self.fluent_dir / f"{self.base}.jou"
 
+    @property
+    def settings(self) -> Path:
+        return self.fluent_dir / f"{self.base}_settings.md"
+
 
 def resolve(payload: dict) -> Plan:
     """Resolve a simulation bundle, or retain the explicit/legacy API layout."""

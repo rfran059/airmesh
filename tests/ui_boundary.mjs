@@ -138,8 +138,10 @@ try {
 
   const journal = job?.result?.fluent_journal;
   const bundle = path.join(posted.output.dir, posted.output.base_name);
-  check("all three case files are in the named stack folder", posted.output.layout === "stack" &&
-    [job?.result?.msh, job?.result?.fluent_msh, journal].every((p) => p && fs.existsSync(path.join(bundle, path.basename(p)))), bundle);
+  check("mesh, Fluent mesh, journal and settings list are in the named stack folder", posted.output.layout === "stack" &&
+    [job?.result?.msh, job?.result?.fluent_msh, journal, job?.result?.settings_md,
+     path.join(bundle, `${posted.output.base_name}_settings.md`)]
+      .every((p) => p && fs.existsSync(path.join(bundle, path.basename(p)))), bundle);
   const journalLink = page.locator('#artifacts a[href$=".jou"]');
   await journalLink.waitFor({ timeout: 15000 });
   const journalResponse = await page.request.get(new URL(await journalLink.getAttribute("href"), BASE).href);
@@ -215,14 +217,26 @@ try {
     [sweepCases[0]?.msh, sweepFluent, sweepCases[0]?.fluent_journal, sweepManifest]
       .every((p) => p && fs.existsSync(path.join(sweepFolder, path.basename(p)))), sweepFolder);
   let manifestMode = null;
+  let manifestSettings = null;
   if (typeof sweepManifest === "string" && fs.existsSync(sweepManifest)) {
     const lines = fs.readFileSync(sweepManifest, "utf8").split(/\r?\n/).filter(Boolean);
     const head = lines[0].split(",");
-    const idx = head.indexOf("boundary_mode");
-    if (idx >= 0 && lines[1]) manifestMode = lines[1].split(",")[idx];
+    if (lines[1]) {
+      const cols = lines[1].split(",");
+      const idx = head.indexOf("boundary_mode");
+      if (idx >= 0) manifestMode = cols[idx];
+      const sidx = head.indexOf("settings");
+      if (sidx >= 0) manifestSettings = cols[sidx];
+    }
   }
   check("sweep manifest CSV records boundary_mode wind_tunnel", manifestMode === "wind_tunnel",
     JSON.stringify({ manifest: sweepManifest, mode: manifestMode }));
+  check("sweep folder holds a case settings list named in the manifest",
+    manifestSettings && manifestSettings.endsWith("_settings.md")
+      && fs.existsSync(path.join(sweepFolder, manifestSettings))
+      && fs.readFileSync(path.join(sweepFolder, manifestSettings), "utf8")
+        .includes("## Sweep"),
+    String(manifestSettings));
 
   check("no page errors", pageErrors.length === 0, pageErrors.join(" | ").slice(0, 200));
 } finally {

@@ -184,6 +184,31 @@ try {
   check("journal does not contain time-step commands",
     !/time-step|dt/i.test(journal.split(/\r?\n/).filter((line) => line.startsWith("/")).join("\n")));
 
+  // The folder documents itself: settings list published, linked in the UI.
+  const settingsPath = job?.result?.settings_md;
+  const bundleDir = path.join(posted.output.dir, posted.output.base_name);
+  check("settings list is in the bundle folder beside the journal",
+    typeof settingsPath === "string" && fs.existsSync(settingsPath)
+      && fs.existsSync(path.join(bundleDir, path.basename(settingsPath))),
+    String(settingsPath));
+  const settingsText = typeof settingsPath === "string" && fs.existsSync(settingsPath)
+    ? fs.readFileSync(settingsPath, "utf8") : "";
+  check("settings list records the rear-wing turbulence and the mesh settings",
+    settingsText.includes("# Airmesh settings — ") &&
+    settingsText.includes("| Wing position preset | Rear wing — wake air — 4 % / 15 |") &&
+    settingsText.includes("| Inlet/outlet turbulence intensity | 4 % |") &&
+    settingsText.includes("| Topology | structured quads (single airfoil) (`cgrid_blocks`) |") &&
+    settingsText.includes("- Smooth outline: on") &&
+    settingsText.includes("## Fluent journal") &&
+    settingsText.includes("## Time-step reference") &&
+    settingsText.includes("## Mesh result"),
+    settingsText.slice(0, 160));
+  const settingsLink = page.locator('#artifacts a[href$="_settings.md"]');
+  await settingsLink.waitFor({ timeout: 15000 });
+  const settingsResponse = await page.request.get(new URL(await settingsLink.getAttribute("href"), BASE).href);
+  check("settings link downloads the job's settings list",
+    settingsResponse.ok() && (await settingsResponse.text()) === settingsText);
+
   check("no page errors", pageErrors.length === 0, pageErrors.join(" | ").slice(0, 200));
 } finally {
   if (browser) await browser.close();

@@ -68,8 +68,9 @@ def test_single_run_delivers_registered_fluent_mesh_and_journal(tmp_path):
     stack = tmp_path / "output" / "Main_+_Flap"
     assert {p.name for p in stack.iterdir() if p.is_file()} == {
         "Main_+_Flap.msh", "Main_+_Flap_fluent.msh", "Main_+_Flap.jou",
+        "Main_+_Flap_settings.md",
     }
-    for key in ("msh", "fluent_msh", "fluent_journal"):
+    for key in ("msh", "fluent_msh", "fluent_journal", "settings_md"):
         owned = Path(job.artifacts[key])
         assert owned == Path(job.result[key])
         assert owned.parent == stack / ".jobs" / job.id
@@ -81,10 +82,44 @@ def test_single_run_delivers_registered_fluent_mesh_and_journal(tmp_path):
     assert journal.count("turb-intensity 4 turb-viscosity-ratio 15") == 2
     assert "4% turbulence/15 viscosity ratio" in journal
 
+    settings = Path(job.artifacts["settings_md"]).read_text(encoding="utf-8")
+    assert settings.startswith("# Airmesh settings — Main_+_Flap")
+    for phrase in (
+        "## Files", "## Flow and turbulence", "## Boundary-layer sizing", "## Elements",
+        "## Mesh", "## Domain", "## Fluent journal", "## Time-step reference",
+        "## Mesh result",
+        "| Freestream velocity U | 27.3 m/s |",
+        "| Air density ρ | 1.19 kg/m³ |",
+        "| Inlet/outlet turbulence intensity | 4 % |",
+        "| Wing position preset | Rear wing — wake air — 4 % / 15 |",
+        "| Top/bottom boundary (Fluent) | ground effect — moving wall bottom, symmetry top |",
+        "| Layers | 6 |",
+    ):
+        assert phrase in settings, phrase
+    for phrase in (
+        "`Main_+_Flap.msh`", "`Main_+_Flap_fluent.msh`", "`Main_+_Flap.jou`",
+        "`Main_+_Flap_settings.md`", "`sample.dat`", "Chord: 100 mm",
+        "Angle of attack: 0°",
+        "- Section orientation: auto — invert camber for downforce",
+        "- Position: absolute — offset x 0 × main chord, offset y 0 × main chord",
+        "- Surface points: 35 (nose clustering 1)", "- Trailing edge: closed · gap 0 × chord",
+        "- Smooth outline: off",   # payload omits the spline switch -> import points
+        "C-grid + triangular core (`cgrid`)", "| Max cell size | 25 mm |",
+        "| Inlet | 2 × chord (200 mm) |", "| Outlet | 4 × chord (400 mm) |",
+        "- Top zone: symmetry", "- Bottom zone: moving wall, 27.3 m/s in +x",
+        "| Velocity inlet | 27.3 m/s normal to the left inlet (+X), turbulence 4 % / ratio 15 |",
+        "| Viscous model | SST k–ω |", "| Iteration cap | 300 ",
+        "| Quality gates | pass |", "| Stack length L (placed, chordwise) |",
+    ):
+        assert phrase in settings, phrase
+    for line in settings.splitlines():
+        assert not line.strip().startswith("| ---") or line.count("---") >= 1
+
     runner.JOBS.clear()
     runner.load_history()
     restored = runner.JOBS[job.id]
     assert restored.artifacts["fluent_journal"] == job.artifacts["fluent_journal"]
+    assert restored.artifacts["settings_md"] == job.artifacts["settings_md"]
 
 
 def test_bundle_rolls_back_after_journal_publish_failure(tmp_path, monkeypatch):
@@ -93,7 +128,7 @@ def test_bundle_rolls_back_after_journal_publish_failure(tmp_path, monkeypatch):
     stage = tmp_path / "stage"
     stage.mkdir()
     destinations = {"msh": plan.msh, "fluent_msh": plan.fluent_msh,
-                    "fluent_journal": plan.journal}
+                    "fluent_journal": plan.journal, "settings_md": plan.settings}
     staged = {}
     for key, shared in destinations.items():
         shared.write_text(f"previous {key}")
@@ -112,6 +147,38 @@ def test_bundle_rolls_back_after_journal_publish_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(output, "publish_shared", fail_after_replace)
     job = runner.Job(id="bundle-rollback", kind="mesh")
     with pytest.raises(OSError, match="journal installation failed"):
+        runner._publish_artifacts(job, plan, staged)
+    assert not job.artifacts
+    assert not list((plan.mesh_dir / ".jobs" / job.id).glob("*"))
+    for key, shared in destinations.items():
+        assert shared.read_text() == f"previous {key}"
+
+
+def test_bundle_rolls_back_when_settings_publish_fails(tmp_path, monkeypatch):
+    payload = setup(tmp_path)
+    plan = output.resolve(payload)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    destinations = {"msh": plan.msh, "fluent_msh": plan.fluent_msh,
+                    "fluent_journal": plan.journal, "settings_md": plan.settings}
+    staged = {}
+    for key, shared in destinations.items():
+        shared.write_text(f"previous {key}")
+        src = stage / shared.name
+        src.write_text(f"new {key}")
+        staged[key] = str(src)
+
+    publish = output.publish_shared
+
+    def fail_after_replace(src, dest, *args, **kwargs):
+        result = publish(src, dest, *args, **kwargs)
+        if dest == plan.settings:
+            raise OSError("settings installation failed")
+        return result
+
+    monkeypatch.setattr(output, "publish_shared", fail_after_replace)
+    job = runner.Job(id="bundle-settings-rollback", kind="mesh")
+    with pytest.raises(OSError, match="settings installation failed"):
         runner._publish_artifacts(job, plan, staged)
     assert not job.artifacts
     assert not list((plan.mesh_dir / ".jobs" / job.id).glob("*"))
@@ -185,7 +252,18 @@ def test_stack_sweep_groups_all_three_artifacts_and_lists_them(tmp_path):
     assert len(rows) == 2
     assert len(list(folder.glob("*.jou"))) == 2
     for row in rows:
-        for key in ("msh", "fluent_msh", "fluent_journal"):
+        for key in ("msh", "fluent_msh", "fluent_journal", "settings"):
             assert row[key] == Path(row[key]).name
             assert (folder / row[key]).is_file()
+        assert row["settings"].endswith("_settings.md")
         assert row["boundary_mode"] == "ground_effect"
+    assert len(list(folder.glob("*_settings.md"))) == 2
+    first_settings = (folder / rows[0]["settings"]).read_text(encoding="utf-8")
+    assert "## Sweep" in first_settings
+    assert "| Knob | stack AoA (all elements) |" in first_settings
+    assert "| This case | 0° |" in first_settings
+    assert "| Ground effect" not in first_settings
+    assert "## Mesh result" in first_settings
+    second_settings = (folder / rows[1]["settings"]).read_text(encoding="utf-8")
+    assert "| This case | 2° |" in second_settings
+    assert "- Stack AoA (rotates the whole stack): 2°" in second_settings

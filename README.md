@@ -197,7 +197,9 @@ above.
    the gap runs along that element's chord and normal, anchored **front to front**
    (LE→LE) or **tail to front** (previous TE→LE). A relative element's AoA adds to the
    previous element's angle, so changing the main incidence rotates the whole stack.
-   A global stack AoA can still be applied at generate time or swept.
+   A global stack AoA can still be applied at generate time or swept. **Smooth outline**
+   (on/off; see the spline section) sits here because it shapes the wall outline of every
+   element.
 3. **Flow & boundary layer** — U, ρ, T (Sutherland viscosity) and either target y⁺ or a
    first-layer height; layer count and growth. The readout shows Re, dy₁, y⁺ and the
    total stack thickness, with a live cross-section sketch.
@@ -224,24 +226,34 @@ output/<case>/
   <case>.msh                     Gmsh, millimetres
   <case>_fluent.msh              Fluent 2D, metres
   <case>.jou                     Fluent solver journal
+  <case>_settings.md             readable settings list for this case
   previews/                      mesh renders
   sweeps/<sweep label>/
     <case>_case01_stack_aoa_0.msh
     <case>_case01_stack_aoa_0_fluent.msh
     <case>_case01_stack_aoa_0.jou
+    <case>_case01_stack_aoa_0_settings.md
     <case>_manifest.csv
 ```
 
-Both **Generate mesh** and **Run sweep** write all three files automatically. A sweep label
-such as `sweep_stack_aoa_0_to_10_step2p5` encodes the knob and range. Its manifest records the
-mesh, journal and boundary preset per case. Old files and API layouts are not migrated;
+Both **Generate mesh** and **Run sweep** write all four files automatically: the Gmsh
+mesh, the Fluent mesh, the Fluent journal and `<case>_settings.md`. The settings list is a
+plain Markdown record of the effective run settings — files, flow, turbulence and wing
+preset, boundary-layer sizing and per-element Reynolds/first-layer values, every
+element's chord, angle, orientation, placement, surface points and smooth outline, mesh
+topology and sizes, wake and channel settings, domain extents, the top/bottom preset, what
+the Fluent journal sets, the read-only time-step reference, sweep context and the mesh
+result — so each folder documents itself. A sweep label
+such as `sweep_stack_aoa_0_to_10_step2p5` encodes the knob and range; every case writes
+its own settings list beside its mesh, and the manifest records the mesh, Fluent mesh,
+journal, settings list and boundary preset per case. Old files and API layouts are not migrated;
 programmatic callers opt into the new bundle with `output.layout: "stack"`.
 
 The default case name includes each airfoil's file stem and chord (for example,
 `BE122_125mm_E174_80mm`). UI settings are saved to browser storage when a mesh runs.
 
 The generated `.py` and params JSON are temporary job files; a successful run
-keeps the simulation bundle and any previews.
+keeps the simulation bundle, each settings list and any previews.
 
 ## C-grid: tail fans
 
@@ -313,7 +325,8 @@ TE files such as Be 183-056 are smoothed from their two physical TE endpoints be
 loader's closure duplicate is appended: the short TE face remains a straight bridge
 instead of being fitted as a cubic surface edge, which previously overshot by about
 1.14 % chord on sparse Benzing points and tripped the deviation gate.
-*Smooth outline* is an on/off switch in the UI. On fits the curve and samples it at
+*Smooth outline* is an on/off switch in section 2 (Elements), next to each element's
+orientation, because it shapes the wall outline rather than a mesh size. On fits the curve and samples it at
 **4× `Surface pts` per side** (the documented station cap), so raising `Surface pts`
 refines both the spline outline between the file knots and the wall stations: a sparse
 33-point open-TE file such as Be 183-055 goes 18 → 30 → 40 `Surface pts` = 143 → 239 →
@@ -361,7 +374,10 @@ Other topologies keep their original sampling.
 ### Run the Fluent journal
 
 In a fresh **Fluent 2026 R1, 2D, double-precision** solver, choose **File → Read → Journal**
-and open the `.jou`. No separate mesh import or boundary setup is needed. The journal reads
+and open the `.jou`. No separate mesh import or boundary setup is needed. The folder also
+carries `<case>_settings.md`, a readable Markdown list of every effective setting for the
+case (the flow and turbulence inputs, sizing, elements, mesh, domain, boundary preset and
+what the journal sets), so the bundle documents itself without the UI. The journal reads
 and checks the Fluent mesh, sets steady isothermal air with the run's inlet speed, density
 and dynamic viscosity, a 0 Pa gauge outlet and SST k–ω with the run's inlet/outlet
 turbulence. It hybrid-initializes, runs up to 300 iterations, and saves a `_solution.cas.h5`
@@ -565,7 +581,7 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
   inverted and tip sj 0.365–0.375 at the default 16 sectors.
   Browser end-to-end: upload → C-grid + quad core → 10 230 cells, 7 zones, gates pass, both
   previews rendered.
-- Stack-layout sweeps put each case's two meshes and journal alongside the sweep
+- Stack-layout sweeps put each case's two meshes, journal and settings list alongside the sweep
   manifest, whose artifact paths are relative to that folder.
 - Fluent 2026 R1 2D double precision: generated journals loaded the native mesh,
   initialized, ran 300 iterations, and saved reopenable case/data for free air,

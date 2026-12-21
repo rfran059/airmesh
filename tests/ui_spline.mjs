@@ -32,7 +32,12 @@ const initial = await page.evaluate(() => ({
   checked: document.querySelector("#splineOutline")?.checked,
   hasNumeric: !!document.querySelector("#splineDensity"),
   help: document.querySelector("#splineHelp")?.textContent || "",
+  section: document.querySelector("#splineOutline")?.closest("section")?.querySelector("h2")?.textContent || "",
+  topoSection: document.querySelector("#topology")?.closest("section")?.querySelector("h2")?.textContent || "",
 }));
+check("Smooth outline lives in section 2 (Elements), beside orientation",
+  /2 · Elements/.test(initial.section) && /4 · Mesh/.test(initial.topoSection),
+  JSON.stringify({ section: initial.section.trim(), topo: initial.topoSection.trim() }));
 check("Smooth outline is a checkbox, not a numeric density field",
   initial.hasCheckbox && initial.hasNumeric === false,
   JSON.stringify({ hasCheckbox: initial.hasCheckbox, hasNumeric: initial.hasNumeric }));
