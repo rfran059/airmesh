@@ -44,6 +44,13 @@ header{display:flex;justify-content:space-between;align-items:center;gap:16px;
   text-overflow:ellipsis;white-space:nowrap}
 .chip.ok{color:var(--good);border-color:#1f4429}
 .chip.bad{color:var(--bad);border-color:#4a1f1f}
+.chip.warn{color:var(--warn);border-color:var(--warn)}
+button.restartbtn{height:auto;padding:4px 9px;font-size:12px;font-weight:400;
+  line-height:inherit;background:var(--panel);color:var(--muted)}
+button.restartbtn:hover:not(:disabled){color:var(--fg);background:var(--panel2);
+  border-color:var(--t-hover-line)}
+button.restartbtn:disabled{opacity:.6;cursor:wait}
+button.restartbtn.needs{color:var(--warn);border-color:var(--warn)}
 
 /* ---------------------------------------------------------------- shell */
 /* Desktop (default) is an app shell with two independently scrolling

@@ -77,6 +77,22 @@ python airmesh.py --host 127.0.0.1     # loopback alias -> the usual 127.0.0.1
 python airmesh.py --no-browser         # don't open a window
 ```
 
+### Restarting from the UI
+
+After editing backend Python files, the header shows **“restart needed”** and the
+**Restart server** button highlights. Clicking it posts `/api/restart`; the server
+refuses while mesh/sweep work is in progress, otherwise drains admission, lets
+uvicorn close the socket, and `os.execv`s the same interpreter/command so every
+module is imported fresh. The page polls `/api/health` until the new process's
+`boot` id appears and then reloads itself — no closing the terminal or browser is
+needed. `--reload` mode and bare uvicorn hosts cannot self-restart and return a
+clear 503; foreground Ctrl-C and detached `--stop` still work as before.
+
+Opening the app again while its detached host is running stale code does the
+same one-click update: the launcher authenticates to the old host, asks it to
+stop, and starts (or reopens) the fresh instance instead of leaving the stale
+process in place. The header chip also shows **restart needed** on its own.
+
 ### If a worker start is unresolved
 
 If a thread cannot be started (or any exception escapes at the thread-launch

@@ -561,6 +561,33 @@ _EXIT_FAILED = threading.Event()     # set when a started exit op definitively f
 _ADMITTED = 0          # work reservations held (admitted, not yet visible/busy)
 _UVICORN_SERVER = None  # set by airmesh.py:main when serving via uvicorn.Server
 
+# In-app restart: after the current uvicorn server drains, airmesh.py's main
+# consumes this request and os.execv()s the same interpreter/argv, so every
+# module is freshly imported without needing to close/reopen the app.
+_RESTART_REQUESTED = threading.Event()
+_RESTART_SCHEDULED = False
+_RESTART_DELAY_S = 0.35
+BOOT_ID = uuid.uuid4().hex[:16]   # changes on every process start (health/UI)
+
+
+def _record_restart_failed() -> None:
+    global _RESTART_SCHEDULED
+    with _ADMISSION_LOCK:
+        _RESTART_REQUESTED.clear()
+        _RESTART_SCHEDULED = False
+        _DRAINING.clear()
+
+
+def consume_restart_request() -> bool:
+    """Called by airmesh.py main after the server returns; True means re-exec."""
+    global _RESTART_SCHEDULED
+    with _ADMISSION_LOCK:
+        if not _RESTART_REQUESTED.is_set():
+            return False
+        _RESTART_REQUESTED.clear()
+        _RESTART_SCHEDULED = False
+        return True
+
 
 class _Busy:
     """Idle predicate for shutdown waits: clear when no admission
@@ -819,7 +846,7 @@ def health(request: Request) -> dict:
     _draining = _DRAINING.is_set()
     body = {"ok": gmsh_version != "missing" and not _draining,
             "gmsh": gmsh_version, "gmsh_path": gmsh_path, "runs": str(RUNS),
-            "stale": stale, "instance": INSTANCE_FINGERPRINT}
+            "stale": stale, "instance": INSTANCE_FINGERPRINT, "boot": BOOT_ID}
     if _draining:
         body["draining"] = True
     challenge = (request.query_params.get("challenge") or "")
@@ -1517,7 +1544,7 @@ def _host_port(netloc: str) -> int | None:
         return None
 
 
-def _require_local(request: Request) -> None:
+def _require_local(request: Request, action: str = "Gmsh launch") -> None:
     """Native actions are for the loopback UI only.
 
     Checking Host blocks DNS-rebinding; Origin / Sec-Fetch-Site block a page on
@@ -1525,23 +1552,75 @@ def _require_local(request: Request) -> None:
     """
     host = request.headers.get("host")
     if not _loopback_host(host):
-        raise HTTPException(403, "Gmsh launch is limited to the local UI")
+        raise HTTPException(403, f"{action} is limited to the local UI")
     origin = request.headers.get("origin")
     if origin:
         if origin == "null":
-            raise HTTPException(403, "cross-origin Gmsh launch is not allowed")
+            raise HTTPException(403, f"cross-origin {action} is not allowed")
         try:
             parsed = urlsplit(origin)
             origin_port = parsed.port
         except ValueError as exc:
             raise HTTPException(403, "malformed origin") from exc
         if parsed.scheme not in ("http", "https") or not _loopback_host(parsed.netloc):
-            raise HTTPException(403, "cross-origin Gmsh launch is not allowed")
+            raise HTTPException(403, f"cross-origin {action} is not allowed")
         host_port = _host_port(host or "")
         if origin_port is not None and host_port is not None and origin_port != host_port:
             raise HTTPException(403, "origin port does not match the local UI")
     if (request.headers.get("sec-fetch-site") or "").lower() == "cross-site":
-        raise HTTPException(403, "cross-site Gmsh launch is not allowed")
+        raise HTTPException(403, f"cross-site {action} is not allowed")
+
+
+@app.post("/api/restart")
+def restart_server(request: Request) -> dict:
+    """Restart this serving process in place so updated .py files are loaded.
+
+    The browser UI is loopback-only; Host/Origin/Sec-Fetch-Site checks block
+    DNS-rebinding and cross-site page POSTs, and the custom header blocks a
+    plain HTML form (which cannot set it). The endpoint waits for no work, sets
+    the admission barrier, then asks uvicorn to drain after the response has
+    been sent; airmesh.py's main thread consumes the flag and re-execs the same
+    interpreter/argv (new modules) once the socket is closed. If the process was
+    not started by airmesh.py (e.g. --reload or a bare uvicorn host), refuse
+    honestly instead of leaving a dead server behind.
+    """
+    _require_local(request, action="server restart")
+    if request.headers.get("x-airmesh-restart") != "1":
+        raise HTTPException(403, "restart confirmation header required")
+    if _shutdown_uncoordinated():
+        raise HTTPException(503, "restart is not coordinated in this mode (--reload); "
+                                 "restart the reloader")
+    server = _UVICORN_SERVER
+    if server is None:
+        raise HTTPException(503, "server restart needs the airmesh.py launcher; "
+                                 "close and reopen the app")
+    global _RESTART_SCHEDULED
+    with _ADMISSION_LOCK:
+        if _RESTART_SCHEDULED:
+            return {"ok": True, "restarting": True, "boot": BOOT_ID}
+        if _DRAINING.is_set():
+            raise HTTPException(409, "server is shutting down")
+        busy = _busy_jobs()
+        if busy:
+            raise HTTPException(409, "cannot restart while work is in progress")
+        _DRAINING.set()
+        _RESTART_REQUESTED.set()
+        _RESTART_SCHEDULED = True
+
+    def _stop_for_restart() -> None:
+        try:
+            time.sleep(_RESTART_DELAY_S)
+            server.should_exit = True
+        except BaseException:
+            _record_restart_failed()
+
+    try:
+        threading.Thread(target=_stop_for_restart, name="airmesh-restart",
+                         daemon=True).start()
+    except Exception as exc:
+        _record_restart_failed()
+        raise HTTPException(503, f"restart could not be initiated: {exc}") from exc
+    return {"ok": True, "restarting": True, "boot": BOOT_ID}
 
 
 @app.post("/api/open-gmsh/{jid}")

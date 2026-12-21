@@ -2221,18 +2221,51 @@ def _launch_locked(base_url, canon_host, port, open_browser, reload,
                 # claim. An authenticated-but-unhealthy instance gets an
                 # accurate diagnostic and a nonzero result, never a
                 # replacement spawn and never a false "ready".
-                if _verified_identity(canon_host, port, current["token"],
-                                      require_healthy=True):
+                if not _verified_identity(canon_host, port, current["token"],
+                                          require_healthy=True):
+                    print(f"refusing to launch: an authenticated airmesh "
+                          f"instance is already on {canon_host}:{port} but is "
+                          f"unhealthy (not ready); its record was preserved — "
+                          f"inspect it, or --stop it before relaunching")
+                    return 1
+                if _existing_instance_is_stale(canon_host, port):
+                    # The checkout changed since this host started (edited
+                    # backend modules or static files). Retire it through
+                    # the same authenticated shutdown path as --stop and
+                    # fall through to spawn a fresh host, so double-clicking
+                    # the app always picks up the current code.
+                    print(f"existing airmesh instance on {canon_host}:{port} "
+                          f"is running code older than the checkout; "
+                          f"restarting it")
+                    if not _request_shutdown(canon_host, port,
+                                             current["token"]):
+                        print(f"refusing to launch: the stale instance on "
+                              f"{canon_host}:{port} could not be restarted; "
+                              f"run --stop and retry")
+                        return 1
+                    # Verified shutdown confirmed the old endpoint absent,
+                    # but its running record is still on disk and on hosts
+                    # whose dead-port signature is timeout-class reservation
+                    # treats a running record as live until explicitly
+                    # cleared. We hold both endpoint locks here, so compare
+                    # and remove it directly before reserving the new token.
+                    try:
+                        cleared = _clear_record_locked(record_path, current,
+                                                       dfd=dfd)
+                    except _VERIFY_DEP_EXCS:
+                        cleared = False
+                    if not cleared:
+                        print(f"refusing to launch: the stale instance on "
+                              f"{canon_host}:{port} stopped but its launch "
+                              f"record could not be cleared; run --stop and "
+                              f"retry")
+                        return 1
+                else:
                     url = f"{base_url}/"
                     if open_browser:
                         webbrowser.open(url)
                     print(f"airmesh is already running -> {url}")
                     return 0
-                print(f"refusing to launch: an authenticated airmesh "
-                      f"instance is already on {canon_host}:{port} but is "
-                      f"unhealthy (not ready); its record was preserved — "
-                      f"inspect it, or --stop it before relaunching")
-                return 1
     elif _is_listening(canon_host, port):
         print(f"refusing to launch: {canon_host}:{port} is occupied by an "
               f"unverified listener (no matching launch record); another "
@@ -2904,6 +2937,31 @@ def _get_health(host: str, port: int, challenge: str, timeout: float,
                                     require_healthy=require_healthy)
     return parsed
 
+def _existing_instance_is_stale(host: str, port: int, timeout: float = 1.5) -> bool:
+    """True only when a VERIFIED existing instance reports stale backend files.
+
+    Fail-closed: a missing, malformed, or non-JSON health body returns False so
+    the launcher keeps the existing instance instead of stopping it on a guess.
+    """
+    req = (f"GET /api/health HTTP/1.1\r\n"
+           f"Host: {_canonical_authority(host)}\r\n"
+           f"Connection: close\r\n\r\n").encode()
+    try:
+        raw = _bounded_exchange(host, port, req, timeout)
+    except Exception:
+        return False
+    if raw is None:
+        return False
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return False
+    if not isinstance(body, dict):
+        return False
+    stale = body.get("stale")
+    return isinstance(stale, list) and len(stale) > 0
+
+
 def _probe_instance(host: str, port: int, timeout: float = 2.0) -> tuple[str, str, str, str]:
     """Classify the endpoint via one bounded exchange carrying a FRESH
     LAUNCHER-CHOSEN challenge: ("absent", "", "", "") on connection refusal,
@@ -3387,6 +3445,34 @@ def _status(host: str, port: int) -> int:
     return 0
 
 
+def _quote_windows_exec_arg(arg: str) -> str:
+    """MSVC command-line quoting for os.execv argv entries on Windows.
+
+    Python's Windows os.execv joins argv with spaces without adding quotes, so
+    a script path such as ``...\\hermes workspace\\...`` is split at the space
+    unless each entry is quoted using the CRT rules (same as subprocess).
+    """
+    if not any(ch in arg for ch in ' \t"'):
+        return arg
+    out = ['"']
+    backslashes = 0
+    for ch in arg:
+        if ch == "\\":
+            backslashes += 1
+        elif ch == '"':
+            out.append("\\" * (2 * backslashes + 1) + '"')
+            backslashes = 0
+        else:
+            if backslashes:
+                out.append("\\" * backslashes)
+                backslashes = 0
+            out.append(ch)
+    if backslashes:
+        out.append("\\" * (2 * backslashes))
+    out.append('"')
+    return "".join(out)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="airmesh local UI")
     ap.add_argument("--host", default=DEFAULT_HOST)
@@ -3480,6 +3566,21 @@ def main() -> int:
         server.run()
     except KeyboardInterrupt:
         pass
+    if _api.consume_restart_request():
+        # Re-exec the same interpreter/command after uvicorn has released the
+        # listening socket; fresh imports pick up edited .py files. Never open
+        # another browser tab on restart: the existing page polls and reloads.
+        restart_argv = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
+        if "--no-browser" not in restart_argv:
+            restart_argv.append("--no-browser")
+        print("airmesh restarting...", flush=True)
+        exec_args = ([_quote_windows_exec_arg(a) for a in restart_argv]
+                     if os.name == "nt" else restart_argv)
+        try:
+            os.execv(restart_argv[0], exec_args)
+        except OSError as exc:
+            print(f"airmesh restart failed: {exc}", flush=True)
+            return 1
     return 0
 
 

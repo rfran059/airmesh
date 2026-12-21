@@ -29,7 +29,8 @@ const MAX_ELEMENTS = 7;
 const state = { elements: [], job: null, poll: null, fsPath: null, lastRun: null,
   resultJobId: null, jobKind: null, running: false,
   baseDirty: false, selElement: 0, outline: null, previewSeq: 0, previewTimer: null,
-  mapUrl: null, fsReturn: null, healthChecked: false, stackLength: 0 };
+  mapUrl: null, fsReturn: null, healthChecked: false, stackLength: 0,
+  serverBoot: null };
 /* car wings want downforce: flip sections that were drawn as lifting wings */
 const ORIENT = { auto: "auto", asdrawn: null, invert: true };
 
@@ -96,6 +97,7 @@ async function checkHealth() {
   state.healthChecked = true;
   try {
     const h = await api("/api/health");
+    state.serverBoot = (h && h.boot) || null;
     if (h && h.ok === false) {
       chip.textContent = "Gmsh not installed";
       chip.classList.remove("ok");
@@ -107,8 +109,15 @@ async function checkHealth() {
     chip.classList.remove("bad");
     chip.classList.add("ok");
     if (h.stale && h.stale.length) {
-      log(`warning: this server started before ${h.stale.join(", ")} changed — restart it, ` +
-          `otherwise you can hit "unexpected keyword argument" errors`);
+      chip.textContent = `gmsh ${h.gmsh} · restart needed`;
+      chip.title = `Server started before these files changed: ${h.stale.join(", ")}`;
+      chip.classList.remove("ok");
+      chip.classList.add("warn");
+      $("#restartServer").classList.add("needs");
+      $("#restartServer").title = "Restart the server to load the changed code " +
+        `(${h.stale.join(", ")}) and reload this page`;
+      log(`warning: this server started before ${h.stale.join(", ")} changed — click ` +
+          `"Restart server" to load the new code and reload the page`);
     }
   } catch {
     chip.textContent = "server unreachable";
@@ -116,6 +125,45 @@ async function checkHealth() {
     chip.classList.add("bad");
   }
 }
+
+/* Reload the backend in place: the server returns, drains, then re-execs
+   itself; polling waits for the new boot id before reloading this tab. */
+$("#restartServer").onclick = async () => {
+  const btn = $("#restartServer");
+  if (btn.disabled) return;
+  const oldLabel = btn.textContent;
+  btn.disabled = true;
+  btn.classList.remove("needs");
+  btn.textContent = "Restarting…";
+  log("restarting server…");
+  try {
+    await api("/api/restart", {
+      method: "POST",
+      headers: { "X-Airmesh-Restart": "1" },
+    });
+  } catch (e) {
+    log(`restart failed: ${e.message}`);
+    btn.disabled = false;
+    btn.textContent = oldLabel;
+    return;
+  }
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    try {
+      const r = await fetch(`/api/health?restart=${Date.now()}`, { cache: "no-store" });
+      if (!r.ok) continue;
+      const h = await r.json();
+      if (h && h.ok !== false && h.boot && h.boot !== state.serverBoot) {
+        location.reload();
+        return;
+      }
+    } catch { /* server is between processes */ }
+  }
+  log("server did not come back within 30 s; close and reopen the app");
+  btn.disabled = false;
+  btn.textContent = oldLabel;
+};
 
 /* ---------------------------------------------------------------- uploads */
 $("#pickFiles").onclick = () => $("#fileInput").click();

@@ -7,7 +7,7 @@
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
 <meta name="color-scheme" content="dark light" />
 <meta name="theme-color" id="themeColor" content="#0d1117" />
-<link rel="stylesheet" href="/static/styles.css?v=23" />
+<link rel="stylesheet" href="/static/styles.css?v=24" />
 <link rel="stylesheet" href="/static/theme.css?v=3" />
 <script src="/static/theme.js?v=1"></script>
 </head>
@@ -24,6 +24,8 @@
   <div class="head-right">
     <span id="health" class="chip" aria-live="polite">connecting…</span>
     <span id="outChip" class="chip mono" title="output folder">no output folder</span>
+    <button id="restartServer" class="chip restartbtn" type="button"
+            title="Restart the backend to load updated code, then reload this page">Restart server</button>
     <button id="themeToggle" class="theme-toggle" type="button" role="switch"
             aria-checked="false" aria-label="Light theme" title="Switch to light theme">
       <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -324,7 +326,7 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=32"></script>
+<script src="/static/app.js?v=33"></script>
 <!-- Open in Gmsh: standalone so it stays out of app.js's run/poll code -->
 <script src="/static/open-gmsh.js?v=2"></script>
 </body>
