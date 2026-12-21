@@ -414,13 +414,24 @@ outlet, so the core behind the airfoil is split into ordered bands. One line onl
 lines from the same arc degenerate (29,764 triangles, gates fail) and three do not
 finish, so genuine multi-band wake control needs transfinite blocks rather than more
 embedded lines. A guide is only
-placed where it has at least half a chord of clear downstream room; a guide that would
-clip the next element is dropped rather than left as a stub (a stub measurably took the
-core SICN from 0.29 to 0.013). For the quad core, if a guide degrades the recombination
-below the core floor the mesh is rebuilt without it and the job log says so.
+placed where it can reach the far field with a full max-cell-size clearance and still
+span at least 15 % of the chord; a guide that would
+clip the next element or pinch against a shallow far-field edge is dropped rather than
+left as a stub (a stub measurably took the core SICN from 0.29 to 0.013, and a guide
+ending 2 % short of a 0.1-chord-high top edge measured SICN 0.015). For the quad core, if
+a guide degrades the recombination below the core floor the mesh is rebuilt without it
+and the job log says so. The job log also notes when a requested guide is dropped.
 
 **Core start size** (`core_far_mult`, × last layer, default auto/0) sets the core's first
-ring target at each geometry-layer interface.
+ring target at each geometry-layer interface. A Distance/Threshold field grades the core
+from 2× the last layer thickness at the interface ring out to max size over 4× max size,
+so a shallow box cannot leave a sliver against its far-field edge.
+
+**Min size** is a floor for the free core, not for the fixed layer interface. If it is
+larger than the smallest ring target already prescribed at the wall (at most twice the
+outer layer thickness), the ring target caps it and the job log notes the cap: a 20 mm
+floor against a 0.088 mm outer layer forces near-collinear transition triangles (measured
+SICN 0.060 on a 2-chord domain and 0.015 on a 0.1-chord top gap).
 
 **TE fan sectors** (even, 4–80; default 10 in the UI and 16 in the Python API)
 sets the angular subdivisions in each fan. The first ring pairs sectors into quads at the

@@ -330,6 +330,14 @@ def _build_cgrid(elements, params, msh_path, fluent=False):
                          f"(core sj {alt_sj:.3f} vs {core_sj:.3f}, floor {quality.SJ_FLOOR})")
     if metrics["inverted"]:
         raise ValueError("C-grid generated inverted cells; check the geometry or reduce layer depth")
+    last_layer = params.dy1_mm * params.growth ** (params.layers - 1)
+    if params.cgrid_wake_guides and blocks.get("cgrid_wake_guides", 0) < params.cgrid_wake_guides:
+        notes.append("wake guide dropped: the domain has no room for it to reach the "
+                     "far field with a full far-field cell of clearance")
+    if params.min_size_mm > 2.0 * last_layer:
+        notes.append(f"core min cell size capped: {params.min_size_mm:g} mm is larger than "
+                     f"the wall interface resolves ({2.0 * last_layer:.3g} mm); the ring "
+                     "target sets the floor instead")
     # Score actual core triangles separately, not the two hypothetical triangles in each thin quad.
     metrics["min_core_sicn"] = cgrid.core_sicn(xy, tris) if len(tris) else None
     metrics.update(blocks, cgrid_wake_columns=params.cgrid_wake_columns,

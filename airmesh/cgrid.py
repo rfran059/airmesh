@@ -187,11 +187,18 @@ def _add_guides(geo, xy, polygons, node_tags, noses, box, size):
         limit = min(_ray_hit(origin, direction, poly) for poly in [frame, *polygons, *segments])
         if limit <= 1e-7 or not np.isfinite(limit):
             raise ValueError('C-grid nose guide has no clearance; separate the elements or enlarge the domain')
-        if limit < 0.15 * float(np.ptp(polygons[0][:, 0])) and segments:
-            continue                  # a stub shorter than this only distorts the core
         # Run all the way to the far field: a guide that stops short leaves a ragged
-        # transition and does nothing for the uniformity of the core.
-        end = origin + 0.98 * limit * direction
+        # transition and does nothing for the uniformity of the core. Keep at least
+        # one far-field cell between its endpoint and the frame: a 2 % ray margin is
+        # only 0.2 mm when a shallow top clips the ray, and that endpoint pinched to
+        # the boundary made a SICN 0.015 sliver. A guide that cannot span the box
+        # with that clearance is dropped like any other stub.
+        clearance = max(0.02 * limit, size)
+        reach = limit - clearance
+        span = float(np.ptp(polygons[0][:, 0]))
+        if reach <= 0.0 or reach < 0.15 * span:
+            continue
+        end = origin + reach * direction
         target = geo.addPoint(*map(float, end), 0, size)
         # Normals are graded by the size field along the curve. Forcing a uniform
         # transfinite count makes the first segment jump from a wall-sized cell to a
@@ -226,6 +233,7 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core)
         geo.mesh.setSize([(0, tag) for tag in range(1, geo.getMaxTag(0) + 1)], p.max_size_mm)
         holes, curves, tags = [], [], {}
         polygons = [xy[interface] for interface in interfaces]
+        core_min_target = float("inf")
         for interface, polygon in zip(interfaces, polygons):
             lengths = _norm(np.roll(polygon, -1, axis=0) - polygon)
             sizes = np.minimum(lengths, np.roll(lengths, 1))
@@ -238,6 +246,7 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core)
             else:
                 target = np.maximum(sizes, np.minimum(2. * last_layer, 6. * sizes))
             target = np.minimum(target, p.max_size_mm)
+            core_min_target = min(core_min_target, float(target.min()))
             ring = [geo.addPoint(float(x), float(y), 0, float(size))
                     for (x, y), size in zip(polygon, target)]
             tags.update(zip(interface, ring))
@@ -251,8 +260,35 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core)
             gmsh.model.mesh.setTransfiniteCurve(curve, 2)
         gmsh.model.mesh.embed(1, guides, 2, surf)
         fields = []
+        if np.isfinite(core_min_target):
+            # MeshSizeMin is a hard floor everywhere, including the thin transition
+            # from a fixed, dy1-scale interface node to a far-field cell. A floor
+            # above the smallest ring target forces slivers (20 mm against 0.088 mm
+            # outer layer measured SICN 0.06 on a 2 c domain); the ring resolves
+            # smaller cells no matter what, so never demand more than it prescribes.
+            gmsh.option.setNumber('Mesh.MeshSizeMin',
+                                  min(p.min_size_mm, core_min_target))
         if configure_core is not None:
             configure_core(gmsh, fields, box)
+        if curves:
+            # Grade the core size smoothly away from the fixed layer interface.
+            # Point sizes alone leave gmsh's frontal advance free to drop a node
+            # almost on the far-field edge when the box is shallow (SICN 0.015
+            # measured with 0.1 c top clearance); a Distance/Threshold field
+            # bounds the size near the ring and relaxes it to max_size far away.
+            last_layer = p.dy1_mm * p.growth ** (p.layers - 1)
+            near = min(2.0 * last_layer, p.max_size_mm)
+            dist = gmsh.model.mesh.field.add("Distance")
+            gmsh.model.mesh.field.setNumbers(dist, "CurvesList", curves)
+            gmsh.model.mesh.field.setNumber(dist, "Sampling", 200)
+            grade = gmsh.model.mesh.field.add("Threshold")
+            gmsh.model.mesh.field.setNumber(grade, "InField", dist)
+            gmsh.model.mesh.field.setNumber(grade, "SizeMin", near)
+            gmsh.model.mesh.field.setNumber(grade, "SizeMax", p.max_size_mm)
+            gmsh.model.mesh.field.setNumber(grade, "DistMin", 0.0)
+            gmsh.model.mesh.field.setNumber(grade, "DistMax",
+                                             max(4.0 * p.max_size_mm, 1.0))
+            fields.append(grade)
         if fields:
             background = fields[0] if len(fields) == 1 else gmsh.model.mesh.field.add('Min')
             if len(fields) > 1:
@@ -295,7 +331,7 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core)
             polys, leftover = polycore.polygonize(points, tris)
             tris = (np.asarray(leftover, dtype=int).reshape(-1, 3)
                     if len(leftover) else np.zeros((0, 3), dtype=int))
-        return points, quads, tris, polys, boundary
+        return points, quads, tris, polys, boundary, len(guides)
     finally:
         gmsh.finalize()
 
@@ -424,8 +460,8 @@ def build_grid(contours, p, rect_domain, configure_core=None):
     if not np.isfinite(xy).all() or np.any(xy <= box[:2]) or np.any(xy >= box[2:]):
         raise ValueError('C-grid layer/fan patch touches the far field; increase domain clearance or reduce layer depth')
     _check_separation([xy[interface] for interface in interfaces])
-    xy, core_quads, tris, polys, boundary = _core_mesh(xy, interfaces, noses, wake, box, p,
-                                                       rect_domain, configure)
+    xy, core_quads, tris, polys, boundary, kept_guides = _core_mesh(
+        xy, interfaces, noses, wake, box, p, rect_domain, configure)
     boundary.update(wall_zones)
     quads = np.vstack((*quad_blocks, core_quads))
     _check_connectivity(quads, tris, boundary, polys)
@@ -435,7 +471,7 @@ def build_grid(contours, p, rect_domain, configure_core=None):
         'cgrid_gap_stations_added': added,
         'cgrid_cap_sj': min(cap_scores), 'cgrid_layer_sj': min(layer_scores),
         'cgrid_core_sj': float(quality.quad_sj(xy, core_quads).min()) if len(core_quads) else None,
-        'cgrid_guides': len(noses) + len(wake), 'cgrid_wake_guides': len(wake),
+        'cgrid_guides': kept_guides, 'cgrid_wake_guides': kept_guides,
         'cgrid_nose_guides': len(noses),
     }
     if polys:

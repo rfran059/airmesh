@@ -212,3 +212,64 @@ def test_metrics_report_the_worst_quad_angle():
     m = quality.metrics(xy, quads)
     assert m["min_angle_deg"] < 2.0
     assert m["quads_below_15deg"] == 1
+
+
+BE_123_125 = """Be 123-125 Benzing
+1.00000000 0.00100000
+0.95000000 0.03600000
+0.90000000 0.06360000
+0.80000000 0.10580000
+0.70000000 0.13660000
+0.60000000 0.15910000
+0.50000000 0.17200000
+0.40000000 0.17360000
+0.30000000 0.16500000
+0.20000000 0.14530000
+0.15000000 0.12920000
+0.10000000 0.10670000
+0.07500000 0.09210000
+0.05000000 0.07420000
+0.02500000 0.05120000
+0.01250000 0.03610000
+0.00000000 0.00640000
+0.01250000 -0.00670000
+0.02500000 -0.00720000
+0.05000000 -0.00330000
+0.07500000 0.00240000
+0.10000000 0.00830000
+0.15000000 0.01930000
+0.20000000 0.02860000
+0.30000000 0.04420000
+0.40000000 0.05770000
+0.50000000 0.06790000
+0.60000000 0.07340000
+0.70000000 0.07470000
+0.80000000 0.07000000
+0.90000000 0.05020000
+0.95000000 0.03080000
+1.00000000 0.00000000
+"""
+
+
+@pytest.mark.parametrize('mode', ['triangular', 'quadrilateral', 'polyhedral'])
+def test_shallow_domain_with_oversized_min_size_still_passes(tmp_path, mode):
+    """A shallow top clips a tilted wake guide; a 20 mm floor against a 0.09 mm
+    layer interface forces slivers. Neither may turn a deliverable case into a
+    SICN 0.015 rejection: the guide is dropped with clearance and the floor is
+    capped at the ring target, while the ring size field grades the shallow gap.
+    """
+    path = tmp_path / 'Be_123-125.txt'
+    path.write_text(BE_123_125, encoding='ascii')
+    spec = placement.ElementSpec(path=str(path), name=path.name, chord_mm=100.0,
+                                 mirror='auto', n_per_surface=17, spline=True,
+                                 spline_density=1)
+    wall = placement.place([spec])[0]
+    p = mesher.MeshParams(topology=mode, dy1_mm=0.014357, layers=20, growth=1.1,
+                          max_size_mm=30, min_size_mm=20, inlet_c=1, outlet_c=4,
+                          top_c=0.1, bottom_c=0.35, cgrid_wake_columns=16)
+    p.cgrid_wake_guides = 1
+    result = mesher.build_and_write([wall], p, tmp_path / f'{mode}.msh')
+    assert result.metrics['cgrid_wake_guides'] == 0
+    assert result.passed, result.gates
+    assert any('min cell size capped' in w for w in result.warnings)
+    assert result.metrics['min_core_sicn'] >= quality.SICN_GATE
