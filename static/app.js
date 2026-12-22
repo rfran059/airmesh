@@ -17,10 +17,10 @@ const basename = (p) => String(p).split(/[\\/]/).pop();
 const TOPOLOGY_HELP = {
   triangular: "Each sharp-trailed element gets structured wall layers and a quad tail fan (C-grid geometry). The core is triangular. Fewer fan sectors give wider tip cells; more sectors resolve the wake angle more finely.",
   quadrilateral: "Structured C-grid wall layers and quad tail fans with a recombined, quad-dominant core. Some core triangles can remain.",
+  hexagonal: "Structured C-grid wall and fan quads, then a hexagon-dominant dual core from the recombined quad core: every quad is triangulated with diagonal choices that put interior vertices at valence 6, and each primal vertex becomes one convex 4-8 sided polygon. Outer domain-wall cells are upright pentagons and the interface stays conforming with no node moves. Cell-type counts (tri/quad/penta/hex/septa/octa) are shown with each result; written as Gmsh MSH 4.2 polygon cells and Fluent 2D polyhedral cells.",
   polyhedral: "Structured C-grid wall and fan quads carry the boundary-layer resolution; the triangular core is agglomerated into convex 4-8 sided polygons. Like an ANSYS polyhedral mesh this is a hybrid: prism/quad inflation at the wall plus a polygonal core. The wall rows stay quads by design; the core's polygon side counts are reported with each result. Written as Gmsh MSH 4.2 polygon cells and Fluent 2D polyhedral cells.",
-  hexagonal: "Structured C-grid wall and fan quads, then a hexagon-dominant dual core from the recombined quad core: every quad is triangulated with diagonal choices that put interior vertices at valence 6, and each primal vertex becomes one convex 4-8 sided polygon. Boundary cells own the ring edges, so the interface stays conforming with no node moves. The core polygon side histogram is reported with each result; written as Gmsh MSH 4.2 polygon cells and Fluent 2D polyhedral cells.",
 };
-const isCgridMode = (mode) => ["triangular", "quadrilateral", "polyhedral", "hexagonal"].includes(mode);
+const isCgridMode = (mode) => ["triangular", "quadrilateral", "hexagonal", "polyhedral"].includes(mode);
 const TOPO_MIGRATE = { quad: "quadrilateral", tri: "triangular", cgrid: "triangular", cgrid_quad: "quadrilateral", cgrid_blocks: "quadrilateral", hex: "hexagonal", cgrid_hex: "hexagonal" };
 const SPLINE_HELP = "On fits a smooth curve through every file point and keeps the trailing-edge cusp; it samples that curve at 4× Surface pts per side (the wall-station count is capped at 4× Surface pts per side), so raising Surface pts refines both the outline and the wall stations. Off uses the straight segments between the file points. Every topology builds C-grid geometry layers, so Surface pts is the only wall-resolution control.";
 
@@ -619,13 +619,22 @@ function payload() {
   const mainChord = posNum(state.elements[0]?.chord_mm, 240.5);
   const smoothOutline = $("#splineOutline").checked;
   const wakeLegacy = $("#wakeLegacy").value === "1";
+  const minSize = posNum($("#minSize").value, 0) || 0.5 * posNum(state.lastDy1, 0.0105);
+  const maxSize = posNum($("#maxSize").value, 30);
+  // A stale saved channel value can fall outside the current min/max pair; clamp
+  // it here (and again in runner.mesh_params) so the worker never dies on a
+  // validation error the form itself allowed.
+  let channelSize = state.elements.length > 1 ? sizeInMm("#channelSize", "#channelSizeUnit", 0) : 0;
+  if (channelSize > 0 && maxSize > minSize) {
+    channelSize = Math.min(Math.max(channelSize, minSize), maxSize);
+  }
   const mesh = {
     topology: $("#topology").value,
     // gmsh's own per-surface spline curve is retired: the outline is smoothed in the
     // geometry itself (see the density), so the wall is always built from points.
     curve_mode: "points",
-    max_size_mm: posNum($("#maxSize").value, 30),
-    min_size_mm: posNum($("#minSize").value, 0) || 0.5 * posNum(state.lastDy1, 0.0105),
+    max_size_mm: maxSize,
+    min_size_mm: minSize,
     wake: $("#wake").value === "on",
     wake_length_c: posNum($("#wakeLen").value, 2),
     wake_start_c: wakeLegacy ? 0 : finiteNum($("#wakeStart").value, 0),
@@ -633,7 +642,7 @@ function payload() {
     wake_ratio: sizeInMm("#wakeRatio", "#wakeSizeUnit", 20) / maxCellSize(),
     wake_shift_deg: finiteNum($("#wakeShift").value, 0),
     domain: "rect",
-    channel_size_mm: state.elements.length > 1 ? sizeInMm("#channelSize", "#channelSizeUnit", 0) : 0,
+    channel_size_mm: channelSize,
     channel_length_c: posNum($("#channelReach").value, 1),
     inlet_c: inMMDomain ? posNum($("#inlet").value, 6) / mainChord : posNum($("#inlet").value, 6),
     outlet_c: inMMDomain ? posNum($("#outlet").value, 10) / mainChord : posNum($("#outlet").value, 10),
@@ -878,6 +887,23 @@ function loadPreviewImage(imgSel, phSel, url) {
   img.src = url;
 }
 
+const CELL_TYPE_KEYS = ["tri", "quad", "penta", "hex", "septa", "octa"];
+function cellTypesText(r) {
+  let ct = r.cell_types;
+  if (!ct) {
+    const hist = r.poly_sides_hist || {};
+    ct = {
+      tri: r.triangles || 0,
+      quad: (r.quads || 0) + Number(hist["4"] || 0),
+      penta: Number(hist["5"] || 0),
+      hex: Number(hist["6"] || 0),
+      septa: Number(hist["7"] || 0),
+      octa: Number(hist["8"] || 0),
+    };
+  }
+  return CELL_TYPE_KEYS.map((k) => `${Number(ct[k] || 0).toLocaleString()} ${k}`).join(" · ");
+}
+
 function showResult(jobId, r) {
   const ok = r.passed !== false;
   renderHistogram(r);
@@ -901,9 +927,8 @@ function showResult(jobId, r) {
     + `(${(win * num((r.element_chord || [])[state.selElement] || 100, 100)).toFixed(2)} mm) · `
     + `${r.quads} C-grid quads` + (r.triangles ? ` + ${r.triangles} tri` : "") + (r.polygons ? ` + ${r.polygons} core polys` : "")
     + (r.polygons && r.poly_min_angle_deg != null ? ` (min polygon angle ${fmt(r.poly_min_angle_deg, 1)}°` + (r.poly_sides_min != null ? `, ${r.poly_sides_min}-${r.poly_sides_max} sides)` : ")") : "")
-    + (r.polygons && r.poly_sides_hist ? " · polygon sides " + Object.entries(r.poly_sides_hist)
-      .sort((a, b) => Number(a[0]) - Number(b[0]))
-      .map(([k, v]) => `${k}: ${Number(v).toLocaleString()}`).join(" · ") : "")
+    + (r.polygons && r.poly_sides_hist ? " · cell types: " + cellTypesText(r)
+      : (r.cell_types ? " · cell types: " + cellTypesText(r) : ""))
     + (r.cgrid_wake_columns ? ` · TE fan: ${r.cgrid_wake_rows} radial rows, ${r.cgrid_wake_columns} sectors` : "")
     + (r.cgrid_slot_rows ? ` · ${r.cgrid_slot_rows} slot rows` : "")
     + (r.cgrid_far_ratio > 1 ? ` · far-field width step ${r.cgrid_far_ratio.toFixed(2)}x` : "")

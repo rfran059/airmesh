@@ -222,5 +222,13 @@ def test_polyhedral_result_rows_report_polygons():
         assert expected in doc, expected
 
 
+def test_result_rows_show_cell_type_counts():
+    doc = render(params=base_params(topology="hexagonal", msh_version="4.2"),
+                 result={"cell_types": {"tri": 0, "quad": 3973, "penta": 525,
+                                        "hex": 3208, "septa": 285, "octa": 45}})
+    assert ("| Cell types | tri 0 · quad 3,973 · penta 525 · hex 3,208 · "
+            "septa 285 · octa 45 |") in doc
+
+
 def _noop():
     return {}

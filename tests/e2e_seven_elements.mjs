@@ -117,7 +117,7 @@ try {
       .filter((id) => document.getElementById(id)),
   }));
   check("topology select exposes the four C-grid topologies",
-    JSON.stringify(topoOptions.values) === JSON.stringify(["triangular", "quadrilateral", "polyhedral", "hexagonal"])
+    JSON.stringify(topoOptions.values) === JSON.stringify(["triangular", "quadrilateral", "hexagonal", "polyhedral"])
       && topoOptions.legacy.length === 0,
     JSON.stringify(topoOptions));
 

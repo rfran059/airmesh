@@ -135,8 +135,8 @@ class MeshParams:
         if (not np.isfinite(self.core_far_mult) or self.core_far_mult < 0):
             raise ValueError("Core start size must be zero (auto) or a positive multiplier")
         if (not np.isfinite(self.channel_size_mm) or self.channel_size_mm < 0
-                or (self.channel_size_mm and not self.min_size_mm <= self.channel_size_mm < self.max_size_mm)):
-            raise ValueError("Channel cell size must be zero (off) or between min size and max size")
+                or (self.channel_size_mm and not self.min_size_mm <= self.channel_size_mm <= self.max_size_mm)):
+            raise ValueError("Channel cell size must be zero (off) or between min size and max size (inclusive)")
         if not np.isfinite(self.channel_length_c) or not 0 < self.channel_length_c <= 4:
             raise ValueError("Channel reach must be positive and at most 4 main chords")
         if self.curve_mode not in ("points", "spline"):
@@ -306,6 +306,10 @@ def _build_cgrid(elements, params, msh_path, fluent=False):
     notes: list[str] = []
     grid = cgrid.build_grid(elements, params, _rect_domain, configure_core)
     xy, quads, tris, polys, boundary, blocks = grid
+    clamped_channel = getattr(params, "channel_size_clamped_mm", None)
+    if clamped_channel and abs(clamped_channel - params.channel_size_mm) > 1e-12:
+        notes.append(f"channel cell size {params.channel_size_mm:g} mm would exceed the "
+                     f"150,000-cell corridor budget; sized at {clamped_channel:g} mm instead")
     metrics = quality.metrics(xy, quads, tris, polys)
     # An embedded wake guide is good for a triangular core but the quad recombiner can
     # leave thin quads along it (measured core sj 0.108 with a guide vs 0.299 without).

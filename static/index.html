@@ -83,12 +83,6 @@
         <label for="splineOutline" class="inline"><input id="splineOutline" type="checkbox" checked> Smooth outline</label>
         <p class="help right" id="splineHelp"></p>
       </div>
-      <p class="help">Every element after the first is placed <b>relative</b> to the element before it by
-        default: gaps run along that element’s chord and normal, anchored <b>tail to front
-        (TE → LE)</b> unless you choose leading-edge-to-leading-edge. Switch an element to
-        <b>absolute</b> to give offsets from the main element’s rotation centre (x = chordwise,
-        y = vertical, negative = below). A relative element’s AoA is added to the previous
-        element’s, so incidence changes carry through the stack.</p>
       <div id="elements" class="elements"><p class="empty">Upload coordinates to add elements.</p></div>
     </section>
 
@@ -134,8 +128,8 @@
           <select id="topology">
             <option value="triangular">C-grid + triangular core</option>
             <option value="quadrilateral" selected>C-grid + quad-dominant core</option>
-            <option value="polyhedral">C-grid + polyhedral core (4-8 sided polygons)</option>
             <option value="hexagonal">C-grid + hex-dominant polygonal core</option>
+            <option value="polyhedral">C-grid + polyhedral core (4-8 sided polygons)</option>
           </select>
         </label>
         <p class="help right" id="topologyHelp"></p>
@@ -326,7 +320,7 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=33"></script>
+<script src="/static/app.js?v=34"></script>
 <!-- Open in Gmsh: standalone so it stays out of app.js's run/poll code -->
 <script src="/static/open-gmsh.js?v=2"></script>
 </body>

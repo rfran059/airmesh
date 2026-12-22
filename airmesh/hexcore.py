@@ -33,6 +33,7 @@ from scipy.sparse import csr_matrix, lil_matrix
 _GEOMETRY_TARGET_DEG = 20.0
 _OPT_TARGET_DEG = 18.0
 _MIN_GATE_SJ = 0.20
+_WALL_REG_WEIGHT = 30.0
 
 # Barycentric samples used for the small boundary-triangle feasibility test.
 _N_SAMPLES = 5
@@ -193,7 +194,69 @@ def _geometry_allowed(points, quads, tris_in, boundary_edges, bnext):
     return allowed, floor
 
 
-def _solve_diagonals(points, quads, tris_in, bnext, allowed):
+def _wall_diagonal_plan(points, quads, boundary, bnext):
+    """Orient outer-wall cells upright with forward-apex diagonals.
+
+    Each quad touching a straight outer-domain wall edge is split so the
+    boundary triangle's interior vertex is the one nearer the edge's forward
+    endpoint.  That puts the dual centre above the wall node, so adjacent wall
+    cells share near-vertical sides instead of leaning over their base.  Corner
+    quads keep the diagonal through the corner (so the box corner stays a
+    4-sided cell).  Returns the forced diagonal choices.
+    """
+    wall_edges = set()
+    zone_verts = defaultdict(set)
+    for name, edges in boundary.items():
+        for a, b in edges:
+            a, b = int(a), int(b)
+            wall_edges.add(tuple(sorted((a, b))))
+            zone_verts[a].add(name)
+            zone_verts[b].add(name)
+    corners = {v for v, names in zone_verts.items() if len(names) > 1}
+    edge_quads = defaultdict(list)
+    for qi, q in enumerate(quads):
+        for u, v in zip(q, np.roll(q, -1)):
+            edge_quads[tuple(sorted((int(u), int(v))))].append(qi)
+    edge_count = {}
+    for qi, q in enumerate(quads):
+        edge_count[qi] = sum(
+            1 for u, v in zip(q, np.roll(q, -1))
+            if tuple(sorted((int(u), int(v)))) in wall_edges)
+    forced = {}
+    for a, b in wall_edges:
+        qis = edge_quads.get((a, b), [])
+        if len(qis) != 1:
+            continue
+        qi = qis[0]
+        if qi in forced:
+            continue
+        q = quads[qi]
+        if edge_count[qi] >= 2:
+            # Box-corner quad: keep the corner vertex in both triangles (4-sided
+            # corner cell) instead of making a triangle or a leaning corner.
+            cvs = [int(v) for v in q if int(v) in corners]
+            if len(cvs) == 1:
+                forced[qi] = 0 if q.index(cvs[0]) % 2 == 0 else 1
+            continue
+        if bnext.get(a) == b:
+            u, v = a, b
+        elif bnext.get(b) == a:
+            u, v = b, a
+        else:
+            continue
+        d = points[v] - points[u]
+        opp = [int(x) for x in q if int(x) not in (u, v)]
+        if not opp:
+            continue
+        apex = max(opp, key=lambda x: float((points[x] - points[u]) @ d))
+        for opt in (0, 1):
+            if any(_edge_in_tri(t, u, v) == apex for t in _option_tris(q, opt)):
+                forced[qi] = opt
+                break
+    return forced
+
+
+def _solve_diagonals(points, quads, tris_in, bnext, allowed, forced=None):
     """Choose one diagonal per quad so interior triangle valences cluster at 6."""
     nq = len(quads)
     if nq == 0:
@@ -254,7 +317,10 @@ def _solve_diagonals(points, quads, tris_in, bnext, allowed):
             if pos in (0, 2):
                 const += 1
         # Boundary vertex triangle degree = boundary cell sides - 2, so
-        # 2..6 gives valid 4..8 sided cells.
+        # 2..6 gives valid 4..8 sided cells.  With the forced forward-apex wall
+        # diagonals this yields upright pentagons on every non-corner wall cell
+        # except one transition quad per wall (a parity consequence of the 4
+        # corner quads).
         lb[row] = 2 - base[v] - const
         ub[row] = 6 - base[v] - const
         row += 1
@@ -266,6 +332,8 @@ def _solve_diagonals(points, quads, tris_in, bnext, allowed):
             ubv[qi] = 0.0
         elif oks == (False, True):
             lbv[qi] = 1.0
+    for qi, opt in (forced or {}).items():
+        lbv[qi] = ubv[qi] = float(opt)
     c = np.zeros(nv)
     c[nq:] = 1.0
     res = milp(c=c, integrality=np.ones(nv), bounds=Bounds(lbv, ubv),
@@ -372,21 +440,46 @@ def _build_dual_topology(points, tris, bnext):
     return polys, interior_orders, boundary_orders, cen
 
 
-def _relax_centers(points, tris, polys, target_deg):
-    """Move triangle centers inside their triangles to make all cells convex."""
+def _relax_centers(points, tris, polys, target_deg, wall_specs=None):
+    """Move triangle centers inside their triangles to make all cells convex.
+
+    ``wall_specs`` maps polygon index -> the polygon edge index lying on the
+    outer domain wall.  Those wall cells additionally target upright, uniform
+    pentagons (90 degree base corners, 120 degree roof corners) so the boundary
+    row does not lean, while every polygon keeps the convex corner floor.
+    """
     tris = np.asarray(tris, dtype=int)
     N = len(points)
     nt = len(tris)
+    wall_specs = {} if wall_specs is None else wall_specs
     corner_a, corner_b, corner_c = [], [], []
-    for p in polys:
+    reg_wall, reg_target = [], []
+    for pi, p in enumerate(polys):
         k = len(p)
+        spec = wall_specs.get(pi)
         for i in range(k):
             corner_a.append(p[i - 1])
             corner_b.append(p[i])
             corner_c.append(p[(i + 1) % k])
+            if spec is None:
+                reg_wall.append(0.0)
+                reg_target.append(0.0)
+            else:
+                wall_corner = i in (spec, (spec + 1) % k)
+                if k == 5:
+                    # House pentagon: vertical sides on the wall, 120 deg roof.
+                    interior = 90.0 if wall_corner else 120.0
+                elif k == 4:
+                    interior = 90.0
+                else:
+                    interior = 180.0 * (k - 2) / k
+                reg_wall.append(_WALL_REG_WEIGHT)
+                reg_target.append(math.radians(180.0 - interior))
     corner_a = np.array(corner_a)
     corner_b = np.array(corner_b)
     corner_c = np.array(corner_c)
+    reg_wall = np.array(reg_wall)
+    reg_target = np.array(reg_target)
     theta0 = math.radians(target_deg)
     P0 = points[tris[:, 0]]
     P1 = points[tris[:, 1]]
@@ -421,7 +514,9 @@ def _relax_centers(points, tris, polys, target_deg):
         q = np.where(t <= math.pi / 2, t, math.pi - t)
         deficit = np.maximum(0.0, theta0 - q)
         pen = deficit * deficit
-        loss = float(pen.sum()) + 1e-8 * float(np.sum(logits * logits))
+        reg_err = t - reg_target
+        reg = reg_wall * reg_err * reg_err
+        loss = float(pen.sum()) + float(reg.sum()) + 1e-8 * float(np.sum(logits * logits))
         dq = -2.0 * deficit
         safe = r2 > 1e-30
         with np.errstate(invalid="ignore", divide="ignore"):
@@ -432,7 +527,7 @@ def _relax_centers(points, tris, polys, target_deg):
         dtde2 = np.stack((-fc * e1[:, 1] - fs * e1[:, 0],
                           fc * e1[:, 0] - fs * e1[:, 1]), axis=1)
         sgn = np.where(t <= math.pi / 2, 1.0, -1.0)
-        gdt = (dq * sgn)[:, None]
+        gdt = (dq * sgn + 2.0 * reg_wall * reg_err)[:, None]
         g1 = dtde1 * gdt
         g2 = dtde2 * gdt
         gpts = np.zeros_like(pts)
@@ -510,7 +605,9 @@ def hexagonize(points, quads, tris=None, boundary=None, preserve=0):
     if not bnext:
         raise RuntimeError("hexagonal core has no boundary chain")
     allowed, opt_target = _geometry_allowed(points, quads, tris_in, set(boundary_edges), bnext)
-    xdiag = _solve_diagonals(points, quads, tris_in, bnext, allowed) if quads else np.zeros(0, int)
+    forced = _wall_diagonal_plan(points, quads, boundary, bnext)
+    xdiag = (_solve_diagonals(points, quads, tris_in, bnext, allowed, forced=forced)
+             if quads else np.zeros(0, int))
     tris = []
     for qi, q in enumerate(quads):
         tris.extend(_option_tris(q, 0 if xdiag[qi] == 0 else 1))
@@ -520,20 +617,41 @@ def hexagonize(points, quads, tris=None, boundary=None, preserve=0):
         if _area2(points, t) <= 0:
             raise RuntimeError("hexagonal core produced an inverted triangle")
     polys, interior_orders, boundary_orders, cen = _build_dual_topology(points, tris, bnext)
-    centers, loss = _relax_centers(points, tris, polys, opt_target)
-    pts = np.vstack((points, centers))
-    # If the optimizer stopped with an unacceptable corner, give it one longer
-    # L-BFGS pass on the same topology (rare; only when the hinge is nonzero).
-    worst = min(_min_corner_quality(pts, p) for p in polys)
-    if worst < 15.0:
-        # Re-run with a cleaner target floor; warm-starting is handled inside
-        # _relax_centers only from centroids, so this is a full second pass.
-        centers2, loss2 = _relax_centers(points, tris, polys, max(12.0, opt_target - 2.0))
-        pts2 = np.vstack((points, centers2))
-        worst2 = min(_min_corner_quality(pts2, p) for p in polys)
+    # Identify the dual cells that own an outer domain-wall edge so the center
+    # relaxation can regularise them into upright pentagons.
+    outer_edges = {tuple(sorted((int(a), int(b))))
+                   for edges in boundary.values() for a, b in edges}
+    wall_specs = {}
+    for pi, poly in enumerate(polys):
+        k = len(poly)
+        for i in range(k):
+            a, b = int(poly[i]), int(poly[(i + 1) % k])
+            if tuple(sorted((a, b))) in outer_edges:
+                wall_specs[pi] = i
+                break
+    gate_floor = math.degrees(math.asin(_MIN_GATE_SJ)) - 0.05
+
+    def relax_candidate(specs, target):
+        c, l = _relax_centers(points, tris, polys, target, wall_specs=specs)
+        p = np.vstack((points, c))
+        w = min(_min_corner_quality(p, poly) for poly in polys)
+        return c, p, w, l
+
+    centers, pts, worst, loss = relax_candidate(wall_specs, opt_target)
+    # Wall-shape regularisation can pinch a tiny corner in a very shallow gap;
+    # fall back to the plain convex relaxation there rather than failing the mesh.
+    if worst < gate_floor:
+        centers2, pts2, worst2, loss2 = relax_candidate({}, opt_target)
         if worst2 > worst:
             centers, pts, worst, loss = centers2, pts2, worst2, loss2
-    if worst < math.degrees(math.asin(_MIN_GATE_SJ)) - 0.05:
+    # If the optimizer stopped with an unacceptable corner, give it one longer
+    # L-BFGS pass on the same topology (rare; only when the hinge is nonzero).
+    if worst < 15.0:
+        specs2 = wall_specs if worst >= gate_floor else {}
+        centers2, pts2, worst2, loss2 = relax_candidate(specs2, max(12.0, opt_target - 2.0))
+        if worst2 > worst:
+            centers, pts, worst, loss = centers2, pts2, worst2, loss2
+    if worst < gate_floor:
         raise RuntimeError(f"hexagonal core could not reach the polygon quality floor (worst corner {worst:.2f} deg)")
     # Compact nodes: preserve the structured prefix; keep only boundary/core
     # nodes referenced by the final polygons, then append the centers.

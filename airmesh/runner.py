@@ -2701,7 +2701,7 @@ def mesh_params(payload: dict, dy1_mm: float,
     wk = wake.parse_wake(m, default_ratio=0.20)
     mode = mesher.topology.canonical(str(m.get("topology", "quadrilateral")))
     default_msh = "4.2" if mode in ("polyhedral", "hexagonal") else "2.2"
-    return mesher.MeshParams(
+    params = mesher.MeshParams(
         topology=mode,
         dy1_mm=dy1_mm,
         element_dy1_mm=element_dy1_mm,
@@ -2731,6 +2731,13 @@ def mesh_params(payload: dict, dy1_mm: float,
         bottom_c=float(m.get("bottom_c", 2.0)),
         msh_version=str(m.get("msh_version", default_msh)),
     )
+    # Saved forms can carry a channel target outside the current min/max range;
+    # clamp it here (validation stays strict for direct callers) so a stale value
+    # cannot terminate the mesh worker.
+    if params.channel_size_mm > 0 and params.min_size_mm <= params.max_size_mm:
+        params.channel_size_mm = min(
+            max(params.channel_size_mm, params.min_size_mm), params.max_size_mm)
+    return params
 
 
 def _freestream(payload: dict, chord_mm: float) -> sizing.Flow:
@@ -3046,6 +3053,7 @@ def _finish(job: Job, msh: Path, outdir: Path, base: str, params_doc: dict,
         "poly_sides_min": metrics.get("poly_sides_min"),
         "poly_sides_max": metrics.get("poly_sides_max"),
         "poly_sides_hist": metrics.get("poly_sides_hist"),
+        "cell_types": metrics.get("cell_types"),
         "polys_below_15deg": metrics.get("polys_below_15deg"),
         "min_sj": metrics.get("min_sj"), "min_sicn": metrics.get("min_sicn"),
         "min_tri_sicn": metrics.get("min_tri_sicn"),

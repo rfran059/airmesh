@@ -28,7 +28,7 @@ as aliases where an old payload still uses them, except ``cgrid_blocks``.
 from __future__ import annotations
 
 MAX_ELEMENTS = 7
-TOPOLOGIES = ("triangular", "quadrilateral", "polyhedral", "hexagonal")
+TOPOLOGIES = ("triangular", "quadrilateral", "hexagonal", "polyhedral")
 CGRID_MODES = TOPOLOGIES
 
 # Old payload / script names kept as aliases; they map onto the C-grid mode

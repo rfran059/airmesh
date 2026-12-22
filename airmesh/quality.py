@@ -228,6 +228,8 @@ def metrics(xy, quads, tris=None, polys=None) -> dict:
     bad_polys = int((~np.isfinite(psj) | (psj <= 0)).sum())
     inv = bad_quads + bad_tris + bad_polys
     below = int((sj < SJ_GATE).sum())
+    poly_hist = ({int(k): int((pside == k).sum()) for k in sorted(set(int(s) for s in pside))}
+                 if len(pside) else {})
     m = {
         "nodes": int(len(xy)),
         "quads": int(len(quads)),
@@ -254,9 +256,19 @@ def metrics(xy, quads, tris=None, polys=None) -> dict:
         "polys_below_15deg": int((pangle < 15.0).sum()) if len(pangle) else 0,
         "poly_sides_min": int(pside.min()) if len(pside) else None,
         "poly_sides_max": int(pside.max()) if len(pside) else None,
-        "poly_sides_hist": {str(int(k)): int((pside == k).sum())
-                            for k in sorted(set(int(s) for s in pside))} if len(pside) else None,
+        "poly_sides_hist": ({str(k): v for k, v in poly_hist.items()}
+                            if len(pside) else None),
         "polys_outside_4_8": int(((pside < POLY_MIN_SIDES) | (pside > POLY_MAX_SIDES)).sum()),
+        # Geometric cell-type census: polygon sides 4-8 fold into quad..octa;
+        # true triangles are separate.  The UI shows this after every mesh.
+        "cell_types": {
+            "tri": int(len(tris)),
+            "quad": int(len(quads) + poly_hist.get(4, 0)),
+            "penta": int(poly_hist.get(5, 0)),
+            "hex": int(poly_hist.get(6, 0)),
+            "septa": int(poly_hist.get(7, 0)),
+            "octa": int(poly_hist.get(8, 0)),
+        },
     }
     if len(quads):
         ang = quad_min_angle(xy, quads)

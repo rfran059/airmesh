@@ -124,9 +124,11 @@ def test_removed_core_controls_are_not_exposed():
         assert gone not in html, gone
     assert 'id="cgridColumns"' in html
     assert 'id="topology"' in html
-    for mode in ('triangular', 'quadrilateral', 'polyhedral', 'hexagonal'):
+    for mode in ('triangular', 'quadrilateral', 'hexagonal', 'polyhedral'):
         assert f'<option value="{mode}"' in html
     assert '<option value="quad"' not in html
+    assert html.index('<option value="hexagonal"') < html.index('<option value="polyhedral"')
+    assert 'anchored <b>tail to front' not in html     # stale anchor help removed
 
 
 def test_channel_size_is_rejected_outside_the_size_range():
@@ -134,6 +136,37 @@ def test_channel_size_is_rejected_outside_the_size_range():
         mesher.MeshParams(topology='quad', channel_size_mm=30., max_size_mm=14.).validate()
     with pytest.raises(ValueError):
         mesher.MeshParams(topology='quadrilateral', channel_length_c=0.).validate()
+    # Equal to max is accepted (inclusive) so a clamped 100%-of-max value works.
+    mesher.MeshParams(topology='quadrilateral', channel_size_mm=14., max_size_mm=14.,
+                      min_size_mm=.01).validate()
+
+
+def test_saved_channel_size_outside_min_max_is_clamped_by_runner():
+    """The two-airfoil worker bug: a stale UI channel size crossed validation."""
+    def params(channel):
+        return runner.mesh_params(
+            {'mesh': {'topology': 'quadrilateral', 'max_size_mm': 14,
+                      'min_size_mm': .02, 'channel_size_mm': channel},
+             'sizing': {'layers': 10, 'growth': 1.18}}, .012)
+
+    low = params(.001)
+    high = params(30.)
+    assert low.channel_size_mm == pytest.approx(.02)
+    assert high.channel_size_mm == pytest.approx(14.)
+    low.validate()
+    high.validate()
+
+
+def test_over_fine_channel_target_is_clamped_not_fatal():
+    """A stale sub-min channel size is clamped, then the 150k corridor cap raises it."""
+    payload = {'mesh': {'topology': 'quadrilateral', 'max_size_mm': 14,
+                        'min_size_mm': .02, 'channel_size_mm': .001,
+                        'cgrid_wake_guides': 0},
+               'sizing': {'layers': 10, 'growth': 1.18}}
+    p = runner.mesh_params(payload, .012)
+    result = mesher.build(foils(), p)
+    assert result.passed
+    assert any("150,000-cell corridor budget" in w for w in result.warnings)
 
 
 def test_the_corridor_grades_into_the_core_instead_of_stepping(tmp_path):

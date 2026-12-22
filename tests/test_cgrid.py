@@ -304,7 +304,44 @@ BE_123_125 = """Be 123-125 Benzing
 """
 
 
-@pytest.mark.parametrize('mode', ['triangular', 'quadrilateral', 'polyhedral', 'hexagonal'])
+def test_hexagonal_core_domain_walls_are_upright_pentagons(tmp_path):
+    """Outer wall cells should be uniform house pentagons, not leaning stars."""
+    wall = sharp_section()
+    p = mesher.MeshParams(topology='hexagonal', dy1_mm=0.014357, layers=20, growth=1.1,
+                          max_size_mm=30, min_size_mm=20, inlet_c=2, outlet_c=4,
+                          top_c=2, bottom_c=2, cgrid_wake_columns=16)
+    p.cgrid_wake_guides = 1
+    out = tmp_path / 'hex-walls.msh'
+    result = mesher.build_and_write([wall], p, out)
+    assert result.passed, result.gates
+    xy, quads, tris, polys, zones = read_mesh(out)
+    assert len(tris) == 0
+    outer = {edge for name in ('inlet', 'outlet', 'top', 'bottom')
+             for edge in zones[name]}
+    wall_polys, sides = [], Counter()
+    for poly in polys:
+        edges = {tuple(sorted((poly[i], poly[(i + 1) % len(poly)])))
+                 for i in range(len(poly))}
+        if edges & outer:
+            wall_polys.append(poly)
+            sides[len(poly)] += 1
+    assert len(wall_polys) == len(outer) == 76
+    assert set(sides) <= {4, 5} and sides[5] >= 68
+    # Every pentagon is a well-behaved house shape (no leaning needle corners);
+    # the small set of corner/transition quads are the only exceptions.
+    for poly in wall_polys:
+        if len(poly) != 5:
+            continue
+        q = xy[list(poly)]
+        prev = np.roll(q, 1, axis=0) - q
+        nxt = np.roll(q, -1, axis=0) - q
+        cs = (prev * nxt).sum(axis=1) / (np.linalg.norm(prev, axis=1)
+                                         * np.linalg.norm(nxt, axis=1) + 1e-30)
+        angle = np.degrees(np.arccos(np.clip(cs, -1.0, 1.0)))
+        assert angle.min() >= 75.0 and angle.max() <= 130.0, angle
+
+
+@pytest.mark.parametrize('mode', ['triangular', 'quadrilateral', 'hexagonal', 'polyhedral'])
 def test_shallow_domain_with_oversized_min_size_still_passes(tmp_path, mode):
     """A shallow top clips a tilted wake guide; a 20 mm floor against a 0.09 mm
     layer interface forces slivers. Neither may turn a deliverable case into a

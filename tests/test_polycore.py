@@ -281,3 +281,4 @@ def test_quality_reports_polygon_side_histogram():
     assert m["poly_sides_min"] == 4
     assert m["poly_sides_max"] == 6
     assert m["poly_sides_hist"] == {"4": 1, "6": 1}
+    assert m["cell_types"] == {"tri": 0, "quad": 1, "penta": 0, "hex": 1, "septa": 0, "octa": 0}

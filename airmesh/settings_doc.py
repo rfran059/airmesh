@@ -17,10 +17,10 @@ from . import fluent_journal, sizing, topology
 TOPOLOGY_LABELS = {
     "triangular": "C-grid + triangular core",
     "quadrilateral": "C-grid + quad-dominant core",
-    "polyhedral": "C-grid + polyhedral (4-8 sided polygon) core",
     "hexagonal": "C-grid + hexagon-dominant polygonal core",
+    "polyhedral": "C-grid + polyhedral (4-8 sided polygon) core",
 }
-CGRID_TOPOLOGIES = ("triangular", "quadrilateral", "polyhedral", "hexagonal")
+CGRID_TOPOLOGIES = ("triangular", "quadrilateral", "hexagonal", "polyhedral")
 BOUNDARY_LABELS = {
     "free_air": "free air — symmetry top and bottom",
     "ground_effect": "ground effect — moving wall bottom, symmetry top",
@@ -434,6 +434,12 @@ def render(
         if result.get("poly_sides_min") is not None:
             result_rows.append(("Polygon sides",
                                 f"{result.get('poly_sides_min')} to {result.get('poly_sides_max')}"))
+        if result.get("cell_types"):
+            ct = result["cell_types"]
+            result_rows.append(("Cell types", " · ".join(
+                f"{name} {int(ct.get(key) or 0):,}"
+                for key, name in (("tri", "tri"), ("quad", "quad"), ("penta", "penta"),
+                                  ("hex", "hex"), ("septa", "septa"), ("octa", "octa")))))
         if result.get("inverted") is not None:
             result_rows.append(("Inverted cells", result["inverted"]))
         result_rows.append(("Quality gates", gate_text))

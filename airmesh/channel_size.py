@@ -222,7 +222,10 @@ def add_fields(gmsh, bands: list[Corridor], p, chord: float) -> list[int]:
         return []
     area = sum(float(np.trapezoid(b.high - b.low, b.x)) for b in bands)
     if area / target ** 2 > 150_000:
-        raise ValueError('Channel cell size is too fine for this gap and wake; use a larger size')
+        # Rather than killing the worker on a stale/very fine saved target, raise it to
+        # the finest size the 150,000-cell corridor budget allows and tell the user.
+        target = min(p.max_size_mm, float(np.sqrt(area / 150_000)))
+        p.channel_size_clamped_mm = target
     k1, k2 = 0.30, 0.80
     mid = min(p.max_size_mm, 4. * target)
     d1 = max((mid - target) / k1, 1e-6)

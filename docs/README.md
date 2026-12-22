@@ -4,7 +4,7 @@ Multi-element 2D airfoil mesher: **Gmsh 5.0 → Fluent MSH 2.2 / MSH 4.2**, driv
 browser UI. Upload 1–7 coordinate files, place the elements (each element after the
 first is spaced tail-to-leading-edge, TE → LE, by default), set the boundary layer from
 y⁺ (or a first-layer height), pick one of four C-grid topologies — triangular,
-quadrilateral, polyhedral or hexagonal — and get a Fluent-ready mesh with named zones plus a
+quadrilateral, hexagonal or polyhedral — and get a Fluent-ready mesh with named zones plus a
 regenerable script.
 
 ## Quickstart (Windows)
@@ -199,7 +199,7 @@ above.
    first-layer height; layer count and growth. The readout shows Re, dy₁, y⁺ and the
    total stack thickness, with a live cross-section sketch.
 4. **Mesh** — topology: **C-grid + triangular core**, **C-grid + quad-dominant core**
-   (default), **C-grid + polyhedral core**, or **C-grid + hex-dominant polygonal core**. Max/min size, TE fan sectors, optional
+   (default), **C-grid + hex-dominant polygonal core**, or **C-grid + polyhedral core**. Max/min size, TE fan sectors, optional
    channel cell size (multi-element) and optional wake refinement. Every topology builds
    the C-grid layers as geometry; there is no Geometry-layers switch any more.
 5. **Domain** — inlet/outlet/top/bottom as multiples of chord, and the Fluent top/bottom
@@ -262,7 +262,24 @@ core outside the interface rings is meshed with Gmsh 5.0 and differs by topology
 - **C-grid + quad-dominant core** (`quadrilateral`, default) — Frontal-Delaunay for Quads
   with Blossom full-quad recombination; the best measured core: 99.99 % quads and a core
   minimum scaled Jacobian of 0.64 on BE122, versus 0.48 for triangulate-then-recombine.
-- **C-grid + polyhedral core** (`polyhedral`) — the triangular core is agglomerated into
+- **C-grid + hex-dominant polygonal core** (`hexagonal`, third option) —
+  starts from the same recombined quad core as `quadrilateral`, triangulates every quad
+  with the diagonal chosen by a small MILP so interior triangle valences cluster at 6,
+  and builds the **dual** cell complex: each interior primal vertex becomes one convex
+  4-8 sided polygon, and each boundary vertex owns one ring edge so the interface stays
+  conforming without moving or adding ring nodes. Outer domain-wall cells use
+  forward-apex diagonals and relaxed dual centers aimed at upright, uniform house
+  pentagons (90°/120° corners) instead of leaning cells; the four box-corner cells and
+  one transition cell per wall remain 4-sided. The result is a true polygon core in
+  which hexagons are the large majority, not occasional agglomerated cells. Dual cell
+  centers are placed inside their primal triangles by a softmax barycentric map and
+  relaxed with L-BFGS on small-angle and wall-shape penalties, so the cells are convex
+  and well-shaped. It has the same layer/fan and polygon gates as `polyhedral`
+  (`min polygon sj >= 0.20`, every core polygon 4-8 sides), writes MSH 4.2 polygon cells
+  and Fluent 2D polyhedral cells, and reports cell-type counts
+  (tri/quad/penta/hex/septa/octa) in the UI and settings file. The standard `polyhedral`
+  option is unchanged.
+- **C-grid + polyhedral core** (`polyhedral`, fourth option) — the triangular core is agglomerated into
   convex 4–8 sided polygons by `airmesh/polycore.py` (greedy convex merging, no node
   added, every triangulation boundary edge kept whole so the core stays conforming with
   the quad layers). Seed polygons are node stars of valence 5–8, selected valence-first;
@@ -274,28 +291,11 @@ core outside the interface rings is meshed with Gmsh 5.0 and differs by topology
   Quality gates: layer and fan-tip `sj`, core polygon `sj >= 0.20` (corner sine =
   `sin(min interior angle)`, positive only for convex CCW polygons), and every core
   polygon has 4–8 sides. Any triangles that cannot be merged remain triangles and are
-  reported. Each result also reports the core polygon side histogram, and the app labels
-  the wall/fan rows as C-grid quads separately from core polygons. This is a hybrid like
-  an ANSYS polyhedral mesh: quad/prism inflation at the wall plus a polygonal core; the
-  wall rows are quads by design. The polygonal core is new in 5.0; verify it in your
-  Fluent version before production use.
-- **C-grid + hex-dominant polygonal core** (`hexagonal`, separate fourth option) —
-  starts from the same recombined quad core as `quadrilateral`, triangulates every quad
-  with the diagonal chosen by a small MILP so interior triangle valences cluster at 6,
-  and builds the **dual** cell complex: each interior primal vertex becomes one convex
-  4-8 sided polygon, and each boundary vertex owns one ring edge so the interface stays
-  conforming without moving or adding ring nodes. The result is a true polygon core in
-  which hexagons are the large majority, not occasional agglomerated cells: on
-  BE 123-155 at 80 Surface pts it writes 7,660 core polygons with side histogram
-  4: 155, 5: 864, **6: 6,225**, 7: 390, 8: 26 (81.3 % hexagons), minimum polygon `sj`
-  0.309, smallest polygon angle 19.6°, and zero triangles; at 100 Surface pts the
-  histogram is 4: 208, 5: 981, **6: 6,988**, 7: 435, 8: 35 (80.8 % hexagons). Dual
-  cell centers are placed inside their primal triangles by a softmax barycentric map
-  and relaxed with L-BFGS on a small-angle hinge penalty (target 18°), so the cells are
-  convex and well-shaped. It has the same layer/fan and polygon gates as `polyhedral`
-  (`min polygon sj >= 0.20`, every core polygon 4-8 sides), writes MSH 4.2 polygon cells
-  and Fluent 2D polyhedral cells, and reports the same side histogram in the UI. The
-  standard `polyhedral` option is unchanged.
+  reported. Each result also reports the core polygon side histogram and cell-type
+  counts, and the app labels the wall/fan rows as C-grid quads separately from core
+  polygons. This is a hybrid like an ANSYS polyhedral mesh: quad/prism inflation at the
+  wall plus a polygonal core; the wall rows are quads by design. The polygonal core is
+  new in 5.0; verify it in your Fluent version before production use.
 
 Old payload names `quad`, `tri`, `cgrid`, `cgrid_quad`, `hex`, `cgrid_hex` are accepted as aliases mapping
 onto the four C-grid modes above. The structured `cgrid_blocks` topology and the old
@@ -585,7 +585,7 @@ airmesh/polycore.py           triangular core → convex 4–8 sided polygons
 airmesh/hexcore.py            recombined quad core → hexagon-dominant dual polygons
 airmesh/channel_size.py       inter-element channel size field
 airmesh/quality.py            signed Jacobian, polygon metrics, gates
-airmesh/topology.py           triangular / quadrilateral / polyhedral / hexagonal
+airmesh/topology.py           triangular / quadrilateral / hexagonal / polyhedral
 
 airmesh/export_msh.py         MSH 2.2 and 4.2 (polygon) writer/readers
 airmesh/export_fluent.py      native Fluent MSH writer
