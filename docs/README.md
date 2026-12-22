@@ -393,7 +393,9 @@ recorded with each job (defaults to Free air, matching older jobs):
 - **Wind tunnel** — both `top` and `bottom` are stationary no-slip walls.
 
 The setting does not change Gmsh geometry. It is recorded on the job and, for sweeps,
-as `boundary_mode` in the manifest CSV.
+as `boundary_mode` in the manifest CSV. Inflation layers are built around the airfoil
+elements only: the top and bottom boundaries are single core edges in all three modes, so
+switching to ground effect or wind tunnel does not add or remove inflation rows there.
 
 Each element sizes its own inflation stack from its own chord Reynolds number, so a
 short flap is not forced to the main element's y⁺. At 30 m/s: 100 mm → Re 205,378,

@@ -1,5 +1,6 @@
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
+import math
 
 import gmsh
 import numpy as np
@@ -429,3 +430,76 @@ def test_high_surface_points_with_default_clustering_pass(tmp_path, mode, n):
         assert result.metrics['min_poly_sj'] >= quality.SJ_FLOOR - 1e-9
     else:
         assert result.metrics['min_core_sicn'] >= quality.SICN_GATE
+
+def test_hexagonal_inner_layer_cells_follow_inflation_normals(tmp_path):
+    """Hex core cells leaving the airfoil inflation strips must be perpendicular
+    to the layer lines (uniform upright cells, not leaning sideways)."""
+    path = tmp_path / 'Be_123-155.txt'
+    path.write_text(BE_123_155, encoding='ascii')
+    spec = placement.ElementSpec(path=str(path), name=path.name, chord_mm=100.0,
+                                 mirror='auto', n_per_surface=80, spline=True,
+                                 spline_density=1)
+    wall = placement.place([spec])[0]
+    p = mesher.MeshParams(topology='hexagonal', dy1_mm=0.014357, layers=20, growth=1.1,
+                          max_size_mm=30, min_size_mm=20, inlet_c=2, outlet_c=4,
+                          top_c=2, bottom_c=2, cgrid_wake_columns=16)
+    p.cgrid_wake_guides = 1
+    out = tmp_path / 'hex-inner.msh'
+    result = mesher.build_and_write([wall], p, out)
+    assert result.passed, result.gates
+    xy, quads, tris, polys, zones = read_mesh(out)
+    edge_cells = defaultdict(list)
+    for ci, q in enumerate(quads):
+        for k in range(4):
+            e = tuple(sorted((int(q[k]), int(q[(k + 1) % 4]))))
+            edge_cells[e].append(('q', ci))
+    for pi, poly in enumerate(polys):
+        for k in range(len(poly)):
+            e = tuple(sorted((int(poly[k]), int(poly[(k + 1) % len(poly)]))))
+            edge_cells[e].append(('p', pi))
+    inner_base, inner_layer = {}, {}
+    for pi, poly in enumerate(polys):
+        poly = [int(v) for v in poly]
+        for k in range(len(poly)):
+            a, b = poly[k], poly[(k + 1) % len(poly)]
+            nbrs = edge_cells[tuple(sorted((a, b)))]
+            if len(nbrs) != 2 or {kind for kind, _ in nbrs} != {'q', 'p'}:
+                continue
+            inner_base[pi] = (a, b, k)
+            qi = next(idx for kind, idx in nbrs if kind == 'q')
+            q = [int(v) for v in quads[qi]]
+            for node, other in ((a, b), (b, a)):
+                if node in inner_layer:
+                    continue
+                pos = q.index(node)
+                adj = {q[(pos - 1) % 4], q[(pos + 1) % 4]}
+                adj.discard(other)
+                if len(adj) != 1:
+                    continue
+                v = xy[node] - xy[next(iter(adj))]
+                n = np.linalg.norm(v)
+                if n > 0:
+                    inner_layer[node] = v / n
+    assert len(inner_base) >= 500
+    devs, base_angles = [], []
+    for pi, (a, b, k) in inner_base.items():
+        poly = [int(v) for v in polys[pi]]
+        prev_c = xy[poly[k - 1]]
+        next_c = xy[poly[(k + 2) % len(poly)]]
+        for node, side in ((a, prev_c - xy[a]), (b, next_c - xy[b])):
+            if node in inner_layer and np.linalg.norm(side) > 1e-12:
+                u = side / np.linalg.norm(side)
+                devs.append(math.degrees(math.acos(
+                    float(np.clip(u @ inner_layer[node], -1.0, 1.0)))))
+        q = xy[list(poly)]
+        prev = np.roll(q, 1, axis=0) - q
+        nxt = np.roll(q, -1, axis=0) - q
+        cs = (prev * nxt).sum(axis=1) / (
+            np.linalg.norm(prev, axis=1) * np.linalg.norm(nxt, axis=1) + 1e-30)
+        ang = np.degrees(np.arccos(np.clip(cs, -1.0, 1.0)))
+        base_angles.extend((ang[k], ang[(k + 1) % len(poly)]))
+    devs = np.asarray(devs)
+    base_angles = np.asarray(base_angles)
+    assert devs.mean() < 5.0, devs.mean()
+    assert np.percentile(devs, 90) < 15.0
+    assert ((base_angles < 75.0) | (base_angles > 105.0)).sum() <= 20
