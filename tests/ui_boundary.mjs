@@ -66,9 +66,9 @@ try {
     JSON.stringify(["free_air", "ground_effect", "wind_tunnel"]), JSON.stringify(options));
   check("boundary selector defaults to free air", await page.inputValue("#boundaryMode") === "free_air");
   const help = await page.textContent("#boundaryHelp");
-  check("help explains the exports and unchanged geometry",
-    /Gmsh mesh geometry is unchanged/.test(help) && /moving road/.test(help)
-      && /no-slip walls/.test(help), help?.slice(0, 90));
+  check("help explains the presets and wall inflation layers",
+    /Gmsh wall inflation layers/.test(help) && /moving bottom wall only/.test(help)
+      && /both the top and bottom walls/.test(help), help?.slice(0, 110));
 
   // Settings persistence across reload.
   await page.selectOption("#boundaryMode", "ground_effect");

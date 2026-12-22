@@ -204,15 +204,16 @@ def render(
         ("Inlet/outlet turbulence intensity", f"{_n(intensity, 4)} %"),
         ("Inlet/outlet turbulent viscosity ratio", _n(ratio, 4)),
         ("Wing position preset", f"{preset} — {_n(intensity, 4)} % / {_n(ratio, 4)}"),
-        ("Top/bottom boundary (Fluent)", BOUNDARY_LABELS.get(boundary_mode, boundary_mode)),
+        ("Top/bottom boundary (mesh + Fluent)", BOUNDARY_LABELS.get(boundary_mode, boundary_mode)),
     ]
     lines.append("## Flow and turbulence")
     lines.append("")
     lines.append(_table(("Setting", "Value"), flow_rows))
     lines.append("")
     lines.append("Turbulence values are written to both the velocity inlet and the pressure outlet. "
-                 "The top/bottom boundary preset changes zone types and the optional moving road; "
-                 "it does not change these turbulence inputs.")
+                 "The top/bottom boundary preset also controls wall inflation layers (none for free air, "
+                 "bottom only for ground effect, top and bottom for wind tunnel); it does not change "
+                 "these turbulence inputs.")
     inlet_c = params.get("inlet_c")
     if preset.startswith("Front wing") and inlet_c is not None and 0 < float(inlet_c) < 5:
         lines.append("")
@@ -347,8 +348,10 @@ def render(
     lines.append(f"Top/bottom boundary preset **{BOUNDARY_LABELS.get(boundary_mode, boundary_mode)}**:")
     lines.append(f"- Top zone: {top_zone}")
     lines.append(f"- Bottom zone: {bottom_detail}")
-    lines.append("- The preset changes Fluent zone types and the journal's moving-wall command only; "
-                 "the Gmsh mesh geometry is unchanged.")
+    lines.append("- Wall inflation layers: "
+                 + ("top and bottom" if boundary_mode == "wind_tunnel"
+                    else "bottom only" if boundary_mode == "ground_effect"
+                    else "none (top and bottom remain symmetry)"))
     lines.append("")
 
     # ---- Fluent journal -------------------------------------------------

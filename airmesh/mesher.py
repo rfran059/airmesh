@@ -77,6 +77,10 @@ class MeshParams:
     outlet_c: float = 4.0
     top_c: float = 2.0
     bottom_c: float = 2.0
+    # "free_air": slip/symmetry top and bottom (no wall layers).
+    # "ground_effect": no-slip moving floor, symmetry top (layers on bottom only).
+    # "wind_tunnel": no-slip ceiling and floor (layers on both).
+    boundary_mode: str = "free_air"
     msh_version: str = "2.2"
 
     def wake_widths_c(self) -> tuple[float, float]:
@@ -112,6 +116,8 @@ class MeshParams:
             raise ValueError(str(exc)) from exc
         if self.domain not in DOMAINS:
             raise ValueError(f"domain must be one of {DOMAINS}")
+        if self.boundary_mode not in ("free_air", "ground_effect", "wind_tunnel"):
+            raise ValueError("boundary_mode must be 'free_air', 'ground_effect' or 'wind_tunnel'")
         if self.msh_version not in MSH_VERSIONS:
             raise ValueError("msh_version must be '2.2' or '4.2' (it is interpolated "
                              "into generated case scripts, so it must be an allowlisted token)")

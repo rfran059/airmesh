@@ -48,7 +48,7 @@ def test_render_lists_flow_sizing_elements_and_mesh():
         "| Air density ρ | 1.225 kg/m³ |",
         "| Air temperature | 15 °C (288.15 K) |",
         "| Wing position preset | Custom values — 0.5 % / 5 |",
-        "| Top/bottom boundary (Fluent) | free air — symmetry top and bottom |",
+        "| Top/bottom boundary (mesh + Fluent) | free air — symmetry top and bottom |",
         "| Target y⁺ | 1 |",
         "| Layers | 16 |",
         "| Growth rate | 1.2 |",

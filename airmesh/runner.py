@@ -2729,6 +2729,7 @@ def mesh_params(payload: dict, dy1_mm: float,
         outlet_c=float(m.get("outlet_c", 4.0)),
         top_c=float(m.get("top_c", 2.0)),
         bottom_c=float(m.get("bottom_c", 2.0)),
+        boundary_mode=boundary_mode(payload),
         msh_version=str(m.get("msh_version", default_msh)),
     )
     # Saved forms can carry a channel target outside the current min/max range;

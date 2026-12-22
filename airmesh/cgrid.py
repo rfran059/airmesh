@@ -219,7 +219,8 @@ def _wake_guide_start(xy, arc, downstream, fraction):
     return int(arc[int(np.argmin(np.abs(angles - target)))])
 
 
-def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core):
+def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
+               top_divisions=0, bottom_divisions=0):
     import gmsh
     prefix_count = len(xy)
 
@@ -257,6 +258,10 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core)
         guides = _add_guides(geo, xy, polygons, tags, [*noses, *wake], box, p.max_size_mm)
         surf = geo.addPlaneSurface([outer, *holes])
         geo.synchronize()
+        for name, divisions in (('top', top_divisions), ('bottom', bottom_divisions)):
+            if divisions:
+                gmsh.model.mesh.setTransfiniteCurve(
+                    outer_groups[name][0], int(divisions) + 1)
         for curve in curves:
             gmsh.model.mesh.setTransfiniteCurve(curve, 2)
         gmsh.model.mesh.embed(1, guides, 2, surf)
@@ -391,6 +396,87 @@ def _check_separation(polygons):
                 raise ValueError('C-grid element layer/fan patches overlap; increase clearance or reduce layer depth')
 
 
+def _ordered_chain(edges, xy, axis):
+    """Node ids of a straight outer-core edge chain, sorted along ``axis``."""
+    ids = sorted({int(v) for edge in edges for v in edge})
+    if len(ids) < 2:
+        raise RuntimeError('C-grid outer core boundary has fewer than two nodes')
+    ids.sort(key=lambda i: float(xy[i, axis]))
+    return np.asarray(ids, dtype=int)
+
+
+def _outer_wall_layers(xy, quads, boundary, core_box, box, steps,
+                       top_active, bottom_active):
+    """Add structured inflation layers along active top/bottom domain walls.
+
+    The core was meshed to ``core_box`` inset by the layer stack height.  Every
+    core boundary node on that inset line is extruded outward in the same
+    geometric steps as the airfoil stack, producing uniform quad columns with a
+    wall edge at the original box.  The strips meet the core at its existing
+    boundary nodes, so no interface is cut or re-meshed.
+    """
+    x0c, y0c, x1c, y1c = core_box
+    x0, y0, x1, y1 = box
+    cumulative = np.r_[0.0, np.cumsum(steps)]
+    new_points, new_quads = [], []
+    next_id = len(xy)
+
+    def add_row(xs, y):
+        nonlocal next_id
+        ids = np.arange(next_id, next_id + len(xs), dtype=int)
+        new_points.append(np.column_stack((xs, np.full(len(xs), float(y)))))
+        next_id += len(xs)
+        return ids
+
+    def add_strip(name, outer_coord, growing_down):
+        inner = _ordered_chain(boundary[name], xy, axis=0)
+        xs = xy[inner, 0]
+        if abs(xs[0] - x0c) > 1e-7 * max(1.0, abs(x1c - x0c)) or \
+                abs(xs[-1] - x1c) > 1e-7 * max(1.0, abs(x1c - x0c)):
+            raise RuntimeError('C-grid outer inflation strip does not span the domain')
+        rows = [None] * (len(steps) + 1)
+        rows[-1] = inner                       # inner row is the existing core edge
+        for j in range(len(steps)):
+            yj = outer_coord + (-cumulative[j] if growing_down else cumulative[j])
+            rows[j] = add_row(xs, yj)
+        # rows[0] is the wall row; rows[-1] is the existing core boundary.  Order
+        # each quad counter-clockwise using whichever of its two rows is lower.
+        for j in range(len(steps)):
+            upper, lower = ((rows[j], rows[j + 1]) if growing_down
+                            else (rows[j + 1], rows[j]))
+            for i in range(len(inner) - 1):
+                new_quads.append(((lower[i], lower[i + 1],
+                                   upper[i + 1], upper[i])))
+        wall = np.column_stack((rows[0][:-1], rows[0][1:]))
+        side_left = np.column_stack(([rows[j][0] for j in range(len(steps))],
+                                      [rows[j + 1][0] for j in range(len(steps))]))
+        side_right = np.column_stack(([rows[j][-1] for j in range(len(steps))],
+                                       [rows[j + 1][-1] for j in range(len(steps))]))
+        return wall, side_left, side_right
+
+    boundary = {name: list(edges) for name, edges in boundary.items()}
+    metrics = {}
+    if top_active:
+        wall, left, right = add_strip('top', y1, True)
+        boundary['top'] = [tuple(map(int, e)) for e in wall]
+        boundary['inlet'] = list(boundary.get('inlet', [])) + [tuple(map(int, e)) for e in left]
+        boundary['outlet'] = list(boundary.get('outlet', [])) + [tuple(map(int, e)) for e in right]
+        metrics['outer_wall_bl_top_quads'] = int(len(wall) * len(steps))
+    if bottom_active:
+        wall, left, right = add_strip('bottom', y0, False)
+        boundary['bottom'] = [tuple(map(int, e)) for e in wall]
+        boundary['inlet'] = list(boundary.get('inlet', [])) + [tuple(map(int, e)) for e in left]
+        boundary['outlet'] = list(boundary.get('outlet', [])) + [tuple(map(int, e)) for e in right]
+        metrics['outer_wall_bl_bottom_quads'] = int(len(wall) * len(steps))
+    if new_points:
+        xy = np.vstack((xy, *new_points))
+        quads = np.vstack((quads, np.asarray(new_quads, dtype=int)))
+    metrics.update(outer_wall_bl_layers=int(len(steps)),
+                   outer_wall_bl_height_mm=float(cumulative[-1]),
+                   outer_wall_bl_quads=int(len(new_quads)))
+    return xy, quads, boundary, metrics
+
+
 def build_grid(contours, p, rect_domain, configure_core=None):
     """Stitch independent structured blocks to a single shared fluid core."""
     from . import channel_size
@@ -462,6 +548,18 @@ def build_grid(contours, p, rect_domain, configure_core=None):
             return None
         return to_frame
 
+    band = getattr(p, 'boundary_mode', 'free_air')
+    top_active = band == 'wind_tunnel'
+    bottom_active = band in ('wind_tunnel', 'ground_effect')
+    bl_steps = p.dy1_mm * p.growth ** np.arange(p.layers)
+    bl_height = float(bl_steps.sum())
+    core_box = (x0, y0 + (bl_height if bottom_active else 0.0),
+                x1, y1 - (bl_height if top_active else 0.0))
+    top_divisions = bottom_divisions = 0
+    if top_active or bottom_active:
+        if core_box[3] - core_box[1] <= 0.2 * (ymax - ymin):
+            raise ValueError('C-grid wall inflation depth leaves no room for the core')
+
     wake = [(i, d) for i, d in wake if clear_to_frame(xy[i], d) is not None]
     # No structure lines: an embedded line does not make the core ordered, it only
     # splits a cell row (measured: the inlet-to-nose line changed nothing but the cell
@@ -471,8 +569,14 @@ def build_grid(contours, p, rect_domain, configure_core=None):
         raise ValueError('C-grid layer/fan patch touches the far field; increase domain clearance or reduce layer depth')
     _check_separation([xy[interface] for interface in interfaces])
     xy, core_quads, tris, polys, boundary, kept_guides = _core_mesh(
-        xy, interfaces, noses, wake, box, p, rect_domain, configure)
+        xy, interfaces, noses, wake, core_box, p, rect_domain, configure,
+        top_divisions=top_divisions, bottom_divisions=bottom_divisions)
     boundary.update(wall_zones)
+    core_sj = float(quality.quad_sj(xy, core_quads).min()) if len(core_quads) else None
+    bl_metrics = {}
+    if top_active or bottom_active:
+        xy, core_quads, boundary, bl_metrics = _outer_wall_layers(
+            xy, core_quads, boundary, core_box, box, bl_steps, top_active, bottom_active)
     quads = np.vstack((*quad_blocks, core_quads))
     _check_connectivity(quads, tris, boundary, polys)
     metrics = {
@@ -480,9 +584,10 @@ def build_grid(contours, p, rect_domain, configure_core=None):
         'cgrid_core_polys': len(polys),
         'cgrid_gap_stations_added': added,
         'cgrid_cap_sj': min(cap_scores), 'cgrid_layer_sj': min(layer_scores),
-        'cgrid_core_sj': float(quality.quad_sj(xy, core_quads).min()) if len(core_quads) else None,
+        'cgrid_core_sj': core_sj,
         'cgrid_guides': kept_guides, 'cgrid_wake_guides': kept_guides,
         'cgrid_nose_guides': len(noses),
+        **bl_metrics,
     }
     if polys:
         metrics.update(quality.polygon_summary(xy, polys))

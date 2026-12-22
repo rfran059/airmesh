@@ -85,7 +85,7 @@ def test_single_run_delivers_registered_fluent_mesh_and_journal(tmp_path):
         "| Air density ρ | 1.19 kg/m³ |",
         "| Inlet/outlet turbulence intensity | 4 % |",
         "| Wing position preset | Rear wing — wake air — 4 % / 15 |",
-        "| Top/bottom boundary (Fluent) | ground effect — moving wall bottom, symmetry top |",
+        "| Top/bottom boundary (mesh + Fluent) | ground effect — moving wall bottom, symmetry top |",
         "| Layers | 6 |",
     ):
         assert phrase in settings, phrase

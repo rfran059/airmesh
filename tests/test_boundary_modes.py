@@ -1,4 +1,4 @@
-"""Boundary presets change only the Fluent top/bottom zone types."""
+"""Boundary presets: Fluent zone types plus Gmsh wall inflation layers."""
 
 from pathlib import Path
 import csv
@@ -241,8 +241,8 @@ def _sweep_payload(foil: Path, out: Path, mode: str) -> dict:
     return {
         "elements": [{"path": str(foil), "chord_mm": 100, "n_per_surface": 40,
                       "dx_c": 0, "dy_c": 0, "aoa_deg": 0, "pivot_frac": 0}],
-        # Geometric C-grid build: the same mesh all three runs, so the
-        # comparison tests the preset rather than gmsh run-to-run variation.
+        # C-grid build for the sweep cases; the preset itself now changes both
+        # the wall zone types and the mesh, as checked below.
         "mesh": {"topology": "quadrilateral", "max_size_mm": 25, "min_size_mm": 0.05,
                  "cgrid_wake_columns": 6, "boundary_mode": mode},
         "sizing": {"mode": "yplus", "y_plus": 2.0, "layers": 4, "growth": 1.2},
@@ -252,9 +252,34 @@ def _sweep_payload(foil: Path, out: Path, mode: str) -> dict:
     }
 
 
-def test_generated_gmsh_mesh_is_identical_under_every_boundary_preset(tmp_path):
+def _wall_cell_thickness(path: Path, zone: str):
+    """Thickness (area / base length) of each quad touching a named wall zone."""
+    nodes, elements, _ = _msh_geometry(path)
+    coord = {nid: (x, y) for nid, x, y in nodes}
+    edges = [tuple(sorted(conn)) for _, etype, name, conn in elements
+             if etype == 1 and name == zone]
+    quads = [conn for _, etype, _, conn in elements if etype == 3]
+    edge_quads: dict[tuple[int, int], list[tuple[int, ...]]] = {}
+    for q in quads:
+        for u, v in zip(q, q[1:] + q[:1]):
+            edge_quads.setdefault(tuple(sorted((u, v))), []).append(q)
+    out = []
+    for edge in edges:
+        owners = edge_quads.get(edge, [])
+        assert len(owners) == 1, (zone, edge, len(owners))
+        q = owners[0]
+        p = np.array([coord[v] for v in q], dtype=float)
+        a, b = coord[edge[0]], coord[edge[1]]
+        base = math.hypot(b[0] - a[0], b[1] - a[1])
+        area = 0.5 * abs(sum(p[i, 0] * p[(i + 1) % 4, 1]
+                              - p[(i + 1) % 4, 0] * p[i, 1] for i in range(4)))
+        out.append(area / base)
+    return out, len(edges)
+
+
+def test_generated_gmsh_mesh_adds_wall_inflation_layers_per_boundary_preset(tmp_path):
     foil = _write_symmetric_foil(tmp_path / "foil.dat")
-    meshes = {}
+    meshes, thickness = {}, {}
     for mode in export_fluent.BOUNDARY_MODES:
         job = runner.Job(id=f"geometry-{mode}", kind="batch")
         runner._run_batch(job, _sweep_payload(foil, tmp_path / f"out_{mode}", mode))
@@ -266,8 +291,21 @@ def test_generated_gmsh_mesh_is_identical_under_every_boundary_preset(tmp_path):
         assert msh.is_file(), row
         meshes[mode] = _normalized_msh(msh)
         assert meshes[mode][0] and meshes[mode][1]  # non-empty nodes and cells
-    assert meshes["ground_effect"] == meshes["free_air"]
-    assert meshes["wind_tunnel"] == meshes["free_air"]
+        for zone in ("top", "bottom"):
+            thickness[(mode, zone)], _ = _wall_cell_thickness(msh, zone)
+    assert meshes["ground_effect"] != meshes["free_air"]
+    assert meshes["wind_tunnel"] != meshes["free_air"]
+    assert meshes["wind_tunnel"] != meshes["ground_effect"]
+    # Wall inflation cells are thin (first layer << core cell); core-boundary
+    # cells in free air are not.
+    assert max(thickness[("free_air", "top")]) > 1.0
+    assert max(thickness[("free_air", "bottom")]) > 1.0
+    assert max(thickness[("ground_effect", "bottom")]) < 0.5
+    assert max(thickness[("ground_effect", "top")]) > 1.0
+    assert max(thickness[("wind_tunnel", "top")]) < 0.5
+    assert max(thickness[("wind_tunnel", "bottom")]) < 0.5
+    # Every active wall's boundary edges are the outer row of quad strips, with
+    # one thin wall-adjacent quad each; the inactive wall stays core-bounded.
 
 
 def test_boundary_presets_keep_gmsh_geometry_and_change_only_lateral_fluent_declarations(tmp_path):

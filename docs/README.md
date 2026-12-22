@@ -273,25 +273,37 @@ core outside the interface rings is meshed with Gmsh 5.0 and differs by topology
   4-8 sided polygon, and each boundary vertex owns one ring edge so the interface stays
   conforming without moving or adding ring nodes. Outer domain-wall cells use
   forward-apex diagonals and relaxed dual centers aimed at upright, uniform house
-  pentagons (90°/120° corners) instead of leaning cells; the four box-corner cells and
-  one transition cell per wall remain 4-sided. Wall pentagon centers also relax their
-  edge lengths toward the house-pentagon ratio (base : roof/side = 1 : 1/√3) within a
-  small tolerance band, which removes the long thin cells and leaning spikes. After the
-  wall pass, interior dual centers are relaxed in a separate L-BFGS pass that freezes
-  every wall and inflation-interface center, pulling interior corners toward their
-  regular 120° target and equalising edge lengths. On the same Be 153-155 case that
-  motivated the change, interior hexagon corner deviation from 120° dropped from 14° to
-  6.6° on average and the wall pentagon aspect ratio fell from up to 5.4 to a mean of
-  2.0 (max 3.5). The result is a true polygon core in which hexagons are the large
-  majority, not occasional agglomerated cells. Dual cell centers are placed inside
-  their primal triangles by a softmax barycentric map and relaxed with L-BFGS on
-  small-angle, interior-shape and wall-shape penalties, with a hinge term keeping every
-  corner convex, so the cells are convex and well-shaped. It has the same layer/fan and
-  polygon gates as `polyhedral` (`min polygon sj >= 0.20`, every core polygon 4-8
-  sides), writes MSH 4.2 polygon cells and Fluent 2D polyhedral cells, and reports
-  cell-type counts (tri/quad/penta/hex/septa/octa) in the UI and settings file. The
-  topology selector shows a one-line description of the currently selected topology
-  only. The standard `polyhedral` option is unchanged.
+  pentagons (90°/120° corners) instead of leaning cells. The diagonal MILP keeps
+  every polygon 4-8 sided but puts a steep soft penalty on 4-sided and 8-sided
+  interior cells whose local edge is large relative to the mesh median, so the
+  solver removes oversized quads/octagons in the core without trading them for a
+  wave of far-field pentagon-heptagon pairs; small local transition defects near
+  the airfoil/wake are cheaper to leave than to spread. Wall pentagon centers
+  also relax their edge lengths toward the house-pentagon ratio
+  (base : roof/side = 1 : 1/√3) within a small tolerance band, which removes the
+  long thin cells and leaning spikes. After the wall pass, interior dual centers
+  are relaxed in a separate L-BFGS pass that freezes every wall and
+  inflation-interface center, pulling interior corners toward their regular 120°
+  target and equalising edge lengths. On the Be 153-155 case that motivated the
+  change, the heavy 4-sided/heptagonal far-field cells are gone: core polygon
+  cells are 7,159 hexagons, 1,489 pentagons, 677 heptagons, 1 octagon and 35
+  quad polygons (8 box-corner cells plus 27 small near-airfoil transitions),
+  interior hexagon aspect mean 1.80 / p90 2.20 and interior angle deviation
+  from 120° about 12.4° on average; wall pentagon aspect mean 2.00 (max 3.52).
+  The outer wall has 57 pentagons, the 8 box-corner quads, and one hexagon
+  where a boundary node is shared by three core quads (the only wall diagonal
+  that keeps the adjacent cells convex and above the quality floor). The result
+  is a true polygon core in which hexagons are the large majority, not
+  occasional agglomerated cells. Dual cell centers are placed inside their
+  primal triangles by a softmax barycentric map and relaxed with L-BFGS on
+  small-angle, interior-shape and wall-shape penalties, with a hinge term
+  keeping every corner convex, so the cells are convex and well-shaped. It has
+  the same layer/fan and polygon gates as `polyhedral` (`min polygon sj >= 0.20`,
+  every core polygon 4-8 sides), writes MSH 4.2 polygon cells and Fluent 2D
+  polyhedral cells, and reports cell-type counts (tri/quad/penta/hex/septa/octa)
+  in the UI and settings file. The topology selector shows a one-line
+  description of the currently selected topology only. The standard
+  `polyhedral` option is unchanged.
 - **C-grid + polyhedral core** (`polyhedral`, fourth option) — the triangular core is agglomerated into
   convex 4–8 sided polygons by `airmesh/polycore.py` (greedy convex merging, no node
   added, every triangulation boundary edge kept whole so the core stays conforming with
@@ -396,8 +408,8 @@ The journal finds its original job's mesh regardless of the Fluent working direc
 original path no longer exists, keep the journal and Fluent mesh together and start Fluent
 with that folder as its working directory. Older Fluent versions have not been verified.
 
-**Top/bottom boundary (Fluent export)** in section 5 sets the lateral zone types
-recorded with each job (defaults to Free air, matching older jobs):
+**Top/bottom boundary (mesh + Fluent)** in section 5 sets the lateral zone types and wall
+inflation layers recorded with each job (defaults to Free air, matching older jobs):
 
 - **Free air** — `top` and `bottom` are symmetry (slip far-field boundaries).
 - **Ground effect** — `top` is symmetry and `bottom` is a wall. The journal sets the
@@ -405,10 +417,12 @@ recorded with each job (defaults to Free air, matching older jobs):
   carries only the zone type, not wall motion.
 - **Wind tunnel** — both `top` and `bottom` are stationary no-slip walls.
 
-The setting does not change Gmsh geometry. It is recorded on the job and, for sweeps,
-as `boundary_mode` in the manifest CSV. Inflation layers are built around the airfoil
-elements only: the top and bottom boundaries are single core edges in all three modes, so
-switching to ground effect or wind tunnel does not add or remove inflation rows there.
+The preset changes both the mesh and the Fluent export. The active walls get the same
+structured inflation stack as the airfoil (first layer `dy1`, `Layers`, `Growth`): free air
+adds none, ground effect adds layers on the bottom wall only, and wind tunnel adds layers on
+both top and bottom. The wall layers meet the core at its boundary nodes, and the wall zone
+edges move to the outer wall row. The preset is recorded on the job and, for sweeps, as
+`boundary_mode` in the manifest CSV, and the moving-wall command stays in the journal.
 
 Each element sizes its own inflation stack from its own chord Reynolds number, so a
 short flap is not forced to the main element's y⁺. At 30 m/s: 100 mm → Re 205,378,

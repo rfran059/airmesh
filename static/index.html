@@ -180,14 +180,14 @@
         <label for="bottomc">Bottom <span class="unit" data-domain-unit>× chord</span><input id="bottomc" type="number" value="2" step="0.5"></label>
       </div>
       <div class="fieldrow" id="boundaryRow">
-        <label for="boundaryMode">Top/bottom boundary (Fluent export)
+        <label for="boundaryMode">Top/bottom boundary
           <select id="boundaryMode">
             <option value="free_air">Free air — symmetry top and bottom</option>
             <option value="ground_effect">Ground effect — wall bottom, symmetry top</option>
             <option value="wind_tunnel">Wind tunnel — no-slip walls top and bottom</option>
           </select>
         </label>
-        <p class="help" id="boundaryHelp">Zone types and Fluent journal settings; the Gmsh mesh geometry is unchanged. Free air uses symmetry on top and bottom. Ground effect uses a symmetry top and a moving road at freestream speed. Wind tunnel uses stationary no-slip walls on top and bottom.</p>
+        <p class="help" id="boundaryHelp">Zone types, journal moving wall and Gmsh wall inflation layers. Free air leaves top and bottom as symmetry with no wall layers. Ground effect adds inflation layers on the moving bottom wall only. Wind tunnel adds inflation layers on both the top and bottom walls.</p>
       </div>
     </section>
 

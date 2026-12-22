@@ -38,6 +38,13 @@ _HINGE_WEIGHT = 20.0
 _INTERIOR_ANGLE_WEIGHT = 4.0
 _INTERIOR_EDGE_WEIGHT = 12.0
 _WALL_EDGE_WEIGHT = 20.0
+# Convex-valence guards in the diagonal MILP are applied only to vertices whose
+# local cell edge is much larger than the median (the far-field/core cells a
+# viewer notices).  Small near-wall/interface defects are cheaper to keep than
+# to trade for a wave of far-field pentagon/heptagon pairs.
+_DEGREE_BIG_FACTOR = 50.0
+_DEGREE_BIG_PENALTY = 10.0
+_DEGREE_SMALL_PENALTY = 1.0
 
 # Barycentric samples used for the small boundary-triangle feasibility test.
 _N_SAMPLES = 5
@@ -468,10 +475,10 @@ def _solve_diagonals(points, quads, tris_in, bnext, allowed, forced=None):
     base = {v: len(qnodes[v]) + len(tnodes[v]) for v in nodes}
     ni = len(inter)
     nb = len(bnd)
-    nv = nq + 2 * ni
-    A = lil_matrix((2 * ni + nb, nv), dtype=np.float64)
-    lb = np.zeros(2 * ni + nb)
-    ub = np.zeros(2 * ni + nb)
+    nv = nq + 4 * ni
+    A = lil_matrix((4 * ni + nb, nv), dtype=np.float64)
+    lb = np.full(4 * ni + nb, -np.inf)
+    ub = np.full(4 * ni + nb, np.inf)
     for i, v in enumerate(inter):
         const = 0
         for qi in qnodes[v]:
@@ -484,10 +491,10 @@ def _solve_diagonals(points, quads, tris_in, bnext, allowed, forced=None):
         A[i, nq + 2 * i + 1] = 1.0
         rhs = 6 - base[v] - const
         lb[i] = ub[i] = rhs
-        # Every interior polygon must stay 4-8 sided (degree 4..8); a degree-3
-        # vertex would become a triangular polygon, which the gate rejects.
-    # Fill the 4..8 range rows separately (the equality row above carries the
-    # diagonal-deviation variables; this row has only the binary diagonals).
+        # Hard range keeps every interior polygon 4-8 sided.  The extra soft
+        # bounds below penalise a degree-4 quad (and degree-8 octagon) far more
+        # steeply than a degree-5/7 defect, so the solver prefers a pair of
+        # pentagons/heptagons over one oversized quadrilateral plus wall heptagon.
     row = ni
     for i, v in enumerate(inter):
         const = 0
@@ -500,6 +507,30 @@ def _solve_diagonals(points, quads, tris_in, bnext, allowed, forced=None):
         lb[row] = 4 - base[v] - const
         ub[row] = 8 - base[v] - const
         row += 1
+    low_row = row
+    for i, v in enumerate(inter):
+        const = 0
+        for qi in qnodes[v]:
+            q = quads[qi]
+            pos = q.index(v)
+            A[row, qi] = -1.0 if pos in (1, 3) else 1.0
+            if pos in (0, 2):
+                const += 1
+        A[row, nq + 2 * ni + i] = -1.0          # z >= 5 - degree
+        ub[row] = base[v] + const - 5
+        row += 1
+    high_row = row
+    for i, v in enumerate(inter):
+        const = 0
+        for qi in qnodes[v]:
+            q = quads[qi]
+            pos = q.index(v)
+            A[row, qi] = 1.0 if pos in (1, 3) else -1.0
+            if pos in (0, 2):
+                const += 1
+        A[row, nq + 3 * ni + i] = -1.0          # w >= degree - 7
+        ub[row] = 7 - base[v] - const
+        row += 1
     for v in bnd:
         const = 0
         for qi in qnodes[v]:
@@ -508,11 +539,11 @@ def _solve_diagonals(points, quads, tris_in, bnext, allowed, forced=None):
             A[row, qi] = 1.0 if pos in (1, 3) else -1.0
             if pos in (0, 2):
                 const += 1
-        # Boundary vertex triangle degree = boundary cell sides - 2, so
-        # 2..6 gives valid 4..8 sided cells.  With the forced forward-apex wall
-        # diagonals this yields upright pentagons on every non-corner wall cell
-        # except one transition quad per wall (a parity consequence of the 4
-        # corner quads).
+        # Boundary vertex triangle degree = boundary cell sides - 2, so 2..6
+        # gives valid 4..8 sided cells.  The soft degree-3 target below keeps
+        # ordinary outer-wall vertices pentagonal; one boundary node shared by
+        # three core quads can still need degree 4 (a hexagonal wall cell) when
+        # no geometry-valid diagonal flip would remove it.
         lb[row] = 2 - base[v] - const
         ub[row] = 6 - base[v] - const
         row += 1
@@ -524,13 +555,33 @@ def _solve_diagonals(points, quads, tris_in, bnext, allowed, forced=None):
             ubv[qi] = 0.0
         elif oks == (False, True):
             lbv[qi] = 1.0
+    c = np.zeros(nv)
+    c[nq:nq + 2 * ni] = 1.0
     for qi, opt in (forced or {}).items():
         lbv[qi] = ubv[qi] = float(opt)
-    c = np.zeros(nv)
-    c[nq:] = 1.0
+    if ni:
+        scales = np.ones(ni)
+        for i, v in enumerate(inter):
+            near = set()
+            for qi in qnodes[v]:
+                near.update(int(w) for w in quads[qi])
+            for ti in tnodes[v]:
+                near.update(int(w) for w in tris_in[ti])
+            if near:
+                d = points[list(near)] - points[v]
+                scales[i] = float(np.max(np.einsum('ij,ij->i', d, d)))
+        med = float(np.median(scales)) or 1.0
+        weights = 1.0 + np.clip(scales / med, 0.0, 20.0)
+        c[nq + 2 * np.arange(ni)] = weights
+        c[nq + 2 * np.arange(ni) + 1] = weights
+        big = scales > _DEGREE_BIG_FACTOR * med
+        extra = np.where(big, _DEGREE_BIG_PENALTY * weights,
+                         _DEGREE_SMALL_PENALTY * weights)
+        c[nq + 2 * ni + np.arange(ni)] = extra
+        c[nq + 3 * ni + np.arange(ni)] = extra
     res = milp(c=c, integrality=np.ones(nv), bounds=Bounds(lbv, ubv),
                constraints=LinearConstraint(csr_matrix(A), lb=lb, ub=ub),
-               options={"time_limit": 30.0, "mip_rel_gap": 0.0})
+               options={"time_limit": 45.0, "mip_rel_gap": 0.0})
     if res.x is None:
         raise RuntimeError("hexagonal core diagonal optimisation found no feasible solution")
     return np.round(res.x[:nq]).astype(int)
