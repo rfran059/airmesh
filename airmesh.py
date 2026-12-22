@@ -97,6 +97,125 @@ def _detached_kwargs(log_handle) -> dict:
     return kwargs
 
 
+def _instance_marker_path(record_path: Path) -> Path:
+    return record_path.with_name(record_path.name + ".live")
+
+
+def _lock_fd(fd: int) -> None:
+    os.lseek(fd, 0, 0)
+    if os.name == "nt":
+        import msvcrt
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock_fd(fd: int) -> None:
+    os.lseek(fd, 0, 0)
+    if os.name == "nt":
+        import msvcrt
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def _acquire_instance_marker(record_path: Path):
+    """Hold an OS file lock for this host's lifetime.
+
+    The lock is released by the OS when the process exits or is replaced by
+    os.execv, so a launcher can distinguish a live-but-unresponsive host from
+    a crashed one even on hosts whose dead loopback ports time out instead of
+    refusing.
+    """
+    try:
+        path = _instance_marker_path(record_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return None
+    try:
+        if os.fstat(fd).st_size == 0:
+            os.write(fd, b"\0")
+        _lock_fd(fd)
+        return fd
+    except OSError:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return None
+
+
+def _release_instance_marker(fd) -> None:
+    if fd is None:
+        return
+    try:
+        _unlock_fd(fd)
+    except OSError:
+        pass
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def _marker_state(record_path: Path) -> str:
+    """Return 'missing', 'free', 'held' or 'unknown' for an instance marker."""
+    path = _instance_marker_path(record_path)
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "unknown"
+    try:
+        try:
+            _lock_fd(fd)
+        except OSError:
+            return "held"
+        try:
+            _unlock_fd(fd)
+        except OSError:
+            pass
+        return "free"
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _relaunch_without_console_if_needed() -> bool:
+    """Relaunch an Explorer double-click of airmesh.py under pythonw.
+
+    The .py association starts a console interpreter, so without this the
+    console waits for the detached launch and then closes. Show the console
+    entry only through the no-console wrapper instead; command-line flags
+    (--foreground/--stop/...) are never redirected.
+    """
+    if os.name != "nt" or len(sys.argv) != 1:
+        return False
+    if Path(sys.executable).name.lower() != "python.exe":
+        return False
+    wrapper = ROOT / "desktop" / "airmesh.pyw"
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    if not wrapper.is_file() or not pythonw.is_file():
+        return False
+    try:
+        subprocess.Popen(
+            [str(pythonw), str(wrapper)], cwd=str(ROOT),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, close_fds=True,
+            creationflags=(getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+                           | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+                           | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)))
+    except OSError:
+        return False
+    return True
+
+
 def _log_tail(chars: int = 1500) -> str:
     """Last part of the detached host's log; missing/unreadable log is not a crash."""
     try:
@@ -2609,6 +2728,16 @@ def _record_is_live(record: dict) -> bool:
     if _verified_identity(record["host"], record["port"], record["token"],
                           timeout=1.0, require_healthy=False):
         return True
+    try:
+        _mstate = _marker_state(_record_path(record["host"], record["port"]))
+    except Exception:
+        _mstate = "unknown"
+    if _mstate == "free":
+        # The OS released the host's lifetime lock: the recorded process is
+        # gone even if its dead port is timeout-class rather than refused.
+        return False
+    if _mstate == "held":
+        return True
     return not _endpoint_absent_sustained(
         record["host"], record["port"])
 
@@ -3549,40 +3678,55 @@ def main() -> int:
     from airmesh import api as _api
     from airmesh.api import app
 
-    print(f"airmesh -> {url}", flush=True)
-    if not args.no_browser:
-        try:
-            webbrowser.open(url)
-        except Exception:
-            pass
-    # Serve via an explicit Server handle so authenticated shutdown can ask
-    # uvicorn to drain cooperatively (should_exit) on every platform —
-    # os.kill(SIGTERM) does not deliver a Python signal on Windows. Bind the
-    # CANONICAL host (the identity every record/probe/shutdown uses).
-    config = uvicorn.Config(app, host=_canonical_host(args.host), port=args.port, log_level="warning")
-    server = uvicorn.Server(config)
-    _api._UVICORN_SERVER = server
-    try:
-        server.run()
-    except KeyboardInterrupt:
-        pass
-    if _api.consume_restart_request():
-        # Re-exec the same interpreter/command after uvicorn has released the
-        # listening socket; fresh imports pick up edited .py files. Never open
-        # another browser tab on restart: the existing page polls and reloads.
-        restart_argv = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
-        if "--no-browser" not in restart_argv:
-            restart_argv.append("--no-browser")
-        print("airmesh restarting...", flush=True)
-        exec_args = ([_quote_windows_exec_arg(a) for a in restart_argv]
-                     if os.name == "nt" else restart_argv)
-        try:
-            os.execv(restart_argv[0], exec_args)
-        except OSError as exc:
-            print(f"airmesh restart failed: {exc}", flush=True)
+    marker_fd = None
+    if os.environ.get("AIRMESH_INSTANCE_TOKEN"):
+        marker_record = _record_path(_canonical_host(args.host), args.port)
+        marker_fd = _acquire_instance_marker(marker_record)
+        if marker_fd is None:
+            print("refusing to start: another live airmesh instance holds the launch marker",
+                  file=sys.stderr)
             return 1
-    return 0
+    try:
+        print(f"airmesh -> {url}", flush=True)
+        if not args.no_browser:
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+        # Serve via an explicit Server handle so authenticated shutdown can ask
+        # uvicorn to drain cooperatively (should_exit) on every platform —
+        # os.kill(SIGTERM) does not deliver a Python signal on Windows. Bind the
+        # CANONICAL host (the identity every record/probe/shutdown uses).
+        config = uvicorn.Config(app, host=_canonical_host(args.host), port=args.port, log_level="warning")
+        server = uvicorn.Server(config)
+        _api._UVICORN_SERVER = server
+        try:
+            server.run()
+        except KeyboardInterrupt:
+            pass
+        if _api.consume_restart_request():
+            # Re-exec the same interpreter/command after uvicorn has released the
+            # listening socket; fresh imports pick up edited .py files. Never open
+            # another browser tab on restart: the existing page polls and reloads.
+            restart_argv = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
+            if "--no-browser" not in restart_argv:
+                restart_argv.append("--no-browser")
+            print("airmesh restarting...", flush=True)
+            _release_instance_marker(marker_fd)
+            marker_fd = None
+            exec_args = ([_quote_windows_exec_arg(a) for a in restart_argv]
+                         if os.name == "nt" else restart_argv)
+            try:
+                os.execv(restart_argv[0], exec_args)
+            except OSError as exc:
+                print(f"airmesh restart failed: {exc}", flush=True)
+                return 1
+        return 0
+    finally:
+        _release_instance_marker(marker_fd)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if _relaunch_without_console_if_needed():
+        raise SystemExit(0)
+    raise SystemExit(main())

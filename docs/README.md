@@ -26,9 +26,11 @@ regenerable script.
    **Open in Gmsh**; `/api/health` reports the Python module's version (must be 5.0.0 —
    polygonal cells use the 5.0 `addPolygons` API and element type 34).
 3. **Run `python airmesh.py` from the top folder** — it starts airmesh, serves
-   `http://127.0.0.9:8090/` and opens your browser. For a no-console launch,
-   double-click `desktop/airmesh.pyw`; if anything goes wrong (for example the port is
+   `http://127.0.0.9:8090/` and opens your browser. Double-clicking `airmesh.py` on
+   Windows is detected and handed to `pythonw.exe` (`desktop/airmesh.pyw`), so no
+   console waits for the launch; if anything goes wrong (for example the port is
    occupied or the Python packages are missing), a message box explains what happened.
+   You can also double-click `desktop/airmesh.pyw` directly.
 
 On a fresh machine, install Python 3.12 and the packages once:
 
@@ -159,11 +161,13 @@ python airmesh.py --stop --host 127.0.0.9 --port 8090   # authenticated stop
 
 Each detached launch gets a per-endpoint launch record under
 `runs/instances/` and a per-launch token delivered to the server through the
-environment (`AIRMESH_INSTANCE_TOKEN`, never through the command line).
-`--stop` verifies the instance's identity before asking it to shut down
-gracefully, clears the record only when the instance is confirmably gone, and
-returns success (0) only on confirmed stop or an affirmatively absent
-endpoint.
+environment (`AIRMESH_INSTANCE_TOKEN`, never through the command line). The
+serving process also holds an OS file lock on the record's `.live` marker for
+its whole lifetime, so a crashed or killed host is recognised on the next
+launch even when dead loopback ports time out instead of refusing. `--stop`
+verifies the instance's identity before asking it to shut down gracefully,
+clears the record only when the instance is confirmably gone, and returns
+success (0) only on confirmed stop or an affirmatively absent endpoint.
 
 If a launcher crashed (or its child died before binding), an orphaned
 **pending** launch record can block relaunch. Recover explicitly, once you

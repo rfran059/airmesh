@@ -5667,3 +5667,54 @@ def test_launcher_has_no_cli_token_channel(entry):
     src = _inspect.getsource(entry["main"])
     assert "instance-token" not in src and "instance_token" not in src
 
+
+
+def test_instance_marker_lock_roundtrip(entry, tmp_path):
+    """Lifetime marker: held while a host lives, free once it releases."""
+    rp = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
+    assert entry["_marker_state"](rp) == "missing"
+    fd = entry["_acquire_instance_marker"](rp)
+    assert fd is not None
+    assert entry["_marker_state"](rp) == "held"
+    entry["_release_instance_marker"](fd)
+    assert entry["_marker_state"](rp) == "free"
+
+
+def test_record_is_live_uses_marker_on_timeout_endpoint(entry, tmp_path, monkeypatch):
+    """A released lifetime marker proves death even when the dead endpoint
+    times out (absent_evidence), while a held marker keeps the record live."""
+    g = entry["_record_is_live"].__globals__
+    monkeypatch.setitem(g, "RECORDS_DIR", tmp_path / "instances")
+    rp = entry["_record_path"]("127.0.0.9", 8090)
+    rp.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setitem(g, "_verified_identity", lambda *a, **k: False)
+    monkeypatch.setitem(g, "_tcp_state", lambda *a, **k: "absent_evidence")
+    rec = {"pid": 4242, "token": "a" * 32, "host": "127.0.0.9",
+           "port": 8090, "state": "running"}
+    fd = entry["_acquire_instance_marker"](rp)
+    assert fd is not None
+    assert entry["_record_is_live"](rec) is True
+    entry["_release_instance_marker"](fd)
+    assert entry["_record_is_live"](rec) is False
+
+
+def test_silent_relaunch_of_console_entry_uses_pythonw(entry, tmp_path, monkeypatch):
+    g = entry["_relaunch_without_console_if_needed"].__globals__
+    existing = tmp_path / "python312"
+    existing.mkdir()
+    (existing / "python.exe").write_bytes(b"")
+    (existing / "pythonw.exe").write_bytes(b"")
+    monkeypatch.setattr(g["os"], "name", "nt")
+    monkeypatch.setattr(g["sys"], "executable", str(existing / "python.exe"))
+    monkeypatch.setattr(g["sys"], "argv", ["airmesh.py"])
+    calls = []
+    monkeypatch.setattr(g["subprocess"], "Popen",
+                        lambda args, **kw: calls.append((list(args), kw)))
+    assert entry["_relaunch_without_console_if_needed"]() is True
+    assert calls and calls[0][0][0].endswith("pythonw.exe")
+    assert calls[0][0][1].endswith("desktop\\airmesh.pyw")
+    assert calls[0][1]["stdout"] is subprocess.DEVNULL
+    # Command-line flags stay in the console entry (never silently redirected).
+    monkeypatch.setattr(g["sys"], "argv", ["airmesh.py", "--stop"])
+    assert entry["_relaunch_without_console_if_needed"]() is False
+    assert len(calls) == 1
