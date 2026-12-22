@@ -35,6 +35,9 @@ _OPT_TARGET_DEG = 18.0
 _MIN_GATE_SJ = 0.20
 _WALL_REG_WEIGHT = 30.0
 _HINGE_WEIGHT = 20.0
+_INTERIOR_ANGLE_WEIGHT = 4.0
+_INTERIOR_EDGE_WEIGHT = 12.0
+_WALL_EDGE_WEIGHT = 20.0
 
 # Barycentric samples used for the small boundary-triangle feasibility test.
 _N_SAMPLES = 5
@@ -631,7 +634,7 @@ def _build_dual_topology(points, tris, bnext):
 
 def _relax_centers(points, tris, polys, target_deg, wall_specs=None,
                    inner_specs=False, center_init=None, free_centers=None,
-                   logit_init=None):
+                   logit_init=None, interior_specs=False):
     """Move triangle centers inside their triangles to make all cells convex.
 
     ``wall_specs`` maps polygon index -> boundary edge index lying on the outer
@@ -647,6 +650,7 @@ def _relax_centers(points, tris, polys, target_deg, wall_specs=None,
     wall_specs = {} if wall_specs is None else wall_specs
     corner_a, corner_b, corner_c = [], [], []
     reg_wall, reg_target = [], []
+    edge_u, edge_v, edge_cell, edge_ratio, edge_denom, edge_weight = [], [], [], [], [], []
     for pi, p in enumerate(polys):
         k = len(p)
         raw_spec = wall_specs.get(pi)
@@ -663,17 +667,40 @@ def _relax_centers(points, tris, polys, target_deg, wall_specs=None,
             if len(primal_edges) == 1:
                 spec_edges = {primal_edges[0]}
         base_vertices = set()
+        base_edge = None
+        has_primal = any(int(v) < N for v in p)
         if spec_edges is not None:
             for e in spec_edges:
                 base_vertices.add(e)
                 base_vertices.add((e + 1) % k)
+            if len(spec_edges) == 1:
+                base_edge = next(iter(spec_edges))
+        # Wall edge-length targets: house pentagon with vertical sides and 120
+        # roof has roof sides L/sqrt(3); a corner quad aims for a square.
+        base_len = 0.0
+        if outer_cell and base_edge is not None:
+            base_len = float(np.linalg.norm(
+                points[int(p[(base_edge + 1) % k])] - points[int(p[base_edge])]))
         for i in range(k):
             corner_a.append(p[i - 1])
             corner_b.append(p[i])
             corner_c.append(p[(i + 1) % k])
+            edge_u.append(int(p[i]))
+            edge_v.append(int(p[(i + 1) % k]))
+            edge_cell.append(pi)
             if spec_edges is None:
-                reg_wall.append(0.0)
-                reg_target.append(0.0)
+                if not has_primal and interior_specs and k >= 3:
+                    reg_wall.append(_INTERIOR_ANGLE_WEIGHT)
+                    reg_target.append(math.radians(180.0 * (k - 2) / k))
+                    edge_ratio.append(1.0)
+                    edge_denom.append(np.nan)
+                    edge_weight.append(_INTERIOR_EDGE_WEIGHT)
+                else:
+                    reg_wall.append(0.0)
+                    reg_target.append(0.0)
+                    edge_ratio.append(1.0)
+                    edge_denom.append(np.nan)
+                    edge_weight.append(0.0)
                 continue
             if outer_cell:
                 wall_corner = i in base_vertices
@@ -693,13 +720,37 @@ def _relax_centers(points, tris, polys, target_deg, wall_specs=None,
                     nb = len(base_vertices)
                     interior = ((180.0 * (k - 2) - 90.0 * nb) / (k - nb)
                                 if k > nb else 90.0)
-            reg_wall.append(_WALL_REG_WEIGHT)
+            reg_wall.append(_WALL_REG_WEIGHT if outer_cell else 30.0)
             reg_target.append(math.radians(180.0 - interior))
+            if outer_cell and base_edge is not None and base_len > 1e-12:
+                if spec_edges is not None and i in spec_edges:
+                    ratio = 1.0
+                elif k == 5:
+                    ratio = 1.0 / math.sqrt(3.0)
+                elif k == 4:
+                    ratio = 1.0
+                else:
+                    ratio = 1.0
+                edge_ratio.append(ratio)
+                edge_denom.append(base_len)
+                edge_weight.append(_WALL_EDGE_WEIGHT if k == 5 else 0.0)
+            else:
+                # Keep interface cells driven by their perpendicular angles.
+                edge_ratio.append(1.0)
+                edge_denom.append(np.nan)
+                edge_weight.append(0.0)
     corner_a = np.array(corner_a)
     corner_b = np.array(corner_b)
     corner_c = np.array(corner_c)
     reg_wall = np.array(reg_wall)
     reg_target = np.array(reg_target)
+    edge_u = np.array(edge_u, dtype=int)
+    edge_v = np.array(edge_v, dtype=int)
+    edge_cell = np.array(edge_cell, dtype=int)
+    edge_ratio = np.array(edge_ratio)
+    edge_denom = np.array(edge_denom)
+    edge_weight = np.array(edge_weight)
+    npoly = len(polys)
     theta0 = math.radians(target_deg)
     P0 = points[tris[:, 0]]
     P1 = points[tris[:, 1]]
@@ -751,8 +802,45 @@ def _relax_centers(points, tris, polys, target_deg, wall_specs=None,
         pen = deficit * deficit
         reg_err = t - reg_target
         reg = reg_wall * reg_err * reg_err
+        gpts = np.zeros_like(pts)
+        # Edge-length regularity (scale invariant for interior cells; relative
+        # to the fixed wall base for wall cells).
+        even = pts[edge_v] - pts[edge_u]
+        el = np.hypot(even[:, 0], even[:, 1])
+        esafe = el > 1e-12
+        edge_loss = 0.0
+        edge_terms = []
+        gen_mask = (edge_weight > 0) & np.isnan(edge_denom)
+        if np.any(gen_mask):
+            gi = np.flatnonzero(gen_mask)
+            gl = el[gi]
+            gcells = edge_cell[gi]
+            counts = np.bincount(gcells, minlength=npoly).astype(float)[gcells]
+            sums = np.bincount(gcells, weights=gl, minlength=npoly)[gcells]
+            mean = np.maximum(sums / np.maximum(counts, 1.0), 1e-12)
+            ratio = gl / mean
+            r = np.where(ratio < 0.78, ratio - 0.78,
+                         np.where(ratio > 1.28, ratio - 1.28, 0.0))
+            edge_loss += _INTERIOR_EDGE_WEIGHT * float(np.sum(r * r))
+            sr = np.bincount(gcells, weights=r * gl, minlength=npoly)[gcells]
+            coef = _INTERIOR_EDGE_WEIGHT * (
+                2.0 * r / mean
+                - 2.0 * sr / (np.maximum(counts, 1.0) * mean * mean))
+            edge_terms.append((gi, coef))
+        wall_mask = (edge_weight > 0) & np.isfinite(edge_denom)
+        if np.any(wall_mask):
+            wi = np.flatnonzero(wall_mask)
+            wl = el[wi]
+            den = edge_denom[wi]
+            dev = wl / den - edge_ratio[wi]
+            tol = 0.08
+            r = np.where(dev < -tol, dev + tol,
+                         np.where(dev > tol, dev - tol, 0.0))
+            edge_loss += _WALL_EDGE_WEIGHT * float(np.sum(r * r))
+            coef = 2.0 * _WALL_EDGE_WEIGHT * r / den
+            edge_terms.append((wi, coef))
         loss = (_HINGE_WEIGHT * float(pen.sum()) + float(reg.sum())
-                + 1e-8 * float(np.sum(logits[free_idx] * logits[free_idx])))
+                + edge_loss + 1e-8 * float(np.sum(logits[free_idx] * logits[free_idx])))
         dq = -2.0 * _HINGE_WEIGHT * deficit
         safe = r2 > 1e-30
         with np.errstate(invalid="ignore", divide="ignore"):
@@ -766,10 +854,13 @@ def _relax_centers(points, tris, polys, target_deg, wall_specs=None,
         gdt = (dq * sgn + 2.0 * reg_wall * reg_err)[:, None]
         g1 = dtde1 * gdt
         g2 = dtde2 * gdt
-        gpts = np.zeros_like(pts)
         np.add.at(gpts, corner_a, -g1)
         np.add.at(gpts, corner_b, g1 - g2)
         np.add.at(gpts, corner_c, g2)
+        for ei, coef in edge_terms:
+            unit = even[ei] / np.maximum(el[ei], 1e-12)[:, None]
+            np.add.at(gpts, edge_v[ei], coef[:, None] * unit)
+            np.add.at(gpts, edge_u[ei], -coef[:, None] * unit)
         gc = gpts[N:]
         g0 = gc[:, 0] * P0[:, 0] + gc[:, 1] * P0[:, 1]
         g1c = gc[:, 0] * P1[:, 0] + gc[:, 1] * P1[:, 1]
@@ -898,16 +989,10 @@ def hexagonize(points, quads, tris=None, boundary=None, preserve=0):
             centers, pts, worst, loss, logits = centers2, pts2, worst2, loss2, logits2
     if worst < gate_floor:
         raise RuntimeError(f"hexagonal core could not reach the polygon quality floor (worst corner {worst:.2f} deg)")
-    # Second pass for the cells around the inner inflation-layer interface.
-    # Freeze every center used by the outer wall cells so the already verified
-    # outer row cannot move while the inner cells are made perpendicular.
     n_primal = len(points)
-    outer_fixed = set()
-    for pi in wall_specs:
-        for v in polys[pi]:
-            if int(v) >= n_primal:
-                outer_fixed.add(int(v) - n_primal)
-    inner_polys = []
+    wall_centers = {int(v) - n_primal for pi in wall_specs for v in polys[pi]
+                    if int(v) >= n_primal}
+    inner_boundary_polys = []
     for pi, poly in enumerate(polys):
         if pi in wall_specs:
             continue
@@ -915,7 +1000,36 @@ def hexagonize(points, quads, tris=None, boundary=None, preserve=0):
         pe = [i for i in range(k)
               if int(poly[i]) < n_primal and int(poly[(i + 1) % k]) < n_primal]
         if len(pe) == 1:
-            inner_polys.append(pi)
+            inner_boundary_polys.append(pi)
+    inner_boundary_centers = {
+        int(v) - n_primal for pi in inner_boundary_polys for v in polys[pi]
+        if int(v) >= n_primal}
+    interior_polys = [
+        pi for pi, poly in enumerate(polys)
+        if all(int(v) >= n_primal for v in poly)]
+    interior_centers = {
+        int(v) - n_primal for pi in interior_polys for v in polys[pi]
+        if int(v) >= n_primal} - wall_centers - inner_boundary_centers
+    if interior_centers:
+        for target in (opt_target, max(12.0, opt_target - 2.0)):
+            c2, l2, lg2 = _relax_centers(
+                points, tris, polys, target, wall_specs={},
+                center_init=centers, free_centers=interior_centers,
+                logit_init=logits, interior_specs=True)
+            p2 = np.vstack((points, c2))
+            w2 = min(_min_corner_quality(p2, poly) for poly in polys)
+            if w2 >= gate_floor:
+                centers, pts, worst, loss, logits = c2, p2, w2, l2, lg2
+                break
+    # Second pass for the cells around the inner inflation-layer interface.
+    # Freeze every center used by the outer wall cells so the already verified
+    # outer row cannot move while the inner cells are made perpendicular.
+    outer_fixed = set()
+    for pi in wall_specs:
+        for v in polys[pi]:
+            if int(v) >= n_primal:
+                outer_fixed.add(int(v) - n_primal)
+    inner_polys = inner_boundary_polys
     if inner_polys:
         region = set(inner_polys)
         for _ in range(2):

@@ -274,15 +274,24 @@ core outside the interface rings is meshed with Gmsh 5.0 and differs by topology
   conforming without moving or adding ring nodes. Outer domain-wall cells use
   forward-apex diagonals and relaxed dual centers aimed at upright, uniform house
   pentagons (90°/120° corners) instead of leaning cells; the four box-corner cells and
-  one transition cell per wall remain 4-sided. The result is a true polygon core in
-  which hexagons are the large majority, not occasional agglomerated cells. Dual cell
-  centers are placed inside their primal triangles by a softmax barycentric map and
-  relaxed with L-BFGS on small-angle and wall-shape penalties, so the cells are convex
-  and well-shaped. It has the same layer/fan and polygon gates as `polyhedral`
-  (`min polygon sj >= 0.20`, every core polygon 4-8 sides), writes MSH 4.2 polygon cells
-  and Fluent 2D polyhedral cells, and reports cell-type counts
-  (tri/quad/penta/hex/septa/octa) in the UI and settings file. The standard `polyhedral`
-  option is unchanged.
+  one transition cell per wall remain 4-sided. Wall pentagon centers also relax their
+  edge lengths toward the house-pentagon ratio (base : roof/side = 1 : 1/√3) within a
+  small tolerance band, which removes the long thin cells and leaning spikes. After the
+  wall pass, interior dual centers are relaxed in a separate L-BFGS pass that freezes
+  every wall and inflation-interface center, pulling interior corners toward their
+  regular 120° target and equalising edge lengths. On the same Be 153-155 case that
+  motivated the change, interior hexagon corner deviation from 120° dropped from 14° to
+  6.6° on average and the wall pentagon aspect ratio fell from up to 5.4 to a mean of
+  2.0 (max 3.5). The result is a true polygon core in which hexagons are the large
+  majority, not occasional agglomerated cells. Dual cell centers are placed inside
+  their primal triangles by a softmax barycentric map and relaxed with L-BFGS on
+  small-angle, interior-shape and wall-shape penalties, with a hinge term keeping every
+  corner convex, so the cells are convex and well-shaped. It has the same layer/fan and
+  polygon gates as `polyhedral` (`min polygon sj >= 0.20`, every core polygon 4-8
+  sides), writes MSH 4.2 polygon cells and Fluent 2D polyhedral cells, and reports
+  cell-type counts (tri/quad/penta/hex/septa/octa) in the UI and settings file. The
+  topology selector shows a one-line description of the currently selected topology
+  only. The standard `polyhedral` option is unchanged.
 - **C-grid + polyhedral core** (`polyhedral`, fourth option) — the triangular core is agglomerated into
   convex 4–8 sided polygons by `airmesh/polycore.py` (greedy convex merging, no node
   added, every triangulation boundary edge kept whole so the core stays conforming with

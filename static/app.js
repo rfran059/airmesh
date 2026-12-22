@@ -15,10 +15,10 @@ const seg = (p) => String(p).split("/").map(encodeURIComponent).join("/");
 const basename = (p) => String(p).split(/[\\/]/).pop();
 
 const TOPOLOGY_HELP = {
-  triangular: "Each sharp-trailed element gets structured wall layers and a quad tail fan (C-grid geometry). The core is triangular. Fewer fan sectors give wider tip cells; more sectors resolve the wake angle more finely.",
-  quadrilateral: "Structured C-grid wall layers and quad tail fans with a recombined, quad-dominant core. Some core triangles can remain.",
-  hexagonal: "Structured C-grid wall and fan quads, then a hexagon-dominant dual core from the recombined quad core: every quad is triangulated with diagonal choices that put interior vertices at valence 6, and each primal vertex becomes one convex 4-8 sided polygon. Outer domain-wall cells are upright pentagons and the interface stays conforming with no node moves. Cell-type counts (tri/quad/penta/hex/septa/octa) are shown with each result; written as Gmsh MSH 4.2 polygon cells and Fluent 2D polyhedral cells.",
-  polyhedral: "Structured C-grid wall and fan quads carry the boundary-layer resolution; the triangular core is agglomerated into convex 4-8 sided polygons. Like an ANSYS polyhedral mesh this is a hybrid: prism/quad inflation at the wall plus a polygonal core. The wall rows stay quads by design; the core's polygon side counts are reported with each result. Written as Gmsh MSH 4.2 polygon cells and Fluent 2D polyhedral cells.",
+  triangular: "Triangular core inside structured wall layers and tail fans.",
+  quadrilateral: "Quad-dominant recombined core inside structured wall layers.",
+  hexagonal: "Near-uniform hexagon-dominant core from a dual of the quad core.",
+  polyhedral: "Hybrid 4–8 sided polygonal core inside structured wall layers.",
 };
 const isCgridMode = (mode) => ["triangular", "quadrilateral", "hexagonal", "polyhedral"].includes(mode);
 const TOPO_MIGRATE = { quad: "quadrilateral", tri: "triangular", cgrid: "triangular", cgrid_quad: "quadrilateral", cgrid_blocks: "quadrilateral", hex: "hexagonal", cgrid_hex: "hexagonal" };
