@@ -219,6 +219,29 @@ def _wake_guide_start(xy, arc, downstream, fraction):
     return int(arc[int(np.argmin(np.abs(angles - target)))])
 
 
+def _outer_valence_ok(points, quads, boundary):
+    """True when every outer wall vertex has the regular raw-quad valence.
+
+    Non-corner wall vertices must meet exactly two core quads and box corners one;
+    a valence-3 wall vertex becomes a skewed hexagonal cell in the dual core.
+    """
+    from collections import Counter
+    zones = {}
+    for zone, edges in boundary.items():
+        for a, b in edges:
+            zones.setdefault(int(a), set()).add(zone)
+            zones.setdefault(int(b), set()).add(zone)
+    valence = Counter()
+    for q in quads:
+        for v in q:
+            valence[int(v)] += 1
+    for v, names in zones.items():
+        expected = 1 if len(names) > 1 else 2
+        if valence[v] != expected:
+            return False
+    return True
+
+
 def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
                top_divisions=0, bottom_divisions=0):
     import gmsh
@@ -302,10 +325,18 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
             gmsh.model.mesh.field.setAsBackgroundMesh(background)
         # Algorithm 8 (Frontal-Delaunay for Quads) returns a triangle-only core around
         # these embedded rings (measured: 0 core quads), so triangulate and recombine.
+        # Algorithm 8 keeps the best raw quad quality, but an occasional top-wall
+        # node is shared by three core quads.  The hex dual turns that into a skewed
+        # hexagonal wall cell and a pinched cluster of neighbours.  For the hex
+        # topology, also try Algorithm 9 (Packing of Parallelograms), which keeps
+        # every non-corner outer wall vertex at valence 2; it is preferred only when
+        # its raw core has no outer valence-3 defect and still passes the gates.
         best, best_score = None, (-np.inf, -np.inf)
         if p.cgrid_core_algo:
             algorithms = (int(p.cgrid_core_algo),)
-        elif p.topology in ('quadrilateral', 'hexagonal'):
+        elif p.topology == 'hexagonal':
+            algorithms = (8, 9, 6)
+        elif p.topology == 'quadrilateral':
             algorithms = (8, 6)          # 8 measured best: 99.99 % quads, core sj 0.64
         else:
             algorithms = (6, 5)
@@ -317,13 +348,15 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
                 gmsh.option.setNumber('Mesh.RecombinationAlgorithm', 3)   # blossom, full-quad
                 gmsh.model.mesh.recombine()
             core = _join_core(gmsh, surf, xy, tags, curves, outer_groups, guides)
-            points, quads, tris, _ = core
+            points, quads, tris, core_boundary = core
             sj = float(quality.quad_sj(points, quads).min()) if len(quads) else 1.0
             sicn = core_sicn(points, tris) if len(tris) else 1.0
-            score = (min(sj, sicn), len(quads))
+            clean_wall = _outer_valence_ok(points, quads, core_boundary)
+            score = (int(clean_wall), min(sj, sicn), len(quads))
             if score > best_score:
                 best, best_score = core, score
-            if sicn >= quality.SICN_GATE and sj >= quality.SJ_FLOOR:
+            if sicn >= quality.SICN_GATE and sj >= quality.SJ_FLOOR and (
+                    p.topology != 'hexagonal' or clean_wall):
                 break
             gmsh.model.mesh.clear()
         if best is None:

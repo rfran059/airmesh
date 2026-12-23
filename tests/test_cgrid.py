@@ -22,6 +22,17 @@ def sharp_section(angle=0):
     return wall @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]])
 
 
+def test_outer_valence_check_rejects_third_quad_on_wall_vertex():
+    boundary = {"top": [(0, 1), (1, 2)], "inlet": [(0, 3)],
+                "outlet": [(2, 5)], "bottom": [(3, 4), (4, 5)]}
+    points = np.zeros((9, 2))
+    quads = np.array([[0, 1, 4, 3], [1, 2, 5, 4]])
+    assert cgrid._outer_valence_ok(points, quads, boundary)
+    # A third quad meeting the top wall vertex 1 makes it a valence-3 node.
+    bad = np.vstack([quads, [1, 6, 7, 4]])
+    assert not cgrid._outer_valence_ok(points, bad, boundary)
+
+
 def read_mesh(path):
     gmsh.initialize()
     try:

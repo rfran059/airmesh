@@ -273,7 +273,14 @@ core outside the interface rings is meshed with Gmsh 5.0 and differs by topology
   4-8 sided polygon, and each boundary vertex owns one ring edge so the interface stays
   conforming without moving or adding ring nodes. Outer domain-wall cells use
   forward-apex diagonals and relaxed dual centers aimed at upright, uniform house
-  pentagons (90°/120° corners) instead of leaning cells. The diagonal MILP keeps
+  pentagons (90°/120° corners) instead of leaning cells. Before the dual pass,
+  the raw core is checked for outer-wall valence: Algorithm 8 usually gives every
+  non-corner wall vertex exactly two quads, but when it leaves a valence-3 node
+  (which becomes a skewed hexagonal wall cell and a pinched neighbour cluster),
+  the core retries with Gmsh Algorithm 9 (Packing of Parallelograms) and keeps it
+  only when the wall valence is regular and the raw-quality gates still pass.
+  Residual raw triangles are consumed by the dual polygon construction. The
+  diagonal MILP keeps
   every polygon 4-8 sided but puts a steep soft penalty on 4-sided and 8-sided
   interior cells whose local edge is large relative to the mesh median, so the
   solver removes oversized quads/octagons in the core without trading them for a
@@ -286,13 +293,13 @@ core outside the interface rings is meshed with Gmsh 5.0 and differs by topology
   inflation-interface center, pulling interior corners toward their regular 120°
   target and equalising edge lengths. On the Be 153-155 case that motivated the
   change, the heavy 4-sided/heptagonal far-field cells are gone: core polygon
-  cells are 7,159 hexagons, 1,489 pentagons, 677 heptagons, 1 octagon and 35
-  quad polygons (8 box-corner cells plus 27 small near-airfoil transitions),
-  interior hexagon aspect mean 1.80 / p90 2.20 and interior angle deviation
-  from 120° about 12.4° on average; wall pentagon aspect mean 2.00 (max 3.52).
-  The outer wall has 57 pentagons, the 8 box-corner quads, and one hexagon
-  where a boundary node is shared by three core quads (the only wall diagonal
-  that keeps the adjacent cells convex and above the quality floor). The result
+  cells are 6,973 hexagons, 1,379 pentagons, 622 heptagons, 6 octagons and 71
+  quad polygons (8 box-corner cells plus small transition quads), interior
+  hexagon aspect mean 1.75 / p90 2.02 and wall pentagon aspect mean 1.92
+  (max 2.27). Every outer wall cell is now a pentagon except the 8 box-corner
+  quads: 65 pentagons and no hexagonal wall cell; the Be 153-156 free-air case
+  likewise has 58 pentagons + 8 corner quads, with all 18 non-corner top-wall
+  cells pentagonal and aspect max 3.39. The result
   is a true polygon core in which hexagons are the large majority, not
   occasional agglomerated cells. Dual cell centers are placed inside their
   primal triangles by a softmax barycentric map and relaxed with L-BFGS on
