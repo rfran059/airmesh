@@ -90,9 +90,13 @@ needed. `--reload` mode and bare uvicorn hosts cannot self-restart and return a
 clear 503; foreground Ctrl-C and detached `--stop` still work as before.
 
 Opening the app again while its detached host is running stale code does the
-same one-click update: the launcher authenticates to the old host, asks it to
-stop, and starts (or reopens) the fresh instance instead of leaving the stale
-process in place. The header chip also shows **restart needed** on its own.
+same one-click update **in place**: the launcher authenticates to the old host
+and posts `/api/restart` (with the local-only restart header) instead of
+shutting it down and spawning another interpreter. uvicorn closes the socket
+and `os.execv`s the same process, the existing credential record stays
+byte-for-byte valid, and the launcher reopens the page as soon as the fresh
+`boot` id answers — no multi-second stop/absence wait and no second server
+startup. The header chip also shows **restart needed** on its own.
 
 ### If a worker start is unresolved
 
@@ -279,6 +283,13 @@ core outside the interface rings is meshed with Gmsh 5.0 and differs by topology
   (which becomes a skewed hexagonal wall cell and a pinched neighbour cluster),
   the core retries with Gmsh Algorithm 9 (Packing of Parallelograms) and keeps it
   only when the wall valence is regular and the raw-quality gates still pass.
+  If the dual pass itself fails (MILP infeasible or polygon quality floor
+  missed — for example a coarse 17-station wall leaves tiny triangular pockets
+  near the ring), the core keeps trying the remaining algorithms and only
+  accepts a candidate whose polygons are all 4-8 sided and pass the quality
+  floor; a wall-plan diagonal is a high-weight preference rather than a hard
+  pin, so a planned diagonal that would make an interior node's 4-8 degree
+  range infeasible is relaxed minimally instead of failing the whole job.
   Residual raw triangles are consumed by the dual polygon construction. The
   diagonal MILP keeps
   every polygon 4-8 sided but puts a steep soft penalty on 4-sided and 8-sided

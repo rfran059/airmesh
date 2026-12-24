@@ -6,7 +6,7 @@ import gmsh
 import numpy as np
 import pytest
 
-from airmesh import cgrid, mesher, placement, quality
+from airmesh import cgrid, hexcore, mesher, placement, quality
 
 
 def sharp_section(angle=0):
@@ -31,6 +31,52 @@ def test_outer_valence_check_rejects_third_quad_on_wall_vertex():
     # A third quad meeting the top wall vertex 1 makes it a valence-3 node.
     bad = np.vstack([quads, [1, 6, 7, 4]])
     assert not cgrid._outer_valence_ok(points, bad, boundary)
+
+
+def test_polygon_sides_valid_range_boundaries():
+    assert cgrid._polygon_sides_valid([(0, 1, 2, 3), (0, 1, 2, 3, 4),
+                                       (0, 1, 2, 3, 4, 5, 6, 7)])
+    assert not cgrid._polygon_sides_valid([(0, 1, 2)])
+    assert not cgrid._polygon_sides_valid([(0, 1, 2, 3, 4, 5, 6, 7, 8)])
+
+
+def test_solve_diagonals_relaxes_infeasible_hard_degree_range():
+    # One quad whose four vertices are all interior: the hard 4..8 interior
+    # degree range cannot be met, so the solver relaxes the range rows instead
+    # of raising "no feasible solution"; the wall-plan diagonal preference
+    # still selects the requested option.
+    points = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
+    quads = [[0, 1, 2, 3]]
+    tris = np.zeros((0, 3), dtype=int)
+    allowed = {0: (True, True)}
+    assert hexcore._solve_diagonals(
+        points, quads, tris, {}, allowed, forced={0: 1}).tolist() == [1]
+    assert hexcore._solve_diagonals(
+        points, quads, tris, {}, allowed, forced={0: 0}).tolist() == [0]
+
+
+def test_hexagonal_coarse_wall_falls_back_to_valid_core_algorithm(tmp_path):
+    # A 17-station-per-surface wall is the app's default for a 33-point foil.
+    # Algorithm 8's hex dual can miss the polygon quality floor here; the core
+    # must try the remaining algorithms and return only 4-8 sided polygons.
+    t = np.linspace(0, np.pi, 17)
+    x = (1 + np.cos(t)) / 2
+    half = 0.6 * (0.2969*np.sqrt(x) - 0.1260*x - 0.3516*x**2
+                  + 0.2843*x**3 - 0.1036*x**4)
+    half[[0, -1]] = 0
+    camber = 0.06 * x * (1 - x)
+    wall = np.vstack([np.column_stack([x, camber + half]),
+                      np.column_stack([x, camber - half])[-2::-1]]) * 100
+    p = mesher.MeshParams(topology='hexagonal', dy1_mm=0.01, layers=12,
+                          max_size_mm=30, min_size_mm=10, inlet_c=2,
+                          outlet_c=4, top_c=2, bottom_c=2,
+                          cgrid_wake_columns=16, wake=False)
+    result = mesher.build_and_write([wall], p, tmp_path / 'coarse.msh')
+    assert result.passed, result.gates
+    xy, quads, tris, polys, _zones = read_mesh(tmp_path / 'coarse.msh')
+    assert polys
+    assert all(4 <= len(poly) <= 8 for poly in polys)
+    assert result.metrics['cells'] > 0
 
 
 def read_mesh(path):

@@ -242,6 +242,11 @@ def _outer_valence_ok(points, quads, boundary):
     return True
 
 
+def _polygon_sides_valid(polys) -> bool:
+    """True when every dual core cell is a 4..8 sided polygon."""
+    return all(4 <= len(poly) <= 8 for poly in polys)
+
+
 def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
                top_divisions=0, bottom_divisions=0):
     import gmsh
@@ -332,6 +337,9 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
         # every non-corner outer wall vertex at valence 2; it is preferred only when
         # its raw core has no outer valence-3 defect and still passes the gates.
         best, best_score = None, (-np.inf, -np.inf)
+        hex_result = None
+        hex_error = None
+        hex_fallbacks = []
         if p.cgrid_core_algo:
             algorithms = (int(p.cgrid_core_algo),)
         elif p.topology == 'hexagonal':
@@ -355,9 +363,32 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
             score = (int(clean_wall), min(sj, sicn), len(quads))
             if score > best_score:
                 best, best_score = core, score
-            if sicn >= quality.SICN_GATE and sj >= quality.SJ_FLOOR and (
-                    p.topology != 'hexagonal' or clean_wall):
+            accepted = (sicn >= quality.SICN_GATE and sj >= quality.SJ_FLOOR and
+                        (p.topology != 'hexagonal' or clean_wall))
+            if accepted:
+                if p.topology != 'hexagonal':
+                    break
+                # The raw gates are not enough: the hex dual can still fail
+                # its quality floor or diagonal MILP (e.g. a coarse 17-station
+                # wall leaves tiny triangular pockets near the ring).  Try the
+                # next core algorithm instead of failing the whole job.
+                try:
+                    candidate = hexcore.hexagonize(
+                        points, quads, tris, core_boundary, preserve=prefix_count)
+                    if not _polygon_sides_valid(candidate[1]):
+                        raise ValueError('hexagonal dual produced a polygon '
+                                         'outside the 4..8 side range')
+                    hex_result = candidate
+                except (RuntimeError, ValueError) as exc:
+                    hex_error = exc
+                    gmsh.model.mesh.clear()
+                    continue
                 break
+            if p.topology == 'hexagonal':
+                # Keep raw cores that missed the preferred wall/gate test as
+                # last-resort hex candidates; a coarse wall can still have a
+                # perfectly valid dual even when clean_wall is false.
+                hex_fallbacks.append((score, core))
             gmsh.model.mesh.clear()
         if best is None:
             raise RuntimeError('C-grid core generated no cells')
@@ -374,9 +405,33 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
             # The hex topology replaces the whole quad core with the dual cell
             # complex of its triangulation: boundary cells own the ring edges
             # (conforming, no ring node moves) and interior vertices become the
-            # 4-8 sided core cells, mostly hexagons.
-            points, polys, boundary = hexcore.hexagonize(
-                points, quads, tris, boundary, preserve=prefix_count)
+            # 4-8 sided core cells, mostly hexagons.  hex_result was already
+            # produced inside the algorithm loop when a core passed the raw
+            # gates; only the no-accepted-core fallback reruns on best here.
+            if hex_result is not None:
+                points, polys, boundary = hex_result
+            else:
+                for _score, (cand_points, cand_quads, cand_tris,
+                             cand_boundary) in sorted(
+                        hex_fallbacks, key=lambda item: item[0], reverse=True):
+                    try:
+                        candidate = hexcore.hexagonize(
+                            cand_points, cand_quads, cand_tris, cand_boundary,
+                            preserve=prefix_count)
+                        if not _polygon_sides_valid(candidate[1]):
+                            raise ValueError('hexagonal dual produced a polygon '
+                                             'outside the 4..8 side range')
+                        hex_result = candidate
+                    except (RuntimeError, ValueError) as exc:
+                        hex_error = exc
+                        continue
+                    points, polys, boundary = hex_result
+                    break
+                if hex_result is None:
+                    if hex_error is not None:
+                        raise hex_error
+                    points, polys, boundary = hexcore.hexagonize(
+                        points, quads, tris, boundary, preserve=prefix_count)
             quads = np.zeros((0, 4), dtype=int)
             tris = np.zeros((0, 3), dtype=int)
         return points, quads, tris, polys, boundary, len(guides)

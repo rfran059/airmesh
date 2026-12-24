@@ -455,6 +455,9 @@ def _wall_diagonal_plan(points, quads, boundary, bnext):
     return forced
 
 
+_FORCE_PENALTY = 1e6
+
+
 def _solve_diagonals(points, quads, tris_in, bnext, allowed, forced=None):
     """Choose one diagonal per quad so interior triangle valences cluster at 6."""
     nq = len(quads)
@@ -557,8 +560,6 @@ def _solve_diagonals(points, quads, tris_in, bnext, allowed, forced=None):
             lbv[qi] = 1.0
     c = np.zeros(nv)
     c[nq:nq + 2 * ni] = 1.0
-    for qi, opt in (forced or {}).items():
-        lbv[qi] = ubv[qi] = float(opt)
     if ni:
         scales = np.ones(ni)
         for i, v in enumerate(inter):
@@ -579,9 +580,42 @@ def _solve_diagonals(points, quads, tris_in, bnext, allowed, forced=None):
                          _DEGREE_SMALL_PENALTY * weights)
         c[nq + 2 * ni + np.arange(ni)] = extra
         c[nq + 3 * ni + np.arange(ni)] = extra
-    res = milp(c=c, integrality=np.ones(nv), bounds=Bounds(lbv, ubv),
+    # Try the original hard wall-plan pins first so every case that worked
+    # before keeps its exact diagonal choice (the penalty path below can pick a
+    # different equal-cost solution when it is scaled by a huge rank-1 term).
+    hard_lbv, hard_ubv = lbv.copy(), ubv.copy()
+    for qi, opt in (forced or {}).items():
+        hard_lbv[qi] = hard_ubv[qi] = float(opt)
+    res = milp(c=c, integrality=np.ones(nv), bounds=Bounds(hard_lbv, hard_ubv),
                constraints=LinearConstraint(csr_matrix(A), lb=lb, ub=ub),
                options={"time_limit": 45.0, "mip_rel_gap": 0.0})
+    soft_c = None
+    if res.x is None and forced:
+        # A coarse C-grid wall (e.g. ~17 stations per surface) can have a
+        # planned wall diagonal that makes an interior node's hard 4..8 range
+        # infeasible.  Fall back to a high-weight preference, allowing the
+        # minimum needed deviation instead of making the whole MILP infeasible.
+        soft_c = c.copy()
+        for qi, opt in forced.items():
+            soft_c[qi] = -_FORCE_PENALTY if int(opt) == 1 else _FORCE_PENALTY
+        res = milp(c=soft_c, integrality=np.ones(nv), bounds=Bounds(lbv, ubv),
+                   constraints=LinearConstraint(csr_matrix(A), lb=lb, ub=ub),
+                   options={"time_limit": 45.0, "mip_rel_gap": 0.0})
+    if res.x is None:
+        # Genuinely incompatible hard ranges (very coarse or degenerate raw
+        # core): keep the polygon model alive and let the quality floor/sides
+        # check judge the result instead of failing with an MILP error.
+        # Rows ni..2*ni are the hard interior 4..8 range; rows 4*ni.. are the
+        # boundary 2..6 range.  The degree-6 equalities and soft penalties stay.
+        rlb, rub = lb.copy(), ub.copy()
+        rlb[ni:2 * ni] = -np.inf
+        rub[ni:2 * ni] = np.inf
+        rlb[4 * ni:] = -np.inf
+        rub[4 * ni:] = np.inf
+        relaxed_c = soft_c if soft_c is not None else c
+        res = milp(c=relaxed_c, integrality=np.ones(nv), bounds=Bounds(lbv, ubv),
+                   constraints=LinearConstraint(csr_matrix(A), lb=rlb, ub=rub),
+                   options={"time_limit": 45.0, "mip_rel_gap": 0.0})
     if res.x is None:
         raise RuntimeError("hexagonal core diagonal optimisation found no feasible solution")
     return np.round(res.x[:nq]).astype(int)

@@ -2356,6 +2356,25 @@ def _launch_locked(base_url, canon_host, port, open_browser, reload,
                     print(f"existing airmesh instance on {canon_host}:{port} "
                           f"is running code older than the checkout; "
                           f"restarting it")
+                    url = f"{base_url}/"
+                    if _request_in_place_restart(canon_host, port):
+                        deadline = time.monotonic() + 15.0
+                        ready = False
+                        while time.monotonic() < deadline:
+                            if (_verified_identity(canon_host, port,
+                                                   current["token"], timeout=0.5)
+                                    and not _existing_instance_is_stale(
+                                        canon_host, port, timeout=0.5)):
+                                ready = True
+                                break
+                            time.sleep(0.08)
+                        if ready:
+                            if open_browser:
+                                webbrowser.open(url)
+                            print(f"airmesh restarted in place -> {url}")
+                            return 0
+                        print(f"in-place restart on {canon_host}:{port} did not "
+                              f"become ready; falling back to a full restart")
                     if not _request_shutdown(canon_host, port,
                                              current["token"]):
                         print(f"refusing to launch: the stale instance on "
@@ -3089,6 +3108,43 @@ def _existing_instance_is_stale(host: str, port: int, timeout: float = 1.5) -> b
         return False
     stale = body.get("stale")
     return isinstance(stale, list) and len(stale) > 0
+
+
+def _request_in_place_restart(host: str, port: int, timeout: float = 2.0) -> bool:
+    """Ask a verified stale host to re-exec in place via /api/restart.
+
+    The endpoint is loopback/same-origin protected and requires the custom
+    confirmation header; this launcher call is only reached after the launch
+    record token matched the live listener, so no credential is sent. The
+    host drains and re-execs, keeping the same launch token and listening
+    endpoint; reusing it avoids the multi-second dead-port wait and the
+    second interpreter spawn of a full stop-and-relaunch.
+    """
+    try:
+        base_url = _validate_endpoint(host, port)
+    except ValueError:
+        return False
+    req = (f"POST /api/restart HTTP/1.1\r\n"
+           f"Host: {_canonical_authority(host)}\r\n"
+           f"Origin: {base_url}\r\n"
+           f"X-Airmesh-Restart: 1\r\n"
+           f"Content-Length: 0\r\nConnection: close\r\n\r\n").encode()
+    for family, sockaddr in _loopback_candidates(host, port):
+        try:
+            raw, _ = _exchange_on(family, sockaddr, req, time.monotonic() + timeout,
+                                  _PROBE_MAX_BYTES)
+        except Exception:
+            continue
+        if not raw:
+            continue
+        try:
+            body = json.loads(raw.decode("utf-8", "strict"))
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            continue
+        if isinstance(body, dict) and body.get("ok") is True \
+                and body.get("restarting") is True:
+            return True
+    return False
 
 
 def _probe_instance(host: str, port: int, timeout: float = 2.0) -> tuple[str, str, str, str]:
