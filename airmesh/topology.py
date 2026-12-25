@@ -1,4 +1,4 @@
-"""The four C-grid topologies behind one interface.
+"""The five C-grid topologies behind one interface.
 
 Every topology builds the structured wall strips, radial tail fans and nose
 guides as geometry (the C-grid blocking in :mod:`airmesh.cgrid`), so the
@@ -17,6 +17,8 @@ fills the core outside the interface rings:
                    diagonal chosen to make interior vertices valence 6, then each
                    primal vertex becomes one convex 4-8 sided dual cell. Written
                    as MSH 4.2 polygons / Fluent polyhedral cells like polyhedral.
+``hex_penta``      the hexagonal dual with an experimental, quality-first
+                   geometry pass on shared core vertices (:mod:`airmesh.hexpenta`).
 
 The legacy unstructured ``quad``/``tri`` modes (gmsh BoundaryLayer field) and
 the single-element mapped ``cgrid_blocks`` mode were removed in 5.0: the
@@ -28,7 +30,7 @@ as aliases where an old payload still uses them, except ``cgrid_blocks``.
 from __future__ import annotations
 
 MAX_ELEMENTS = 7
-TOPOLOGIES = ("triangular", "quadrilateral", "hexagonal", "polyhedral")
+TOPOLOGIES = ("triangular", "quadrilateral", "hexagonal", "polyhedral", "hex_penta")
 CGRID_MODES = TOPOLOGIES
 
 # Old payload / script names kept as aliases; they map onto the C-grid mode

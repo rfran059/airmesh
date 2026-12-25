@@ -18,9 +18,10 @@ const TOPOLOGY_HELP = {
   triangular: "Triangular core inside structured wall layers and tail fans.",
   quadrilateral: "Quad-dominant recombined core inside structured wall layers.",
   hexagonal: "Near-uniform hexagon-dominant core from a dual of the quad core.",
+  hex_penta: "Hexagon and pentagon core optimized for regular shape.",
   polyhedral: "Hybrid 4–8 sided polygonal core inside structured wall layers.",
 };
-const isCgridMode = (mode) => ["triangular", "quadrilateral", "hexagonal", "polyhedral"].includes(mode);
+const isCgridMode = (mode) => ["triangular", "quadrilateral", "hexagonal", "polyhedral", "hex_penta"].includes(mode);
 const TOPO_MIGRATE = { quad: "quadrilateral", tri: "triangular", cgrid: "triangular", cgrid_quad: "quadrilateral", cgrid_blocks: "quadrilateral", hex: "hexagonal", cgrid_hex: "hexagonal" };
 const SPLINE_HELP = "On fits a smooth curve through every file point and keeps the trailing-edge cusp; it samples that curve at 4× Surface pts per side (the wall-station count is capped at 4× Surface pts per side), so raising Surface pts refines both the outline and the wall stations. Off uses the straight segments between the file points. Every topology builds C-grid geometry layers, so Surface pts is the only wall-resolution control.";
 

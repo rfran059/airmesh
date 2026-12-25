@@ -593,7 +593,7 @@ def build_grid(contours, p, rect_domain, configure_core=None):
         wall, outward, downstream, chord = _wall_frame(contour)
         _check_interface(wall[:-1], chord)
         nose_col = None
-        if bands and p.topology in ('quadrilateral', 'hexagonal'):
+        if bands and p.topology in ('quadrilateral', 'hexagonal', 'hex_penta'):
             le = wall[len(wall) // 2].copy()
             initial = len(wall)
             wall, outward = _gap_stations(wall, outward, bands, pe, pe.channel_size_mm, chord)
@@ -656,9 +656,18 @@ def build_grid(contours, p, rect_domain, configure_core=None):
     if not np.isfinite(xy).all() or np.any(xy <= box[:2]) or np.any(xy >= box[2:]):
         raise ValueError('C-grid layer/fan patch touches the far field; increase domain clearance or reduce layer depth')
     _check_separation([xy[interface] for interface in interfaces])
+    quality_core = p.topology == 'hex_penta'
+    seed_params = dataclasses.replace(p, topology='hexagonal') if quality_core else p
+    prefix_count = len(xy)
     xy, core_quads, tris, polys, boundary, kept_guides = _core_mesh(
-        xy, interfaces, noses, wake, core_box, p, rect_domain, configure,
+        xy, interfaces, noses, wake, core_box, seed_params, rect_domain, configure,
         top_divisions=top_divisions, bottom_divisions=bottom_divisions)
+    shape_metrics = {}
+    if quality_core:
+        from . import hexpenta
+
+        xy = hexpenta.polish(xy, polys, preserve=prefix_count)
+        shape_metrics = hexpenta.aspect_summary(xy, polys)
     boundary.update(wall_zones)
     core_sj = float(quality.quad_sj(xy, core_quads).min()) if len(core_quads) else None
     bl_metrics = {}
@@ -676,6 +685,7 @@ def build_grid(contours, p, rect_domain, configure_core=None):
         'cgrid_guides': kept_guides, 'cgrid_wake_guides': kept_guides,
         'cgrid_nose_guides': len(noses),
         **bl_metrics,
+        **shape_metrics,
     }
     if polys:
         metrics.update(quality.polygon_summary(xy, polys))

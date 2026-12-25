@@ -18,9 +18,10 @@ TOPOLOGY_LABELS = {
     "triangular": "C-grid + triangular core",
     "quadrilateral": "C-grid + quad-dominant core",
     "hexagonal": "C-grid + hexagon-dominant polygonal core",
+    "hex_penta": "C-grid + Hex–Penta (experimental)",
     "polyhedral": "C-grid + polyhedral (4-8 sided polygon) core",
 }
-CGRID_TOPOLOGIES = ("triangular", "quadrilateral", "hexagonal", "polyhedral")
+CGRID_TOPOLOGIES = ("triangular", "quadrilateral", "hexagonal", "polyhedral", "hex_penta")
 BOUNDARY_LABELS = {
     "free_air": "free air — symmetry top and bottom",
     "ground_effect": "ground effect — moving wall bottom, symmetry top",
@@ -299,6 +300,8 @@ def render(
     elif raw == "hexagonal":
         mesh_rows.append(("Core cells", "hexagon-dominant convex polygons, 4-8 sides "
                                        "(dual of the triangulated quad core)"))
+    elif raw == "hex_penta":
+        mesh_rows.append(("Core cells", "Hexagon and pentagon core optimized for regular shape."))
     aspect = float(params.get("aspect_cap") or 0.0)
     if aspect > 0:
         mesh_rows.append(("Core aspect cap", _n(aspect, 4)))
@@ -434,6 +437,11 @@ def render(
             result_rows.append(("Minimum polygon scaled Jacobian", _n(result["min_poly_sj"], 4)))
         if result.get("poly_min_angle_deg") is not None:
             result_rows.append(("Smallest polygon angle", f"{_n(result['poly_min_angle_deg'], 4)}°"))
+        for metric, label in (("core_edge_aspect_p95", "95th percentile"),
+                              ("core_edge_aspect_p99", "99th percentile"),
+                              ("core_edge_aspect_max", "maximum")):
+            if result.get(metric) is not None:
+                result_rows.append((f"Core edge aspect ratio ({label})", f"{_n(result[metric], 4)}:1"))
         if result.get("poly_sides_min") is not None:
             result_rows.append(("Polygon sides",
                                 f"{result.get('poly_sides_min')} to {result.get('poly_sides_max')}"))

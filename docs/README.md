@@ -3,8 +3,8 @@
 Multi-element 2D airfoil mesher: **Gmsh 5.0 → Fluent MSH 2.2 / MSH 4.2**, driven from a local
 browser UI. Upload 1–7 coordinate files, place the elements (each element after the
 first is spaced tail-to-leading-edge, TE → LE, by default), set the boundary layer from
-y⁺ (or a first-layer height), pick one of four C-grid topologies — triangular,
-quadrilateral, hexagonal or polyhedral — and get a Fluent-ready mesh with named zones plus a
+y⁺ (or a first-layer height), pick a C-grid core topology — triangular,
+quadrilateral, hexagonal, polyhedral, or experimental Hex–Penta — and get a Fluent-ready mesh with named zones plus a
 regenerable script.
 
 ## Quickstart (Windows)
@@ -207,7 +207,8 @@ above.
    first-layer height; layer count and growth. The readout shows Re, dy₁, y⁺ and the
    total stack thickness, with a live cross-section sketch.
 4. **Mesh** — topology: **C-grid + triangular core**, **C-grid + quad-dominant core**
-   (default), **C-grid + hex-dominant polygonal core**, or **C-grid + polyhedral core**. Max/min size, TE fan sectors, optional
+   (default), **C-grid + hex-dominant polygonal core**, **C-grid + polyhedral core**, or
+   **C-grid + Hex–Penta (experimental)**. Max/min size, TE fan sectors, optional
    channel cell size (multi-element) and optional wake refinement. Every topology builds
    the C-grid layers as geometry; there is no Geometry-layers switch any more.
 5. **Domain** — inlet/outlet/top/bottom as multiples of chord, and the Fluent top/bottom
@@ -262,7 +263,7 @@ keeps the simulation bundle, each settings list and any previews.
 
 ## Topologies: C-grid families
 
-All four topologies build the same structured C-grid geometry around each sharp-trailed
+All five topologies build the same structured C-grid geometry around each sharp-trailed
 element: wall-normal quad inflation strips, radial quad tail fans, and nose guides. The
 core outside the interface rings is meshed with Gmsh 5.0 and differs by topology:
 
@@ -339,6 +340,16 @@ core outside the interface rings is meshed with Gmsh 5.0 and differs by topology
   polygons. This is a hybrid like an ANSYS polyhedral mesh: quad/prism inflation at the
   wall plus a polygonal core; the wall rows are quads by design. The polygonal core is
   new in 5.0; verify it in your Fluent version before production use.
+- **C-grid + Hex–Penta (experimental)** (`hex_penta`, fifth option) — starts with the
+  hexagonal core's 4–8 sided cells, then moves their shared vertices to reduce short
+  edges, irregular angles, and abrupt area changes. Connectivity, boundary edges, and
+  inflation coordinates are fixed. If no shape change improves the aspect-ratio tail
+  while keeping every polygon convex and above the corner floor, it keeps the seed.
+  On Be 123-126 at 18 Surface pts, the 99th-percentile longest/shortest edge ratio
+  fell from 11.32 to 3.60 and the worst fell from 177.87 to 4.72, with all 6,786 cells
+  retained. This is geometric optimisation, not a structured honeycomb or a hard
+  aspect-ratio cap. The settings report includes core edge-aspect percentiles and
+  maximum. Gmsh MSH 4.2 and native Fluent exports are the same formats as Hexagonal.
 
 Old payload names `quad`, `tri`, `cgrid`, `cgrid_quad`, `hex`, `cgrid_hex` are accepted as aliases mapping
 onto the four C-grid modes above. The structured `cgrid_blocks` topology and the old
@@ -465,7 +476,7 @@ at y⁺ 0.3 the band grew to 80 rows across a 14 mm gap and the worst interior a
 from 23.6° to 21.1°. Flooring the grading at a tenth of the column spacing clamps that
 (21.1° → 26.3°, 80 → 67 rows) and leaves the default case untouched (23.6°, 37 rows).
 
-**Core start size** (`core_far_mult`) is honoured by all four C-grid topologies: the core
+**Core start size** (`core_far_mult`) is honoured by all five C-grid topologies: the core
 resumes at `dy1 · growth^(layers-1) · multiple` instead of jumping straight to max size.
 
 **Channel cell size** refines the gap between elements. It takes a

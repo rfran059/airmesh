@@ -2700,7 +2700,7 @@ def mesh_params(payload: dict, dy1_mm: float,
     m = _cfg_block(payload, "mesh")
     wk = wake.parse_wake(m, default_ratio=0.20)
     mode = mesher.topology.canonical(str(m.get("topology", "quadrilateral")))
-    default_msh = "4.2" if mode in ("polyhedral", "hexagonal") else "2.2"
+    default_msh = "4.2" if mode in ("polyhedral", "hexagonal", "hex_penta") else "2.2"
     params = mesher.MeshParams(
         topology=mode,
         dy1_mm=dy1_mm,
@@ -3054,6 +3054,8 @@ def _finish(job: Job, msh: Path, outdir: Path, base: str, params_doc: dict,
         "poly_sides_min": metrics.get("poly_sides_min"),
         "poly_sides_max": metrics.get("poly_sides_max"),
         "poly_sides_hist": metrics.get("poly_sides_hist"),
+        **{k: metrics[k] for k in ("core_edge_aspect_p95", "core_edge_aspect_p99",
+                                   "core_edge_aspect_max") if k in metrics},
         "cell_types": metrics.get("cell_types"),
         "polys_below_15deg": metrics.get("polys_below_15deg"),
         "min_sj": metrics.get("min_sj"), "min_sicn": metrics.get("min_sicn"),
