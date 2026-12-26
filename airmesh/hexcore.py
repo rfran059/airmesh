@@ -981,7 +981,7 @@ def _min_corner_quality(points, poly):
     return float(val.min())
 
 
-def hexagonize(points, quads, tris=None, boundary=None, preserve=0):
+def hexagonize(points, quads, tris=None, boundary=None, preserve=0, *, repair_wall_junctions=False):
     """Build a hexagon-dominant dual polygon core.
 
     ``points`` is the combined C-grid node array; ``quads``/``tris`` are the
@@ -1037,11 +1037,15 @@ def hexagonize(points, quads, tris=None, boundary=None, preserve=0):
     for t in tris:
         if _area2(points, t) <= 0:
             raise RuntimeError("hexagonal core produced an inverted triangle")
+    outer_edges = {tuple(sorted((int(a), int(b)))) for edges in boundary.values() for a, b in edges}
+    if repair_wall_junctions:
+        from . import hexjunction
+
+        points, tris = hexjunction.repair(points, tris, set(bnext),
+                                          {v for edge in outer_edges for v in edge}, preserve)
     polys, interior_orders, boundary_orders, cen = _build_dual_topology(points, tris, bnext)
     # Identify the dual cells that own an outer domain-wall edge so the center
     # relaxation can regularise them into upright pentagons.
-    outer_edges = {tuple(sorted((int(a), int(b))))
-                   for edges in boundary.values() for a, b in edges}
     wall_specs = {}
     for pi, poly in enumerate(polys):
         k = len(poly)

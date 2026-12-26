@@ -248,7 +248,7 @@ def _polygon_sides_valid(polys) -> bool:
 
 
 def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
-               top_divisions=0, bottom_divisions=0):
+               top_divisions=0, bottom_divisions=0, *, repair_wall_junctions=False):
     import gmsh
     prefix_count = len(xy)
 
@@ -336,6 +336,10 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
         # topology, also try Algorithm 9 (Packing of Parallelograms), which keeps
         # every non-corner outer wall vertex at valence 2; it is preferred only when
         # its raw core has no outer valence-3 defect and still passes the gates.
+        def dual(points, quads, tris, boundary):
+            return hexcore.hexagonize(points, quads, tris, boundary, preserve=prefix_count,
+                                      repair_wall_junctions=repair_wall_junctions)
+
         best, best_score = None, (-np.inf, -np.inf)
         hex_result = None
         hex_error = None
@@ -373,8 +377,7 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
                 # wall leaves tiny triangular pockets near the ring).  Try the
                 # next core algorithm instead of failing the whole job.
                 try:
-                    candidate = hexcore.hexagonize(
-                        points, quads, tris, core_boundary, preserve=prefix_count)
+                    candidate = dual(points, quads, tris, core_boundary)
                     if not _polygon_sides_valid(candidate[1]):
                         raise ValueError('hexagonal dual produced a polygon '
                                          'outside the 4..8 side range')
@@ -415,9 +418,7 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
                              cand_boundary) in sorted(
                         hex_fallbacks, key=lambda item: item[0], reverse=True):
                     try:
-                        candidate = hexcore.hexagonize(
-                            cand_points, cand_quads, cand_tris, cand_boundary,
-                            preserve=prefix_count)
+                        candidate = dual(cand_points, cand_quads, cand_tris, cand_boundary)
                         if not _polygon_sides_valid(candidate[1]):
                             raise ValueError('hexagonal dual produced a polygon '
                                              'outside the 4..8 side range')
@@ -428,8 +429,10 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
                     points, polys, boundary = hex_result
                     break
                 if hex_result is None:
-                    if hex_error is not None:
+                    if hex_error is not None and not repair_wall_junctions:
                         raise hex_error
+                    # If every repaired candidate fails the polygon gates, use
+                    # the untouched dual rather than introducing a point join.
                     points, polys, boundary = hexcore.hexagonize(
                         points, quads, tris, boundary, preserve=prefix_count)
             quads = np.zeros((0, 4), dtype=int)
@@ -661,12 +664,14 @@ def build_grid(contours, p, rect_domain, configure_core=None):
     prefix_count = len(xy)
     xy, core_quads, tris, polys, boundary, kept_guides = _core_mesh(
         xy, interfaces, noses, wake, core_box, seed_params, rect_domain, configure,
-        top_divisions=top_divisions, bottom_divisions=bottom_divisions)
+        top_divisions=top_divisions, bottom_divisions=bottom_divisions,
+        repair_wall_junctions=quality_core)
     shape_metrics = {}
     if quality_core:
         from . import hexpenta
 
         xy = hexpenta.polish(xy, polys, preserve=prefix_count)
+        xy = hexpenta.regularise_walls(xy, polys, boundary, preserve=prefix_count)
         shape_metrics = hexpenta.aspect_summary(xy, polys)
     boundary.update(wall_zones)
     core_sj = float(quality.quad_sj(xy, core_quads).min()) if len(core_quads) else None

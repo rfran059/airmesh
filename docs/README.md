@@ -342,14 +342,25 @@ core outside the interface rings is meshed with Gmsh 5.0 and differs by topology
   new in 5.0; verify it in your Fluent version before production use.
 - **C-grid + Hex–Penta (experimental)** (`hex_penta`, fifth option) — starts with the
   hexagonal core's 4–8 sided cells, then moves their shared vertices to reduce short
-  edges, irregular angles, and abrupt area changes. Connectivity, boundary edges, and
-  inflation coordinates are fixed. If no shape change improves the aspect-ratio tail
-  while keeping every polygon convex and above the corner floor, it keeps the seed.
+  edges, irregular angles and abrupt changes in cell area. The structured wall
+  rows keep their boundary edges and inflation coordinates.
+  The Hex–Penta-specific wall pass flips an excess wall spoke in the triangular
+  seed before building the dual. It keeps three-way junctions by construction
+  instead of collapsing two vertices into a point contact. If a flip would
+  damage a triangle or the dual, an extra-sided wall cell can remain. The
+  subsequent shape pass aims for perpendicular sides, equal eaves and centred
+  roofs. A transition pass locks every wall cell and reduces edge stretch and low
+  area relative to perimeter in the next few core rows, with the strongest weight on the cells
+  directly behind the pentagons. It won't accept a worse peak aspect ratio in that
+  band. Corner quads can remain; in narrow domains an unsafe edit is skipped.
+  On Be 123-125 (100 Surface pts), the outlet went from 11 pentagons and one
+  hexagon to 12 pentagons, with both corner-transition quads unchanged. No wall
+  edit is kept if it fails the corner floor or exceeds the core aspect-ratio budget.
   On Be 123-126 at 18 Surface pts, the 99th-percentile longest/shortest edge ratio
-  fell from 11.32 to 3.60 and the worst fell from 177.87 to 4.72, with all 6,786 cells
-  retained. This is geometric optimisation, not a structured honeycomb or a hard
-  aspect-ratio cap. The settings report includes core edge-aspect percentiles and
-  maximum. Gmsh MSH 4.2 and native Fluent exports are the same formats as Hexagonal.
+  fell from 11.32 to about 3.6, with all 6,786 cells retained. This is geometric
+  optimisation, not a structured honeycomb or a hard aspect-ratio cap. The settings
+  report includes core edge-aspect percentiles and maximum. Gmsh MSH 4.2 and native
+  Fluent exports are the same formats as Hexagonal.
 
 Old payload names `quad`, `tri`, `cgrid`, `cgrid_quad`, `hex`, `cgrid_hex` are accepted as aliases mapping
 onto the four C-grid modes above. The structured `cgrid_blocks` topology and the old
