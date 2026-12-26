@@ -351,8 +351,13 @@ core outside the interface rings is meshed with Gmsh 5.0 and differs by topology
   subsequent shape pass aims for perpendicular sides, equal eaves and centred
   roofs. A transition pass locks every wall cell and reduces edge stretch and low
   area relative to perimeter in the next few core rows, with the strongest weight on the cells
-  directly behind the pentagons. It won't accept a worse peak aspect ratio in that
-  band. Corner quads can remain; in narrow domains an unsafe edit is skipped.
+  directly behind the pentagons. A final size pass uses adjacent cell area ratios,
+  including the edges between the fixed walls and the core, to shrink oversized
+  transition cells. The final band solve also penalises skewed shared faces and
+  stretched polygons across several rows. It checks corner-angle spread, face
+  non-orthogonality and area grading in rows 2–4 rather than straightening one
+  row at the expense of the next. Corner quads can remain; in narrow domains an
+  unsafe edit is skipped.
   On Be 123-125 (100 Surface pts), the outlet went from 11 pentagons and one
   hexagon to 12 pentagons, with both corner-transition quads unchanged. No wall
   edit is kept if it fails the corner floor or exceeds the core aspect-ratio budget.

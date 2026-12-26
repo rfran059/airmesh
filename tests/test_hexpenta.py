@@ -145,4 +145,54 @@ def test_be_123_125_hex_penta_has_upright_wall_pentagons(tmp_path):
         assert edges.max()/edges.min() < 2.1, coordinates.mean(axis=0)
         principal_spans = np.linalg.svd(coordinates-coordinates.mean(axis=0), compute_uv=False)
         assert principal_spans[0]/principal_spans[1] < 1.9, coordinates.mean(axis=0)
+    areas = {}
+    by_edge = {}
+    for poly in polys:
+        coordinates = xy[list(poly)]
+        areas[poly] = .5*abs(np.sum(hexpenta._cross(coordinates, np.roll(coordinates, -1, axis=0))))
+        for edge in zip(poly, poly[1:]+poly[:1]):
+            by_edge.setdefault(tuple(sorted(edge)), []).append(poly)
+    # Independent size requirement: compact cells can still be oversized. Grade
+    # every full-edge neighbour of the first core ring, not just the wall faces.
+    inner = set(inside)
+    jumps = [max(areas[u], areas[v])/min(areas[u], areas[v])
+             for ab in by_edge.values() if len(ab) == 2 for u, v in [ab] if u in inner or v in inner]
+    assert np.percentile(jumps, 95) < 2.25 and max(jumps) < 3.25, max(jumps)
+    assert max(areas[p] for p in inside) < 2400
+    graph = {p: set() for p in polys}
+    for pair in by_edge.values():
+        if len(pair) == 2:
+            u, v = pair
+            graph[u].add(v)
+            graph[v].add(u)
+    visited = set(walls) | inner
+    row = inner
+    core_rows = []
+    for depth in range(2, 5):
+        row = {v for u in row for v in graph[u]} - visited
+        visited.update(row)
+        core_rows.append(row)
+        deviation = []
+        for p in row:
+            q = xy[list(p)]
+            edge = np.roll(q, -1, axis=0)-q
+            previous = np.roll(edge, 1, axis=0)
+            turn = np.arctan2(hexpenta._cross(previous, edge), (previous*edge).sum(axis=1))
+            deviation.append(np.degrees(abs(turn-2*np.pi/len(p))).max())
+        assert np.percentile(deviation, 95) < {2: 26, 3: 26, 4: 20}[depth], (depth, np.percentile(deviation, 95))
+
+    def centroid(poly):
+        vertices = xy[list(poly)]
+        local = vertices-vertices[0]
+        following = np.roll(local, -1, axis=0)
+        return vertices[0] + (hexpenta._cross(local, following)[:, None]*(local+following)).sum(axis=0)/(6*areas[poly])
+
+    band = set().union(*core_rows)
+    angles = []
+    for (a, b), pair in by_edge.items():
+        if len(pair) == 2 and any(p in band for p in pair):
+            face = xy[b]-xy[a]
+            direction = centroid(pair[1])-centroid(pair[0])
+            angles.append(np.degrees(np.arctan2(abs(face@direction), abs(hexpenta._cross(face, direction)))))
+    assert max(angles) < 25, max(angles)
     assert result.metrics['core_edge_aspect_p99'] < 2.5
