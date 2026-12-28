@@ -177,3 +177,56 @@ def test_stale_instance_restarts_in_place_without_shutdown_or_spawn(
     assert path.read_bytes() == before
     out = capsys.readouterr().out
     assert "restarted in place" in out and "older than the checkout" in out
+
+
+@pytest.mark.parametrize("detached", [True, False])
+def test_windows_restart_preserves_launch_mode(entry, tmp_path, monkeypatch, detached):
+    import sys
+    from types import SimpleNamespace
+
+    import uvicorn
+    from airmesh import api
+
+    g = _g(entry)
+    log = tmp_path / "logs" / "airmesh.log"
+    calls = []
+    token = "t" * 32
+    env = {"AIRMESH_INSTANCE_TOKEN": token} if detached else {}
+
+    def execv(*args):
+        calls.append(("execv", args))
+
+    def spawn(argv, **kwargs):
+        calls.append(("spawn", argv, kwargs))
+        assert kwargs["stdout"].name == str(log)
+        assert not kwargs["stdout"].closed
+        return SimpleNamespace(pid=200)
+
+    monkeypatch.setattr(sys, "argv", [str(ENTRY), "--foreground", "--no-browser"])
+    monkeypatch.setitem(g, "os", SimpleNamespace(name="nt", environ=env, execv=execv))
+    monkeypatch.setitem(g, "LOG_PATH", log)
+    monkeypatch.setitem(g, "_prepend_local_gmsh", lambda *_: None)
+    monkeypatch.setitem(g, "_acquire_instance_marker", lambda *_: 150)
+    monkeypatch.setitem(g, "_release_instance_marker", lambda fd: calls.append(("release", fd)) if fd is not None else None)
+    monkeypatch.setattr(uvicorn, "Server", lambda *_: SimpleNamespace(run=lambda: None))
+    monkeypatch.setattr(api, "consume_restart_request", lambda: True)
+    monkeypatch.setattr(api, "_UVICORN_SERVER", None)
+    monkeypatch.setattr(entry["subprocess"], "Popen", spawn)
+
+    assert entry["main"]() == 0
+    if not detached:
+        assert calls == [("execv", (sys.executable, [entry["_quote_windows_exec_arg"](arg)
+                                                     for arg in (sys.executable, str(ENTRY), "--foreground", "--no-browser")]))]
+        assert not log.exists()
+        return
+    assert [(c[0]) for c in calls] == ["release", "spawn"]
+    _, argv, kwargs = calls[1]
+    assert argv == [sys.executable, str(ENTRY), "--foreground", "--no-browser"]
+    assert kwargs["creationflags"] & 0x00000008  # DETACHED_PROCESS
+    assert kwargs["creationflags"] & 0x00000200  # CREATE_NEW_PROCESS_GROUP
+    assert kwargs["stdin"] == entry["subprocess"].DEVNULL
+    assert kwargs["stderr"] is kwargs["stdout"]
+    assert kwargs["close_fds"] is True
+    # The replacement inherits identity; the credential is never an argv item.
+    assert kwargs.get("env", env)["AIRMESH_INSTANCE_TOKEN"] == token
+    assert token not in argv

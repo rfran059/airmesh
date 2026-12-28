@@ -3761,19 +3761,27 @@ def main() -> int:
         except KeyboardInterrupt:
             pass
         if _api.consume_restart_request():
-            # Re-exec the same interpreter/command after uvicorn has released the
-            # listening socket; fresh imports pick up edited .py files. Never open
-            # another browser tab on restart: the existing page polls and reloads.
+            # Start fresh after uvicorn has released the socket so edited .py
+            # files are imported. The existing tab polls and reloads itself.
             restart_argv = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
             if "--no-browser" not in restart_argv:
                 restart_argv.append("--no-browser")
             print("airmesh restarting...", flush=True)
+            detached = marker_fd is not None
             _release_instance_marker(marker_fd)
             marker_fd = None
-            exec_args = ([_quote_windows_exec_arg(a) for a in restart_argv]
-                         if os.name == "nt" else restart_argv)
             try:
-                os.execv(restart_argv[0], exec_args)
+                if os.name == "nt" and detached:
+                    # Windows exec creates a new process without the original
+                    # detach flags. Use the normal detached launch options and
+                    # inherit the current environment, including its identity.
+                    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+                    with LOG_PATH.open("a", encoding="utf-8") as log:
+                        subprocess.Popen(restart_argv, **_detached_kwargs(log))
+                else:
+                    exec_args = ([_quote_windows_exec_arg(a) for a in restart_argv]
+                                 if os.name == "nt" else restart_argv)
+                    os.execv(restart_argv[0], exec_args)
             except OSError as exc:
                 print(f"airmesh restart failed: {exc}", flush=True)
                 return 1
