@@ -30,7 +30,7 @@ def test_the_cap_widens_a_pinched_column_and_pins_the_boundary():
         for i, x in enumerate(np.unique(xy[:, 0])):
             if j in (0, len(np.unique(xy[:, 1])) - 1) or i in (0, len(np.unique(xy[:, 0])) - 1):
                 edge |= (xy[:, 0] == x) & (xy[:, 1] == y)
-    moved, info = cgrid_aspect.cap_aspect(xy, quads, ~edge, cap=8.0, iters=400, rounds=4)
+    moved, info = cgrid_aspect.cap_aspect(xy, quads, ~edge, cap=8.0, sj_floor=0.1, iters=400, rounds=4)
     assert np.array_equal(moved[edge], xy[edge]), "pinned nodes must not move"
     assert quality.quad_sj(moved, quads).min() > 0
     assert quality.quad_aspect(moved, quads).max() < before * 0.5

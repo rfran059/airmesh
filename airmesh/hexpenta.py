@@ -574,6 +574,7 @@ def regularise_walls(points, polygons, boundary, *, preserve=0):
         if np.array_equal(refined, xy):
             break
         xy = refined
+        targets = _wall_targets(xy, polygons, boundary)
     result = aspect_summary(xy, polygons)
     original = aspect_summary(points, polygons)
     if (result['core_edge_aspect_p99'] > 1.05*original['core_edge_aspect_p99'] or

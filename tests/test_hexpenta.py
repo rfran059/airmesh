@@ -3,8 +3,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from test_cgrid import BE_123_125, read_mesh, sharp_section
 from airmesh import hexjunction, hexpenta, mesher, placement, runner
+from helpers import BE_123_125, read_mesh, sharp_section
 
 
 def test_primal_flip_reduces_wall_degree_without_moving_its_base():

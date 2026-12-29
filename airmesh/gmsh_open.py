@@ -14,11 +14,15 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 # One Gmsh window per click is enough; a double-click should not spawn two.
 MIN_INTERVAL_S = 2.0
+# Log is rotated (one backup) once it grows past this size.
+MAX_LOG_BYTES = 512 * 1024
+_LAST_FAILURE: list[str] = []
 
 
 def _is_executable(path: Path) -> bool:
@@ -127,20 +131,63 @@ def log_path() -> Path:
     return root / "airmesh" / "gmsh-open.log"
 
 
+def _rotate_log(log: Path, max_bytes: int = MAX_LOG_BYTES) -> None:
+    """Bound gmsh-open.log: once it exceeds max_bytes keep one .1 backup."""
+    try:
+        if log.is_file() and log.stat().st_size > max_bytes:
+            os.replace(log, log.with_name(log.name + ".1"))
+    except OSError:
+        pass
+
+
 def _spawn(cmd: list[str], cwd: Path, log: Path) -> subprocess.Popen:
     log.parent.mkdir(parents=True, exist_ok=True)
+    _rotate_log(log)
     with log.open("ab") as handle:
         handle.write(f"\n$ {' '.join(cmd)}\n".encode("utf-8", "replace"))
         handle.flush()
         return subprocess.Popen(cmd, stdout=handle, stderr=handle, **_popen_kwargs(cwd))
 
 
-def launch(msh: str | Path, settle_s: float = 2.0) -> dict:
-    """Start Gmsh on *msh* and prove the child did not die on the spot.
+def _log_tail(log: Path) -> str:
+    try:
+        return " | ".join(log.read_text(encoding="utf-8", errors="replace")
+                          .strip().splitlines()[-3:])
+    except OSError:
+        return ""
 
-    A detached launch that fails instantly (missing FLTK, bad display, import error) used to
-    report success while nothing appeared; the button then looked broken with no reason. The
-    child's output is now kept in ``log_path()`` and an immediate non-zero exit is raised.
+
+def _watch_child(proc: subprocess.Popen, log: Path, settle_s: float) -> None:
+    """Background settle check: never blocks the request thread."""
+    try:
+        time.sleep(settle_s)
+        code = proc.poll()
+        if code in (None, 0):
+            return
+        message = f"Gmsh exited immediately (code {code}): {_log_tail(log) or 'no output'}"
+        _LAST_FAILURE[:] = [message]
+        try:
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(f"\n[airmesh] {message}\n")
+        except OSError:
+            pass
+    except Exception:
+        pass
+
+
+def last_failure() -> str | None:
+    """Most recent background-detected Gmsh launch failure, if any."""
+    return _LAST_FAILURE[0] if _LAST_FAILURE else None
+
+
+def launch(msh: str | Path, settle_s: float = 2.0, *, wait: bool = False) -> dict:
+    """Start Gmsh on *msh*; an immediate non-zero exit raises.
+
+    The child's output is kept in ``log_path()``. The settle poll (``settle_s``)
+    runs in a background thread by default so the request thread is never
+    blocked for seconds; pass ``wait=True`` for a blocking confirmation. A
+    failure discovered later is written to the log and recorded in
+    ``last_failure()``.
     """
     path = Path(msh).resolve()
     if not path.is_file():
@@ -158,17 +205,19 @@ def launch(msh: str | Path, settle_s: float = 2.0) -> dict:
 
     log = log_path()
     proc = _spawn(cmd, path.parent, log)
-    if settle_s > 0:
-        time.sleep(settle_s)
     code = proc.poll()
     if code not in (None, 0):
-        tail = ""
-        try:
-            tail = " | ".join(log.read_text(encoding="utf-8", errors="replace")
-                              .strip().splitlines()[-3:])
-        except OSError:
-            pass
-        raise RuntimeError(f"Gmsh exited immediately (code {code}): {tail or 'no output'}")
+        raise RuntimeError(f"Gmsh exited immediately (code {code}): {_log_tail(log) or 'no output'}")
+    if settle_s > 0:
+        if wait:
+            time.sleep(settle_s)
+            code = proc.poll()
+            if code not in (None, 0):
+                raise RuntimeError(
+                    f"Gmsh exited immediately (code {code}): {_log_tail(log) or 'no output'}")
+        else:
+            threading.Thread(target=_watch_child, args=(proc, log, settle_s),
+                             name="gmsh-open-monitor", daemon=True).start()
     return {"method": method, "pid": proc.pid, "alive": code is None, "log": str(log)}
 
 

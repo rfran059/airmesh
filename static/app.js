@@ -27,11 +27,21 @@ const SPLINE_HELP = "On fits a smooth curve through every file point and keeps t
 
 /* Maximum number of airfoil elements accepted by the backend (/api/upload). */
 const MAX_ELEMENTS = 7;
+/* One boundary-layer limit everywhere: payload, normalization, sizing preview and
+   the HTML input bounds all agree with mesher.MeshParams.validate(). */
+const LAYERS_MIN = 1, LAYERS_MAX = 80;
+const clampLayers = (v) => Math.min(LAYERS_MAX, Math.max(LAYERS_MIN, Math.round(posNum(v, 16))));
+/* One set of domain defaults (in main chords) for payload fallbacks, settings
+   normalization and the unit labels. */
+const DOMAIN_DEFAULTS = { inlet: 2, outlet: 4, topc: 2, bottomc: 2 };
+const MAX_POLL_FAILURES = 5;
+const WAKE_MIN_WIDTH_C = 1e-4;
 const state = { elements: [], job: null, poll: null, fsPath: null, lastRun: null,
   resultJobId: null, jobKind: null, running: false,
   baseDirty: false, selElement: 0, outline: null, previewSeq: 0, previewTimer: null,
-  mapUrl: null, fsReturn: null, healthChecked: false, stackLength: 0,
-  serverBoot: null };
+  mapUrl: null, fsReturn: null, healthChecked: false, healthChecking: false,
+  stackLength: 0, serverBoot: null, sizingSeq: 0, sizingRequest: null,
+  logJob: null, logCount: 0 };
 /* car wings want downforce: flip sections that were drawn as lifting wings */
 const ORIENT = { auto: "auto", asdrawn: null, invert: true };
 
@@ -79,12 +89,40 @@ const ICON = {
 };
 
 /* ---------------------------------------------------------------- helpers */
+/* FastAPI validation errors arrive as a detail array of {loc, msg, type}; turn
+   them into one readable sentence instead of "[object Object]". */
+function detailText(detail, fallback) {
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail.map((d) => {
+      if (typeof d === "string") return d;
+      if (!d || typeof d !== "object") return "";
+      const loc = Array.isArray(d.loc)
+        ? d.loc.filter((x) => x !== "body" && x !== "__root__").join(".")
+        : "";
+      const msg = d.msg || d.message || "";
+      return loc ? `${loc}: ${msg}` : msg;
+    }).filter(Boolean);
+    if (parts.length) return parts.join("; ");
+  } else if (detail && typeof detail === "object") {
+    if (detail.msg || detail.message) return String(detail.msg || detail.message);
+    try { return JSON.stringify(detail); } catch {}
+  }
+  return fallback;
+}
+
 async function api(path, opts = {}) {
   const r = await fetch(path, opts);
   if (!r.ok) {
-    let detail = r.statusText;
-    try { detail = (await r.json()).detail || detail; } catch {}
-    throw new Error(detail);
+    let detail = r.statusText || `HTTP ${r.status}`;
+    try {
+      const body = await r.json();
+      if (body && body.detail !== undefined) detail = detailText(body.detail, detail);
+    } catch {}
+    const err = new Error(detail);
+    err.status = r.status;
+    err.detail = detail;
+    throw err;
   }
   return r.headers.get("content-type")?.includes("json") ? r.json() : r;
 }
@@ -92,38 +130,53 @@ async function api(path, opts = {}) {
 /* ---------------------------------------------------------------- health */
 /* One probe for the whole page: boot calls this once and the chip reports both
    a missing Gmsh and the installed version. */
-async function checkHealth() {
+const HEALTH_RETRIES = 4;
+const HEALTH_BACKOFF_MS = 500;
+async function checkHealth(attempt = 0) {
   const chip = $("#health");
-  if (state.healthChecked) return;
-  state.healthChecked = true;
+  if (state.healthChecked || state.healthChecking) return;
+  state.healthChecking = true;
+  let h;
   try {
-    const h = await api("/api/health");
-    state.serverBoot = (h && h.boot) || null;
-    if (h && h.ok === false) {
-      chip.textContent = "Gmsh not installed";
+    h = await api("/api/health");
+  } catch {
+    state.healthChecking = false;
+    if (attempt + 1 < HEALTH_RETRIES) {
+      const delay = HEALTH_BACKOFF_MS * 2 ** attempt;
+      chip.textContent = `server unreachable — retrying (${attempt + 2}/${HEALTH_RETRIES})…`;
       chip.classList.remove("ok");
       chip.classList.add("bad");
-      log("Gmsh not installed: mesh runs will fail until it is on the Python path");
+      setTimeout(() => checkHealth(attempt + 1), delay);
       return;
     }
-    chip.textContent = `gmsh ${h.gmsh}`;
-    chip.classList.remove("bad");
-    chip.classList.add("ok");
-    if (h.stale && h.stale.length) {
-      chip.textContent = `gmsh ${h.gmsh} · restart needed`;
-      chip.title = `Server started before these files changed: ${h.stale.join(", ")}`;
-      chip.classList.remove("ok");
-      chip.classList.add("warn");
-      $("#restartServer").classList.add("needs");
-      $("#restartServer").title = "Restart the server to load the changed code " +
-        `(${h.stale.join(", ")}) and reload this page`;
-      log(`warning: this server started before ${h.stale.join(", ")} changed — click ` +
-          `"Restart server" to load the new code and reload the page`);
-    }
-  } catch {
     chip.textContent = "server unreachable";
     chip.classList.remove("ok");
     chip.classList.add("bad");
+    return;
+  }
+  state.healthChecked = true;
+  state.healthChecking = false;
+  state.serverBoot = (h && h.boot) || null;
+  if (h && h.ok === false) {
+    chip.textContent = "Gmsh not installed";
+    chip.classList.remove("ok");
+    chip.classList.add("bad");
+    log("Gmsh not installed: mesh runs will fail until it is on the Python path");
+    return;
+  }
+  chip.textContent = `gmsh ${h.gmsh}`;
+  chip.classList.remove("bad");
+  chip.classList.add("ok");
+  if (h.stale && h.stale.length) {
+    chip.textContent = `gmsh ${h.gmsh} · restart needed`;
+    chip.title = `Server started before these files changed: ${h.stale.join(", ")}`;
+    chip.classList.remove("ok");
+    chip.classList.add("warn");
+    $("#restartServer").classList.add("needs");
+    $("#restartServer").title = "Restart the server to load the changed code " +
+      `(${h.stale.join(", ")}) and reload this page`;
+    log(`warning: this server started before ${h.stale.join(", ")} changed — click ` +
+        `"Restart server" to load the new code and reload the page`);
   }
 }
 
@@ -155,7 +208,7 @@ $("#restartServer").onclick = async () => {
       const r = await fetch(`/api/health?restart=${Date.now()}`, { cache: "no-store" });
       if (!r.ok) continue;
       const h = await r.json();
-      if (h && h.ok !== false && h.boot && h.boot !== state.serverBoot) {
+      if (h && h.boot && h.boot !== state.serverBoot) {
         location.reload();
         return;
       }
@@ -419,13 +472,22 @@ function renderFiles() {
   }).join("");
 }
 
-function renderElements() {
+function renderElements(focus = null) {
   const host = $("#elements");
+  const active = document.activeElement;
+  if (!focus && active && host.contains(active)) {
+    const card = active.closest(".el");
+    if (card) focus = {
+      index: Number(card.dataset.i),
+      k: active.dataset?.k || null,
+      act: active.dataset?.act || null,
+    };
+  }
   refreshHelps();
   renderFirstLayerFields();
   if (!state.elements.length) { host.innerHTML = '<p class="empty">Upload coordinates to add elements.</p>'; return; }
   const inMM = $("#offsetUnit").value === "mm";
-  const mainChord = num(state.elements[0]?.chord_mm, 240.5);
+  const mainChord = posNum(state.elements[0]?.chord_mm, 240.5);
   host.innerHTML = state.elements.map((el, i) => {
     const dx = inMM ? (el.dx_c * mainChord) : el.dx_c;
     const dy = inMM ? (el.dy_c * mainChord) : el.dy_c;
@@ -464,23 +526,35 @@ function renderElements() {
     btn.onclick = () => {
       const i = Number(btn.closest(".el").dataset.i);
       const act = btn.dataset.act;
-      if (act === "del") state.elements.splice(i, 1);
-      else if (act === "up" && i > 0) [state.elements[i - 1], state.elements[i]] = [state.elements[i], state.elements[i - 1]];
-      else if (act === "down" && i < state.elements.length - 1)
+      let focusNext = null;
+      if (act === "del") {
+        state.elements.splice(i, 1);
+        focusNext = { index: Math.min(i, state.elements.length - 1), k: null, act: null };
+      } else if (act === "up" && i > 0) {
+        [state.elements[i - 1], state.elements[i]] = [state.elements[i], state.elements[i - 1]];
+        focusNext = { index: i - 1, k: null, act };
+      } else if (act === "down" && i < state.elements.length - 1) {
         [state.elements[i + 1], state.elements[i]] = [state.elements[i], state.elements[i + 1]];
-      renderFiles(); renderElements(); autoName(); refreshSizing(); schedulePreview(); updateTurbHelp();
+        focusNext = { index: i + 1, k: null, act };
+      } else return;
+      renderFiles(); renderElements(focusNext); autoName(); refreshSizing(); schedulePreview(); updateTurbHelp();
     };
   });
   host.querySelectorAll("input, select").forEach((inp) => {
     inp.oninput = () => {
       const i = Number(inp.closest(".el").dataset.i);
-      const k = inp.dataset.k, v = Number(inp.value);
+      const k = inp.dataset.k;
       if (k === "mode" || k === "anchor") {
         state.elements[i][k] = inp.value;
         renderElements();          // the anchor control and labels follow the mode
         schedulePreview();
         return;
       }
+      // An empty or malformed number field is ignored: keep the last valid state
+      // (never write 0/NaN into the element) until the user types a number.
+      if (!inp.value.trim()) return;
+      const v = inp.valueAsNumber;
+      if (!Number.isFinite(v)) return;
       if (k === "dx" || k === "dy") {
         state.elements[i][k + "_c"] = inMM ? v / mainChord : v;
       } else state.elements[i][k] = v;
@@ -489,10 +563,29 @@ function renderElements() {
       updateTurbHelp();
     };
   });
+  if (focus && state.elements.length) {
+    const idx = Math.max(0, Math.min(state.elements.length - 1, focus.index));
+    const card = host.querySelector(`.el[data-i="${idx}"]`);
+    if (card) {
+      let target = null;
+      if (focus.k) target = card.querySelector(`[data-k="${focus.k}"]`);
+      else if (focus.act) target = card.querySelector(`button[data-act="${focus.act}"]`);
+      if (!target || target.disabled) {
+        if (focus.act === "up") target = card.querySelector('button[data-act="down"]');
+        else if (focus.act === "down") target = card.querySelector('button[data-act="up"]');
+        else if (focus.k === "anchor") target = card.querySelector('[data-k="mode"]');
+      }
+      if (!target || target.disabled) {
+        target = card.querySelector("input:not(:disabled), select:not(:disabled), button:not(:disabled)");
+      }
+      if (target) target.focus();
+    }
+  } else if (focus && !state.elements.length) {
+    $("#pickFiles")?.focus();
+  }
 }
 
 /* ---------------------------------------------------------------- sizing */
-const perElementLayers = () => true;   // every topology builds C-grid layers and per-element stacks
 const defaultFirstLayer = () => state.elements[0]?.dy1_mm ?? 0.0105;
 
 function renderFirstLayerFields() {
@@ -500,11 +593,9 @@ function renderFirstLayerFields() {
   const active = $("#mode").value === "height" && state.elements.length > 0;
   host.classList.toggle("hidden", !active);
   if (!active) { host.replaceChildren(); return; }
-  const separate = perElementLayers();
-  const elements = separate ? state.elements : state.elements.slice(0, 1);
+  const elements = state.elements;
   host.innerHTML = elements.map((e, i) => {
-    const label = !separate && state.elements.length > 1 ? "Shared first layer (mm)"
-      : elements.length === 1 ? "First layer (mm)" : `Element ${i + 1} first layer (mm)`;
+    const label = elements.length === 1 ? "First layer (mm)" : `Element ${i + 1} first layer (mm)`;
     return `<label>${label}<input data-i="${i}" type="number" min="0.000001" step="any"
       value="${e.dy1_mm ?? ""}" placeholder="${defaultFirstLayer()}"></label>`;
   }).join("");
@@ -520,48 +611,67 @@ let sizingTimer = null;
 const refreshSizing = () => { clearTimeout(sizingTimer); sizingTimer = setTimeout(doSizing, 180); };
 
 async function doSizing() {
+  const seq = ++state.sizingSeq;
+  state.sizingRequest?.abort();
+  const sizingOut = $("#sizingOut"), timestepOut = $("#timestepOut");
+  const setStale = (stale) => {
+    for (const el of [sizingOut, timestepOut]) {
+      el.classList.toggle("stale", stale);
+      if (stale) el.title = "sizing unavailable — values may be out of date";
+      else el.removeAttribute("title");
+    }
+  };
   if (!state.elements.length) {
     // removing the last element must not leave the old numbers on screen
-    $("#sizingOut").replaceChildren();
-    $("#timestepOut").replaceChildren();
+    sizingOut.replaceChildren();
+    timestepOut.replaceChildren();
+    setStale(false);
     state.lastDy1 = null;
     return;
   }
   const chords = state.elements.map((e) => num(e.chord_mm, 240.5));
   const heights = state.elements.map((e) => e.dy1_mm);
+  const layers = clampLayers($("#layers").value);
   const p = new URLSearchParams({
     U: num($("#U").value, 30), rho: num($("#rho").value, 1.225), T_c: num($("#Tc").value, 15),
     chord_mm: chords[0], mode: $("#mode").value,
-    y_plus: num($("#yplus").value, 1), layers: num($("#layers").value, 16), growth: num($("#growth").value, 1.2),
+    y_plus: num($("#yplus").value, 1), layers, growth: num($("#growth").value, 1.2),
   });
   if (chords.length > 1) p.set("chords", chords.join(","));
   if (state.stackLength > 0) p.set("stack_length_mm", state.stackLength);
   if ($("#mode").value === "height") {
     const base = defaultFirstLayer();
     p.set("dy1_mm", base);
-    if (perElementLayers()) p.set("dy1s", heights.map((h) => h ?? base).join(","));
+    p.set("dy1s", heights.map((h) => h ?? base).join(","));
   }
+  const request = state.sizingRequest = new AbortController();
   try {
-    const s = await api(`/api/sizing?${p}`);
+    const s = await api(`/api/sizing?${p}`, { signal: request.signal });
+    if (seq !== state.sizingSeq) return;
     const per = s.elements?.length ? s.elements : [s];
     const many = per.length > 1;
     const list = (f) => (many ? per.map(f).join(" / ") : f(per[0]));
-    $(`#sizingOut`).innerHTML = `
+    sizingOut.innerHTML = `
       <div><span>Re (per element)</span><b>${list((e) => Math.round(e.re_chord).toLocaleString())}</b></div>
       ${p.get("mode") === "yplus" ? `<div><span>first layer (mm)</span><b>${list((e) => fmt(e.dy1_mm, 5))}</b></div>` : ""}
       <div><span>y⁺</span><b>${list((e) => fmt(e.y_plus, 2))}</b></div>
       <div><span>stack total (mm)</span><b>${list((e) => fmt(e.total_mm, 3))}</b></div>`;
     const ts = s.time_step;
     if (ts) {
-      $("#timestepOut").innerHTML = `
+      timestepOut.innerHTML = `
         <div><span>stack length L</span><b>${fmt(ts.length_mm, 2)} mm</b></div>
         <div><span>convective time L/U</span><b>${fmtTime(ts.convective_time_s)}</b></div>
         <div><span>suggested Δt (100 steps/pass)</span><b>${fmtTime(ts.suggested_dt_s)}</b></div>
         <div><span>flush (10 passes)</span><b>${fmtTime(ts.flush_time_s)}</b></div>`;
-    } else $("#timestepOut").replaceChildren();
+    } else timestepOut.replaceChildren();
+    setStale(false);
     state.lastDy1 = s.dy1_mm;
-    drawBL(s.dy1_mm, num($("#growth").value, 1.2), num($("#layers").value, 16));
-  } catch (e) { log(`sizing: ${e.message}`); }
+    drawBL(s.dy1_mm, num($("#growth").value, 1.2), layers);
+  } catch (e) {
+    if (request.signal.aborted || seq !== state.sizingSeq) return;
+    setStale(true);
+    log(`sizing: ${e.message}`);
+  }
 }
 
 function drawBL(dy1, growth, layers) {
@@ -618,6 +728,8 @@ for (const [inputId, unitId] of [["#channelSize", "#channelSizeUnit"], ["#wakeRa
 function payload() {
   const inMMDomain = $("#domainUnit") ? $("#domainUnit").value === "mm" : false;
   const mainChord = posNum(state.elements[0]?.chord_mm, 240.5);
+  const domainDefault = (key) => inMMDomain ? DOMAIN_DEFAULTS[key] * mainChord : DOMAIN_DEFAULTS[key];
+  const domainC = (id, key) => posNum($(`#${id}`).value, domainDefault(key)) / (inMMDomain ? mainChord : 1);
   const smoothOutline = $("#splineOutline").checked;
   const wakeLegacy = $("#wakeLegacy").value === "1";
   const minSize = posNum($("#minSize").value, 0) || 0.5 * posNum(state.lastDy1, 0.0105);
@@ -645,10 +757,10 @@ function payload() {
     domain: "rect",
     channel_size_mm: channelSize,
     channel_length_c: posNum($("#channelReach").value, 1),
-    inlet_c: inMMDomain ? posNum($("#inlet").value, 6) / mainChord : posNum($("#inlet").value, 6),
-    outlet_c: inMMDomain ? posNum($("#outlet").value, 10) / mainChord : posNum($("#outlet").value, 10),
-    top_c: inMMDomain ? posNum($("#topc").value, 6) / mainChord : posNum($("#topc").value, 6),
-    bottom_c: inMMDomain ? posNum($("#bottomc").value, 6) / mainChord : posNum($("#bottomc").value, 6),
+    inlet_c: domainC("inlet", "inlet"),
+    outlet_c: domainC("outlet", "outlet"),
+    top_c: domainC("topc", "topc"),
+    bottom_c: domainC("bottomc", "bottomc"),
     boundary_mode: $("#boundaryMode").value,
   };
   if (!wakeLegacy) {
@@ -659,7 +771,7 @@ function payload() {
 
   const growth = posNum($("#growth").value, 1.2);
   const sizing = { mode: $("#mode").value, y_plus: posNum($("#yplus").value, 1),
-    layers: Math.min(80, Math.max(1, Math.round(posNum($("#layers").value, 16)))),
+    layers: clampLayers($("#layers").value),
     growth: growth > 1 && growth <= 3 ? growth : 1.2 };
   // The first layer is a per-element number (elements[].dy1_mm). The shared field is
   // the main element's, which is what the gmsh boundary-layer field uses and what the
@@ -678,7 +790,7 @@ function payload() {
       // Smooth outline is on/off; Surface pts is the only wall-resolution knob.
       spline: smoothOutline,
       spline_density: smoothOutline ? 1 : 0,
-      dy1_mm: sizing.mode === "height" && perElementLayers() ? (e.dy1_mm ?? null) : null,
+      dy1_mm: sizing.mode === "height" ? (e.dy1_mm ?? null) : null,
     })),
     flow: { U: posNum($("#U").value, 30), rho: posNum($("#rho").value, 1.225),
             T_c: finiteNum($("#Tc").value, 15),
@@ -728,10 +840,24 @@ function setRunning(on) {
   state.running = on;
   for (const id of RUN_IDS) {
     const b = $(id);
-    if (b) b.disabled = on || b.dataset.lock === "1";
+    if (b) b.disabled = on;
   }
   const run = $("#run");
   if (run) run.setAttribute("aria-busy", on ? "true" : "false");
+}
+
+/* Shared empty-result reset: previews, metrics, histogram/legend, artifacts,
+   element buttons and crop caption all go back to the pre-mesh state. A new run
+   or a sweep calls this so no DOM from a previous job survives. */
+function resetResultDom() {
+  resetPreviewImage("#imgCrop", "#phCrop");
+  resetPreviewImage("#imgOver", "#phOver");
+  $("#hist").replaceChildren();
+  $("#histLegend").replaceChildren();
+  $("#metrics").replaceChildren();
+  $("#artifacts").replaceChildren();
+  $("#elButtons").innerHTML = '<span class="empty">mesh first</span>';
+  $("#cropCap").textContent = "no mesh yet";
 }
 
 /* a new run retires the previous job's preview and its Open/Export bindings */
@@ -739,6 +865,7 @@ function invalidateResult() {
   state.lastRun = null;
   state.resultJobId = null;
   state.paintedJob = null;
+  resetResultDom();
 }
 
 function setProgress(pct) {
@@ -748,11 +875,40 @@ function setProgress(pct) {
   bar.setAttribute("aria-valuenow", String(p));
 }
 
+function wakeShapeError() {
+  if ($("#wake").value !== "on" || $("#wakeLegacy").value === "1") return "";
+  const start = $("#wakeWidthStart"), end = $("#wakeWidthEnd");
+  const a = start.valueAsNumber, b = end.valueAsNumber;
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b < 0)
+    return "Wake start and end half-widths must be finite and non-negative";
+  if (a === 0 && b === 0) return "Wake start and end half-widths cannot both be zero";
+  if ((a > 0 && a < WAKE_MIN_WIDTH_C) || (b > 0 && b < WAKE_MIN_WIDTH_C))
+    return `Non-zero wake half-widths must be at least ${WAKE_MIN_WIDTH_C} main chords`;
+  return "";
+}
+
 function meshInputsValid() {
-  for (const field of ["#maxSize", "#channelSize", "#wakeRatio"]) {
+  const layersEl = $("#layers");
+  const rawLayers = layersEl.value.trim();
+  const layersVal = rawLayers === "" ? 16 : layersEl.valueAsNumber;
+  const layersOk = Number.isFinite(layersVal) && Number.isInteger(layersVal) &&
+    layersVal >= LAYERS_MIN && layersVal <= LAYERS_MAX;
+  layersEl.setCustomValidity(layersOk ? ""
+    : `Layers must be a whole number from ${LAYERS_MIN} to ${LAYERS_MAX}`);
+  for (const field of ["#maxSize", "#channelSize", "#wakeRatio", "#cgridColumns", "#layers"]) {
     if (!$(field).reportValidity()) return false;
   }
-  return $("#cgridColumns").reportValidity();
+  // Validate the explicit wake shape pair before the backend rejects it.
+  const ws = $("#wakeWidthStart"), we = $("#wakeWidthEnd");
+  ws.setCustomValidity("");
+  we.setCustomValidity("");
+  const wakeErr = wakeShapeError();
+  if (wakeErr) {
+    ws.setCustomValidity(wakeErr);
+    ws.reportValidity();
+    return false;
+  }
+  return true;
 }
 
 $("#run").onclick = async () => {
@@ -800,21 +956,48 @@ function pollJob(jobId, kind) {
   clearInterval(state.poll);
   state.job = jobId;
   state.jobKind = kind;
+  state.logJob = jobId;
+  state.logCount = 0;
+  let failures = 0;
+  const stopPoll = () => {
+    clearInterval(state.poll);
+    state.poll = null;
+  };
   const tick = async () => {
     if (state.job !== jobId) return;
     let j;
-    try { j = await api(`/api/jobs/${encodeURIComponent(jobId)}`); }
-    catch { return; }                          // transient error: keep polling
+    try {
+      j = await api(`/api/jobs/${encodeURIComponent(jobId)}`);
+    } catch (e) {
+      if (state.job !== jobId) return;
+      failures += 1;
+      const status = e && e.status;
+      // Network failures, 408/429 and 5xx are transient; other 4xx and 404/410
+      // mean this job will never answer again. Also stop after repeated misses.
+      const transient = !status || status >= 500 || status === 408 || status === 429;
+      if (status === 404 || status === 410 || !transient || failures >= MAX_POLL_FAILURES) {
+        stopPoll();
+        setRunning(false);
+        const msg = status === 404 || status === 410
+          ? `job ${jobId} no longer exists on the server`
+          : `lost contact with job ${jobId} (${e.message || "request failed"})`;
+        setStatus("error", msg);
+        log(`job status: ${msg}`);
+      }
+      return;                                  // transient error: keep polling
+    }
     if (state.job !== jobId) return;           // stale reply, a newer job owns the card
+    failures = 0;
     setProgress((j.progress || 0) * 100);
     setStatus(j.status, j.message || "");
-    $("#log").textContent = (j.log || []).join("\n");
-    $("#log").scrollTop = $("#log").scrollHeight;
+    const lines = Array.isArray(j.log) ? j.log : [];
+    if (state.logJob !== jobId) { state.logJob = jobId; state.logCount = 0; }
+    for (let i = state.logCount; i < lines.length; i++) appendLogText(lines[i]);
+    state.logCount = lines.length;
     if (kind === "mesh" && j.result?.msh && state.paintedJob !== jobId) showResult(jobId, j.result);
     if (kind === "sweep" && j.result?.cases && state.paintedJob !== jobId) showSweep(j.result);
     if (j.status === "done" || j.status === "error") {
-      clearInterval(state.poll);
-      state.poll = null;
+      stopPoll();
       setRunning(false);
       if (j.status === "error") setStatus("error", j.error || (kind === "mesh" ? "mesh failed" : "sweep failed"));
       else setStatus("done", kind === "mesh" ? "mesh complete" : "sweep complete");
@@ -944,11 +1127,9 @@ function showResult(jobId, r) {
     loadPreviewImage("#imgOver", "#phOver",
       `/api/file/${jobId}/${seg(basename(r.overview))}?t=${bust}`);
   }
-  const names = [r.settings_md, r.fluent_journal, r.fluent_msh, r.msh, r.params_json, r.script].filter(Boolean).map(basename);
+  const names = [r.settings_md, r.fluent_journal, r.fluent_msh, r.msh].filter(Boolean).map(basename);
   names.push(...[r.crop, r.overview].filter(Boolean).map(basename));
   $("#artifacts").replaceChildren(...names.map((name) => artifactLink(jobId, name)));
-  $("#meshSec").classList.remove("hidden");
-  if (r.overview) $("#overSec").classList.remove("hidden");
   state.resultJobId = jobId;
   state.paintedJob = jobId;
   state.lastRun = { jobId, r };
@@ -970,12 +1151,10 @@ function showSweep(r) {
      state as before the first mesh) instead of vanishing from the layout. */
   state.lastRun = null;
   state.resultJobId = null;
-  // Same shared reset as showResult: handlers cleared too, so a load still
-  // in flight from the previous mesh cannot reveal its image after the sweep.
-  resetPreviewImage("#imgCrop", "#phCrop");
-  resetPreviewImage("#imgOver", "#phOver");
+  // Same shared reset as showResult: previews, histogram/legend, metrics,
+  // artifacts and captions all clear so nothing from the previous mesh survives.
+  resetResultDom();
   $("#cropCap").textContent = "sweep run — generate a single mesh to preview";
-  $("#elButtons").innerHTML = '<span class="empty">mesh first</span>';
   state.paintedJob = state.job;
   $("#metrics").innerHTML = `
     <div><b>${r.cases.length}</b><span>cases</span></div>
@@ -983,8 +1162,8 @@ function showSweep(r) {
     <div><b>${r.cases.reduce((a, c) => a + c.quads + (c.triangles || 0), 0).toLocaleString()}</b><span>cells total</span></div>
     <div><b>Sweep</b><span>done</span></div>`;
   $("#artifacts").innerHTML = `<a href="/api/file/${encodeURIComponent(state.job)}/${seg(basename(r.manifest))}" target="_blank" rel="noopener">manifest.csv</a>`;
-  $("#log").textContent += "\n" + r.cases.map((c) =>
-    `${c.case}  ${c.quads} quads  sj ${fmt(c.min_sj, 3)}`).join("\n");
+  log(r.cases.map((c) =>
+    `${c.case}  ${c.quads} quads  sj ${fmt(c.min_sj, 3)}`).join("\n"));
 }
 
 /* ---------------------------------------------------------------- crop zoom (log scale) */
@@ -1026,7 +1205,6 @@ $("#domainUnit").onchange = () => { renderDomainUnits(); schedulePreview(); upda
   const el = $(`#${id}`);
   if (el) el.onchange = () => { schedulePreview(); updateTurbHelp(); };
 });
-if ($("#batchOn")) $("#batchOn").onchange = () => $("#batchFields").classList.toggle("hidden", !$("#batchOn").checked);
 ["U", "rho", "Tc", "layers", "growth", "yplus"].forEach((id) => ($(`#${id}`).oninput = refreshSizing));
 $("#topology").onchange = () => { renderElements(); refreshSizing(); schedulePreview(); };
 $("#splineOutline").onchange = () => { saveSettings(); schedulePreview(); };
@@ -1103,7 +1281,6 @@ function refreshHelps() {
   $("#topologyHelp").textContent = TOPOLOGY_HELP[topology] || "";
   for (const id of RUN_IDS) {
     const b = $(id);
-    b.dataset.lock = "";
     b.disabled = state.running;
   }
   for (const id of ["#channelSizeRow", "#channelReachRow"]) {
@@ -1119,8 +1296,8 @@ function refreshHelps() {
 function renderDomainUnits() {
   const mm = $("#domainUnit").value === "mm";
   const c = num(state.elements[0]?.chord_mm, 240.5) || 240.5;
-  for (const [id, fallback] of [["#inlet", 2], ["#outlet", 4], ["#topc", 2], ["#bottomc", 2]]) {
-    const el = $(id);
+  for (const [id, fallback] of Object.entries(DOMAIN_DEFAULTS)) {
+    const el = $(`#${id}`);
     const cur = num(el.value, fallback);
     el.value = mm ? (cur * c).toFixed(0) : (cur / c).toFixed(2);
   }
@@ -1128,8 +1305,8 @@ function renderDomainUnits() {
 }
 function syncDomainUnitLabels() {
   const mm = $("#domainUnit").value === "mm";
-  for (const [id, fallback] of [["#inlet", 2], ["#outlet", 4], ["#topc", 2], ["#bottomc", 2]]) {
-    const el = $(id);
+  for (const [id, fallback] of Object.entries(DOMAIN_DEFAULTS)) {
+    const el = $(`#${id}`);
     if (el) { el.step = mm ? "1" : "0.5"; const cur = num(el.value, fallback); if (cur <= 0) el.value = String(mm ? fallback * 100 : fallback); }
   }
   for (const tag of document.querySelectorAll("[data-domain-unit]")) {
@@ -1145,9 +1322,12 @@ function normalizeLoadedNumbers() {
   const rules = [
     ["#U", 30, (v) => v > 0], ["#rho", 1.225, (v) => v > 0], ["#Tc", 15, Number.isFinite],
     ["#maxSize", 30, (v) => v > 0], ["#growth", 1.2, (v) => v > 1 && v <= 3],
-    ["#layers", 16, (v) => Number.isFinite(v) && v >= 1 && v <= 80], ["#yplus", 1, (v) => v > 0],
-    ["#inlet", domainFallback(2), (v) => v > 0], ["#outlet", domainFallback(4), (v) => v > 0],
-    ["#topc", domainFallback(2), (v) => v > 0], ["#bottomc", domainFallback(2), (v) => v > 0],
+    ["#layers", 16, (v) => Number.isFinite(v) && v >= LAYERS_MIN && v <= LAYERS_MAX],
+    ["#yplus", 1, (v) => v > 0],
+    ["#inlet", domainFallback(DOMAIN_DEFAULTS.inlet), (v) => v > 0],
+    ["#outlet", domainFallback(DOMAIN_DEFAULTS.outlet), (v) => v > 0],
+    ["#topc", domainFallback(DOMAIN_DEFAULTS.topc), (v) => v > 0],
+    ["#bottomc", domainFallback(DOMAIN_DEFAULTS.bottomc), (v) => v > 0],
     ["#wakeLen", 2, (v) => v > 0], ["#wakeRatio", 20, (v) => v > 0], ["#turbRatio", 10, (v) => v > 0],
     ["#channelReach", 1, (v) => v > 0], ["#cgridColumns", 10, (v) => Number.isFinite(v) && v >= 4 && v <= 80],
   ];
@@ -1166,10 +1346,19 @@ function setStatus(kind, msg) {
   b.textContent = kind; b.className = `badge ${kind}`;
   $("#statusMsg").textContent = msg || "";
 }
-function log(line) {
+function appendLogText(text) {
+  if (text === null || text === undefined || text === "") return;
   const el = $("#log");
-  el.textContent += (el.textContent ? "\n" : "") + line;
+  el.textContent += (el.textContent ? "\n" : "") + text;
   el.scrollTop = el.scrollHeight;
+}
+function log(line) { appendLogText(line); }
+/* Screen-reader announcement that does not disturb the visible run status. */
+function announce(message) {
+  const el = $("#srStatus");
+  if (!el) return;
+  el.textContent = "";
+  setTimeout(() => { el.textContent = message || ""; }, 0);
 }
 
 /* ---------------------------------------------------------------- settings persistence */
@@ -1187,6 +1376,18 @@ function saveSettings() {
   const s = {};
   FIELD_IDS.forEach((id) => { const el = $(`#${id}`); if (el) s[id] = el.type === "checkbox" ? el.checked : el.value; });
   try { localStorage.setItem(SKEY, JSON.stringify(s)); } catch {}
+}
+let saveTimer = null;
+function saveSettingsDebounced() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveSettings, 180);
+}
+/* One delegated listener on the settings rail persists every control, including
+   the per-element fields that renderElements recreates. */
+const settingsRail = $(".col.left");
+if (settingsRail) {
+  settingsRail.addEventListener("input", saveSettingsDebounced);
+  settingsRail.addEventListener("change", saveSettingsDebounced);
 }
 function loadSettings() {
   let s = null;
@@ -1234,7 +1435,6 @@ function loadSettings() {
   if (/\\outputs$/i.test($("#outDir").value)) {
     $("#outDir").value = $("#outDir").value.replace(/\\outputs$/i, "\\output");
   }
-  if ($("#batchOn")) $("#batchFields")?.classList.toggle("hidden", !$("#batchOn").checked);
   $("#outChip").textContent = $("#outDir").value || "no output folder";
 }
 
@@ -1326,6 +1526,7 @@ $("#fsPick").onclick = () => {
 window.airmesh = {
   api,
   log,
+  announce,
   currentJob: () => state.resultJobId,
 };
 
@@ -1366,6 +1567,6 @@ window.airmesh = {
   syncStatusHeightVar();   // initial --status-h before first sticky placement
   window.addEventListener("resize", () => {
     // always redraw: zeroing the backing store without redrawing leaves a blank canvas
-    drawBL(state.lastDy1 || 0.0105, num($("#growth").value, 1.2), num($("#layers").value, 16));
+    drawBL(state.lastDy1 || 0.0105, num($("#growth").value, 1.2), clampLayers($("#layers").value));
   });
 })();

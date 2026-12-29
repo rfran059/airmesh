@@ -9,10 +9,12 @@ matches the mesh and journal actually produced.
 """
 from __future__ import annotations
 
+import dataclasses
 from datetime import datetime
 from pathlib import Path
 
-from . import fluent_journal, sizing, topology
+from . import fluent_journal, mesher, sizing, topology
+from .presets import BOUNDARY_LABELS, BOUNDARY_ZONES, TURBULENCE_PRESETS
 
 TOPOLOGY_LABELS = {
     "triangular": "C-grid + triangular core",
@@ -22,18 +24,7 @@ TOPOLOGY_LABELS = {
     "polyhedral": "C-grid + polyhedral (4-8 sided polygon) core",
 }
 CGRID_TOPOLOGIES = ("triangular", "quadrilateral", "hexagonal", "polyhedral", "hex_penta")
-BOUNDARY_LABELS = {
-    "free_air": "free air — symmetry top and bottom",
-    "ground_effect": "ground effect — moving wall bottom, symmetry top",
-    "wind_tunnel": "wind tunnel — no-slip walls top and bottom",
-}
-BOUNDARY_ZONES = {
-    "free_air": ("symmetry", "symmetry"),
-    "ground_effect": ("symmetry", "moving wall"),
-    "wind_tunnel": ("no-slip wall", "no-slip wall"),
-}
 KNOB_LABELS = {"stack_aoa": "stack AoA (all elements)", "last_aoa": "last element AoA"}
-TURBULENCE_PRESETS = (("Front wing — clean air", 1.0, 10.0), ("Rear wing — wake air", 4.0, 15.0))
 
 
 def _n(value, digits: int = 6) -> str:
@@ -113,8 +104,8 @@ def _position(index: int, spec) -> str:
     if index > 0 and spec.mode == "relative":
         anchor = ("tail-to-front (previous TE → LE)" if spec.anchor == "tail"
                   else "front-to-front (previous LE → LE)")
-        return (f"relative to element {index} — gap x {_num_text(spec.dx_c)} × previous chord, "
-                f"gap y {_num_text(spec.dy_c)} × previous chord, {anchor}")
+        return (f"relative to element {index} — gap x {_num_text(spec.dx_c)} × main chord, "
+                f"gap y {_num_text(spec.dy_c)} × main chord, {anchor}")
     return (f"absolute — offset x {_num_text(spec.dx_c)} × main chord, "
             f"offset y {_num_text(spec.dy_c)} × main chord")
 
@@ -136,6 +127,21 @@ def _sweep_info(payload: dict) -> dict | None:
             key = "aoa_deg" if knob == "last_aoa" else "stack_aoa"
             info["value"] = entry.get(key, 0.0)
     return info
+
+
+def _param_text(value) -> str:
+    """Readable effective-parameter value for the full MeshParams table."""
+    if value is None:
+        return "—"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return _n(value, 12)
+    if isinstance(value, (tuple, list)):
+        return "(" + ", ".join(_param_text(v) for v in value) + ")"
+    return str(value)
 
 
 def render(
@@ -161,13 +167,14 @@ def render(
     intensity, ratio = float(turbulence[0]), float(turbulence[1])
     preset = preset_name(intensity, ratio)
     chord = float(meta.get("chord_mm") or 0.0)
+    msh_version = str(params.get("msh_version") or "2.2")
     mu = flow.viscosity()
     nu = mu / flow.rho
     lines: list[str] = []
 
     lines.append(f"# Airmesh settings — {base}")
     lines.append("")
-    lines.append(f"Generated {stamp} by Airmesh (2D multi-element mesher · Gmsh 5.0 → Fluent MSH 2.2).")
+    lines.append(f"Generated {stamp} by Airmesh (2D multi-element mesher · Gmsh 5.0 → Fluent MSH {msh_version}).")
     folder = f"{stack_name}/sweeps/{sweep['sweep_name']}" if sweep and sweep.get("sweep_name") else stack_name
     lines.append(f"Bundle folder: `{folder}/` inside the chosen output folder.")
     lines.append("")
@@ -176,11 +183,13 @@ def render(
     files_rows = []
     if result:
         msh_role = ("Gmsh MSH 4.2 mesh — polygon/quad/triangle cells"
-                    if params.get("msh_version") == "4.2" else "Gmsh MSH 2.2 mesh")
+                    if msh_version == "4.2" else "Gmsh MSH 2.2 mesh")
         for key, role in (
             ("msh", msh_role),
-            ("fluent_msh", "Fluent MSH 2.2 mesh — zone types follow the top/bottom boundary preset"),
-            ("fluent_journal", "Fluent 2026 R1 journal — loads, configures, initializes, iterates 300, saves the solution"),
+            ("fluent_msh", f"Fluent MSH {msh_version} mesh — zone types follow the "
+                           "top/bottom boundary preset"),
+            ("fluent_journal", "Fluent 2026 R1 journal — loads, configures, initializes, "
+                               f"iterates {fluent_journal.DEFAULT_ITERATIONS}, saves the solution"),
         ):
             if result.get(key):
                 files_rows.append((f"`{Path(result[key]).name}`", role))
@@ -278,6 +287,7 @@ def render(
         gap = "closed" if spec.close_te else "open"
         lines.append(f"- Trailing edge: {gap} · gap {_n(spec.te_gap_c, 4)} × chord")
         lines.append(f"- Smooth outline: {'on' if spec.spline else 'off'}")
+        lines.append(f"- Spline density: {getattr(spec, 'spline_density', 0)}")
         lines.append("")
 
     # ---- mesh ----------------------------------------------------------
@@ -288,12 +298,16 @@ def render(
         pass
     mesh_rows = [("Topology", f"{TOPOLOGY_LABELS.get(raw, raw)} (`{raw}`)")]
     mesh_rows.extend([
-        ("Layers", "built as C-grid geometry (wall strips, tail fans, nose guides)"),
         ("Max cell size", f"{_n(params.get('max_size_mm'))} mm"),
         ("Min cell size", f"{_n(params.get('min_size_mm'))} mm"),
         ("Core start size (× last layer)", "auto (0)" if not float(params.get("core_far_mult") or 0)
          else _n(params.get("core_far_mult"), 4)),
         ("Fan sectors", params.get("cgrid_wake_columns")),
+        ("Wake guide lines", params.get("cgrid_wake_guides", 0)),
+        ("Core algorithm", "auto (0)" if not int(params.get("cgrid_core_algo") or 0)
+         else params.get("cgrid_core_algo")),
+        ("Curve mode", params.get("curve_mode", "points")),
+        ("Domain", params.get("domain", "rect")),
     ])
     if raw == "polyhedral":
         mesh_rows.append(("Core cells", "convex polygons, 4-8 sides (triangles agglomerated)"))
@@ -303,12 +317,14 @@ def render(
     elif raw == "hex_penta":
         mesh_rows.append(("Core cells", "Hexagon and pentagon core optimized for regular shape."))
     aspect = float(params.get("aspect_cap") or 0.0)
-    if aspect > 0:
-        mesh_rows.append(("Core aspect cap", _n(aspect, 4)))
+    mesh_rows.append(("Core aspect cap", _n(aspect, 4) if aspect > 0 else "off (0)"))
     channel = float(params.get("channel_size_mm") or 0.0)
     mesh_rows.append(("Channel cell size", "off (0 mm)" if channel <= 0 else f"{_n(channel)} mm"))
     if channel > 0:
         mesh_rows.append(("Channel reach (× main chord)", _n(params.get("channel_length_c"), 4)))
+    else:
+        mesh_rows.append(("Channel reach (× main chord)",
+                          f"{_n(params.get('channel_length_c'), 4)} (inactive)"))
     if params.get("wake"):
         max_size = float(params.get("max_size_mm") or 0.0)
         wake_ratio = float(params.get("wake_ratio") or 0.0)
@@ -324,15 +340,31 @@ def render(
             ("Wake start offset (× main chord)", _n(params.get("wake_start_c"), 4)),
             ("Wake start half-width (× main chord)", _n(width_start, 4)),
             ("Wake end half-width (× main chord)", _n(width_end, 4)),
+            ("Wake transition thickness (× main chord)", _n(params.get("wake_thickness_c", 0.3), 4)),
             ("Wake cell size", f"{_n(wake_ratio * max_size)} mm ({_n(wake_ratio, 4)} × max cell size)"),
             ("Wake direction shift (°)", _num_text(params.get("wake_shift_deg", 0.0))),
         ])
     else:
         mesh_rows.append(("Wake refinement", "off"))
-    mesh_rows.append(("MSH version", params.get("msh_version")))
+    mesh_rows.append(("MSH version", msh_version))
     lines.append("## Mesh")
     lines.append("")
     lines.append(_table(("Setting", "Value"), mesh_rows))
+    lines.append("")
+
+    # ---- full effective MeshParams --------------------------------------
+    # Every dataclass field is rendered (defaulted from MeshParams when the
+    # caller's params dict omits it) so a new knob cannot silently stop being
+    # documented; tests/test_settings_doc.py loops dataclasses.fields.
+    effective_rows = []
+    for field in dataclasses.fields(mesher.MeshParams):
+        value = params.get(field.name, field.default)
+        if value is dataclasses.MISSING:
+            value = field.default_factory() if field.default_factory is not dataclasses.MISSING else None
+        effective_rows.append((f"`{field.name}`", _param_text(value)))
+    lines.append("## Effective mesh parameters")
+    lines.append("")
+    lines.append(_table(("Parameter", "Effective value"), effective_rows))
     lines.append("")
 
     # ---- domain --------------------------------------------------------

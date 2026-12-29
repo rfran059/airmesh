@@ -30,6 +30,9 @@
     var btn = document.getElementById("themeToggle");
     if (btn) {
       btn.setAttribute("aria-checked", light ? "true" : "false");
+      btn.setAttribute("aria-label", light
+        ? "Light theme on. Switch to dark theme"
+        : "Dark theme on. Switch to light theme");
       btn.title = light ? "Switch to dark theme" : "Switch to light theme";
     }
     var meta = document.getElementById("themeColor");

@@ -264,6 +264,7 @@ def test_placement_preview_endpoint_returns_svg(client, tmp_path):
 def test_placement_preview_with_outline_is_visual_only(client, tmp_path):
     f = _wing(tmp_path / "wing.txt")
     up = client.post("/api/upload-outline",
+                     headers={"host": "127.0.0.1:8090"},
                      files={"file": ("outline.txt", f.read_bytes(), "text/plain")})
     assert up.status_code == 200, up.text
     o = up.json()
@@ -283,6 +284,7 @@ def test_placement_preview_with_outline_is_visual_only(client, tmp_path):
 def test_outline_upload_strips_directory_from_name(client, tmp_path):
     f = _wing(tmp_path / "wing.txt")
     up = client.post("/api/upload-outline",
+                     headers={"host": "127.0.0.1:8090"},
                      files={"file": ("../../evil.txt", f.read_bytes(), "text/plain")})
     assert up.status_code == 200, up.text
     p = Path(up.json()["path"])

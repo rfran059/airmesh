@@ -27,6 +27,34 @@ FAR_ZONES = ("inlet", "outlet", "top", "bottom")
 # --------------------------------------------------------------------------
 # write
 # --------------------------------------------------------------------------
+def _validate_mesh(xy: np.ndarray, quads: np.ndarray, tris: np.ndarray,
+                   polys, boundary: dict, label: str) -> None:
+    """Shared structural validation for both MSH writers.
+
+    Checks every cell/boundary node index is in range, cells do not repeat a
+    node, and polygon vertex counts are 3..8.  ``label`` prefixes the error
+    (e.g. ``MSH 4.2``) so existing format-specific messages stay stable.
+    """
+    n_nodes = len(xy)
+    all_cells = [list(cell) for cell in quads] + [list(cell) for cell in tris] \
+        + [list(poly) for poly in polys]
+    for cell in all_cells:
+        if any(int(i) < 0 or int(i) >= n_nodes for i in cell):
+            raise ValueError(f"{label} export: cell {cell} references a node "
+                             f"outside 0..{n_nodes - 1}")
+        if len(set(int(i) for i in cell)) != len(cell):
+            raise ValueError(f"{label} export: cell {cell} repeats a node")
+    for poly in polys:
+        if not 3 <= len(poly) <= 8:
+            raise ValueError(f"{label} export: polygon has {len(poly)} vertices, "
+                             "expected 3..8")
+    for name, edges in boundary.items():
+        for a, b in edges:
+            if not (0 <= int(a) < n_nodes and 0 <= int(b) < n_nodes):
+                raise ValueError(f"{label} export: boundary edge ({a}, {b}) of zone "
+                                 f"{name!r} references a node outside 0..{n_nodes - 1}")
+
+
 def write_msh22(path: str | Path, xy: np.ndarray, quads=None, tris=None,
                 boundary: dict[str, list[tuple[int, int]]] | None = None,
                 cell_zone: str = CELL_ZONE) -> Path:
@@ -38,9 +66,12 @@ def write_msh22(path: str | Path, xy: np.ndarray, quads=None, tris=None,
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     xy = np.asarray(xy, dtype=float)[:, :2]
-    quads = np.zeros((0, 4), dtype=int) if quads is None else np.asarray(quads, dtype=int)
-    tris = np.zeros((0, 3), dtype=int) if tris is None else np.asarray(tris, dtype=int)
+    quads = (np.zeros((0, 4), dtype=int) if quads is None
+             else np.asarray(quads, dtype=int).reshape(-1, 4))
+    tris = (np.zeros((0, 3), dtype=int) if tris is None
+            else np.asarray(tris, dtype=int).reshape(-1, 3))
     boundary = boundary or {}
+    _validate_mesh(xy, quads, tris, (), boundary, "MSH 2.2")
 
     names = list(boundary)
     tags = {n: i + 1 for i, n in enumerate(names)}
@@ -121,22 +152,7 @@ def write_msh42(path: str | Path, xy: np.ndarray, quads=None, tris=None, polys=N
             else np.asarray(tris, dtype=int).reshape(-1, 3))
     polys = [] if polys is None else [tuple(int(i) for i in poly) for poly in polys]
     boundary = boundary or {}
-
-    for cell in list(quads) + list(tris) + polys:
-        if any(i < 0 or i >= n_nodes for i in cell):
-            raise ValueError(f"MSH 4.2 export: cell {list(cell)} references a node "
-                             f"outside 0..{n_nodes - 1}")
-        if len(set(cell)) != len(cell):
-            raise ValueError(f"MSH 4.2 export: cell {list(cell)} repeats a node")
-    for poly in polys:
-        if not 3 <= len(poly) <= 8:
-            raise ValueError(f"MSH 4.2 export: polygon has {len(poly)} vertices, "
-                             "expected 3..8")
-    for name, edges in boundary.items():
-        for a, b in edges:
-            if not (0 <= int(a) < n_nodes and 0 <= int(b) < n_nodes):
-                raise ValueError(f"MSH 4.2 export: boundary edge ({a}, {b}) of zone "
-                                 f"{name!r} references a node outside 0..{n_nodes - 1}")
+    _validate_mesh(xy, quads, tris, polys, boundary, "MSH 4.2")
 
     names = [name for name, edges in boundary.items() if len(edges)]
     zone_tags = {name: i + 1 for i, name in enumerate(names)}

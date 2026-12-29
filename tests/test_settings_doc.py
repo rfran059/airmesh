@@ -62,7 +62,6 @@ def test_render_lists_flow_sizing_elements_and_mesh():
         "- Trailing edge: closed · gap 0 × chord",
         "- Smooth outline: on",
         "| Topology | C-grid + quad-dominant core (`quadrilateral`) |",
-        "| Layers | built as C-grid geometry (wall strips, tail fans, nose guides) |",
         "| Max cell size | 25 mm |",
         "| Min cell size | 0.02 mm |",
         "| Core start size (× last layer) | auto (0) |",
@@ -168,7 +167,7 @@ def test_wake_rows_and_relative_element_placement():
     doc = render(specs=[spec, flap], sizes=[size, sizing.solve(FLOW, mode="yplus", y_plus=1.0)])
     assert "- Section orientation: as drawn in the file" in doc
     assert "- Section orientation: forced inverted (downforce)" in doc
-    assert ("relative to element 1 — gap x 0.15 × previous chord, gap y 0.05 × previous chord, "
+    assert ("relative to element 1 — gap x 0.15 × main chord, gap y 0.05 × main chord, "
             "tail-to-front (previous TE → LE)") in doc
     assert "- Trailing edge: open · gap 0.01 × chord" in doc
     assert "- Smooth outline: off" in doc

@@ -52,9 +52,23 @@ class Gate:
     detail: str = ""
 
     def as_dict(self) -> dict:
-        return {"name": self.name,
-                "value": None if self.value is None else round(float(self.value), 4),
-                "limit": self.limit, "ok": bool(self.ok), "detail": self.detail}
+        value = None
+        if self.value is not None:
+            try:
+                f = float(self.value)
+            except (TypeError, ValueError):
+                f = float("nan")
+            # NaN/inf are not valid JSON and cannot be compared to a limit; a
+            # non-finite measurement is reported as "no value" (its gate already
+            # fails on the numeric side).
+            value = round(f, 4) if np.isfinite(f) else None
+        try:
+            lim = float(self.limit)
+            limit = lim if np.isfinite(lim) else None
+        except (TypeError, ValueError):
+            limit = None
+        return {"name": self.name, "value": value,
+                "limit": limit, "ok": bool(self.ok), "detail": self.detail}
 
 
 @dataclass
@@ -82,6 +96,17 @@ def _rounded(d: dict) -> dict:
         else:
             out[k] = v
     return out
+
+
+def _finite_or_none(value) -> float | None:
+    """Numeric value or None: non-numeric and non-finite both mean 'no value'."""
+    if value is None:
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if np.isfinite(out) else None
 
 
 # --------------------------------------------------------------------------
@@ -137,13 +162,23 @@ def quad_aspect(xy: np.ndarray, quads: np.ndarray) -> np.ndarray:
 def quad_min_angle(xy, quads) -> np.ndarray:
     """Smallest interior angle of each quad, in degrees."""
     quads = np.asarray(quads, dtype=int)
+    if len(quads) == 0:
+        return np.zeros(0)
     p = np.asarray(xy, dtype=float)[quads]
     out = []
     for i in range(4):
         v1 = p[:, i] - p[:, (i + 1) % 4]
         v2 = p[:, (i + 2) % 4] - p[:, (i + 1) % 4]
-        cs = (v1 * v2).sum(1) / (np.linalg.norm(v1, axis=1) * np.linalg.norm(v2, axis=1) + 1e-30)
-        out.append(np.degrees(np.arccos(np.clip(cs, -1.0, 1.0))))
+        n1 = np.linalg.norm(v1, axis=1)
+        n2 = np.linalg.norm(v2, axis=1)
+        den = n1 * n2
+        with np.errstate(invalid="ignore", divide="ignore"):
+            # A zero-length edge defines no angle at that corner: 0 degrees (a
+            # degenerate corner), not the 90 degrees that 0/eps used to give.
+            safe = np.where(den > 0, den, 1.0)
+            cs = np.where(den > 0, (v1 * v2).sum(1) / safe, 0.0)
+            ang = np.where(den > 0, np.degrees(np.arccos(np.clip(cs, -1.0, 1.0))), 0.0)
+        out.append(ang)
     return np.stack(out, axis=1).min(axis=1)
 
 
@@ -179,11 +214,17 @@ def polygon_min_angle(xy, polys) -> np.ndarray:
     """Smallest interior angle of each polygon, in degrees."""
     out = np.zeros(len(polys), dtype=float)
     for k, p in enumerate(_poly_arrays(xy, polys)):
+        if len(p) == 0:
+            out[k] = 0.0
+            continue
         prev = np.roll(p, 1, axis=0) - p
         nxt = np.roll(p, -1, axis=0) - p
-        cs = (prev * nxt).sum(1) / (np.linalg.norm(prev, axis=1)
-                                    * np.linalg.norm(nxt, axis=1) + 1e-30)
-        out[k] = float(np.degrees(np.arccos(np.clip(cs, -1.0, 1.0))).min())
+        den = np.linalg.norm(prev, axis=1) * np.linalg.norm(nxt, axis=1)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            safe = np.where(den > 0, den, 1.0)
+            cs = np.where(den > 0, (prev * nxt).sum(1) / safe, 0.0)
+            ang = np.where(den > 0, np.degrees(np.arccos(np.clip(cs, -1.0, 1.0))), 0.0)
+        out[k] = float(ang.min())
     return out
 
 
@@ -194,12 +235,20 @@ def polygon_summary(xy, polys) -> dict:
     sj = polygon_sj(xy, polys)
     ang = polygon_min_angle(xy, polys)
     sides = np.array([len(p) for p in polys], dtype=int)
+    # Non-finite scores (NaN from a duplicated node, etc.) are not JSON-safe
+    # and must not slip past a min() that ignores them: count them and score
+    # them as a failing value.
+    sj_bad = ~np.isfinite(sj)
+    ang_bad = ~np.isfinite(ang)
+    sj_clean = np.where(sj_bad, -1.0, sj)
+    ang_clean = np.where(ang_bad, 0.0, ang)
     return {
-        "cgrid_core_poly_sj": float(sj.min()) if np.isfinite(sj).all() else float("-inf"),
-        "cgrid_core_poly_min_angle": float(ang.min()),
+        "cgrid_core_poly_sj": float(sj_clean.min()) if len(sj_clean) else None,
+        "cgrid_core_poly_min_angle": float(ang_clean.min()) if len(ang_clean) else None,
         "cgrid_core_poly_sides_min": int(sides.min()),
         "cgrid_core_poly_sides_max": int(sides.max()),
         "cgrid_core_poly_outside": int(((sides < POLY_MIN_SIDES) | (sides > POLY_MAX_SIDES)).sum()),
+        "cgrid_core_poly_nonfinite": int(sj_bad.sum() + ang_bad.sum()),
     }
 
 
@@ -307,15 +356,17 @@ def _split_polygons(nodes, counts, index) -> list[np.ndarray]:
 
 def from_gmsh(gmsh, dim: int = 2) -> dict:
     """Metrics straight out of an open gmsh model."""
-    types, _, nodes = gmsh.model.mesh.getElements(dim)
+    types, tag_blocks, nodes = gmsh.model.mesh.getElements(dim)
     ntags, coords, _ = gmsh.model.mesh.getNodes()
     coords = np.asarray(coords, dtype=float).reshape(-1, 3)[:, :2]
     index = {int(t): i for i, t in enumerate(ntags)}
-    quads = np.zeros((0, 4), dtype=int)
-    tris = np.zeros((0, 3), dtype=int)
+    quad_blocks: list[np.ndarray] = []
+    tri_blocks: list[np.ndarray] = []
     polys: list[np.ndarray] = []
     poly_tags: list[int] = []
-    for et, nd in zip(types, nodes):
+    nodes_per = {3: 4, 2: 3}           # gmsh element type -> nodes per cell
+    for block, (et, nd) in enumerate(zip(types, nodes)):
+        et = int(et)
         if et == 34:
             continue                      # read with getPolygons below (variable node counts)
         # Fail closed: a node tag that getNodes() never returned means the report
@@ -328,21 +379,50 @@ def from_gmsh(gmsh, dim: int = 2) -> dict:
                 f"absent from getNodes() (first: {missing[0]}); cannot score the "
                 "mesh without every node — refusing to report a partial quality")
         idx = np.array([index[int(t)] for t in nd], dtype=int)
-        if et == 3:
-            quads = idx.reshape(-1, 4)
-        elif et == 2:
-            tris = idx.reshape(-1, 3)
-        elif len(nd):
-            # Unsupported 2D element block (e.g. quadratic types 8/9/10): scoring
-            # only the supported subset and reporting a consistent total for it
-            # would certify a mesh never fully measured. Refuse, fail closed.
+        if et not in nodes_per:
+            if len(nd):
+                # Unsupported 2D element block (e.g. quadratic types 8/9/10): scoring
+                # only the supported subset and reporting a consistent total for it
+                # would certify a mesh never fully measured. Refuse, fail closed.
+                raise ValueError(
+                    f"gmsh model contains element block of unsupported type {et} "
+                    f"at dim={dim}; refusing a partial quality report")
+            continue
+        per = nodes_per[et]
+        if len(nd) % per:
             raise ValueError(
-                f"gmsh model contains element block of unsupported type {et} "
-                f"at dim={dim}; refusing a partial quality report")
+                f"gmsh element block {block} (type {et}) has {len(nd)} node tag(s), "
+                f"not a multiple of {per} nodes per cell")
+        cells = len(nd) // per
+        # The element-tag block must describe the same cells: a mismatch means
+        # the node block and the tag list came from different entities and the
+        # score would not belong to the tags/cells we report.
+        if (tag_blocks is not None and block < len(tag_blocks)
+                and tag_blocks[block] is not None):
+            tags = np.asarray(tag_blocks[block]).ravel()
+            if len(tags) != cells:
+                raise ValueError(
+                    f"gmsh element block {block} (type {et}) reports {len(tags)} "
+                    f"element tag(s) for {cells} cell(s); refusing a mismatched "
+                    "quality report")
+        # getElements returns one block per entity: many surfaces means many
+        # type-3 blocks.  Accumulate every block instead of overwriting.
+        if et == 3:
+            quad_blocks.append(idx.reshape(-1, 4))
+        else:
+            tri_blocks.append(idx.reshape(-1, 3))
+    quads = (np.vstack(quad_blocks) if quad_blocks
+             else np.zeros((0, 4), dtype=int))
+    tris = (np.vstack(tri_blocks) if tri_blocks
+            else np.zeros((0, 3), dtype=int))
     if dim == 2 and any(int(et) == 34 for et in types):
         ptag, pnodes, pcounts = gmsh.model.mesh.getPolygons(-1)
         polys = _split_polygons(pnodes, pcounts, index)
         poly_tags = [int(t) for t in np.asarray(ptag).ravel()]
+        if len(poly_tags) != len(polys):
+            raise ValueError(
+                f"gmsh polygon block reports {len(poly_tags)} tag(s) for "
+                f"{len(polys)} polygon(s); refusing a mismatched quality report")
     m = metrics(coords, quads, tris, polys)
     if polys:
         m["polygon_tags"] = poly_tags
@@ -354,10 +434,9 @@ def from_gmsh(gmsh, dim: int = 2) -> dict:
 # --------------------------------------------------------------------------
 def evaluate(m: dict, topology: str) -> QualityReport:
     """Apply the gate policy for ``topology`` to a metrics dict."""
-    try:
-        mode = _canonical(topology)
-    except ValueError:
-        mode = topology
+    # Unknown / removed topology names are a caller error: canonical() raises so
+    # a typo cannot silently fall through to the generic quad gates.
+    mode = _canonical(topology)
     gates: list[Gate] = []
     warn: list[str] = []
     cells = int(m.get("quads") or 0) + int(m.get("tris") or 0) + int(m.get("polys") or 0)
@@ -375,11 +454,19 @@ def evaluate(m: dict, topology: str) -> QualityReport:
         share = m.get("sj_share_ok")
         below = int(m.get("quads_below_sj_gate") or 0)
         if mode in ("triangular", "quadrilateral", "polyhedral", "hexagonal", "hex_penta"):
-            layer_sj = m["cgrid_layer_sj"]
-            cap_sj = m["cgrid_cap_sj"]
-            gates.append(Gate("layer and fan-ring min sj", layer_sj, SJ_GATE, layer_sj >= SJ_GATE))
-            gates.append(Gate("fan-tip min sj", cap_sj, TIP_SJ_GATE, cap_sj >= TIP_SJ_GATE,
-                              "Each cusp cell spans 4pi/sectors; fewer sectors give fatter, better tip cells."))
+            layer_sj = m.get("cgrid_layer_sj")
+            cap_sj = m.get("cgrid_cap_sj")
+            layer_val = _finite_or_none(layer_sj)
+            cap_val = _finite_or_none(cap_sj)
+            layer_ok = layer_val is not None and layer_val >= SJ_GATE
+            cap_ok = cap_val is not None and cap_val >= TIP_SJ_GATE
+            gates.append(Gate("layer and fan-ring min sj", layer_sj, SJ_GATE, layer_ok,
+                              "" if layer_sj is not None else
+                              "cgrid layer metric missing — cannot certify the layers"))
+            gates.append(Gate("fan-tip min sj", cap_sj, TIP_SJ_GATE, cap_ok,
+                              "Each cusp cell spans 4pi/sectors; fewer sectors give fatter, better tip cells."
+                              + ("" if cap_sj is not None else
+                                 " Fan-ring metric missing — cannot certify the tip.")))
             if mode in ("polyhedral", "hexagonal", "hex_penta"):
                 core = m.get("cgrid_core_poly_sj")
                 gates.append(Gate("core polygon min sj", core, SJ_FLOOR,

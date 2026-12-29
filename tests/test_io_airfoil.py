@@ -1,19 +1,14 @@
-import math
-import os
-from pathlib import Path
-
 import numpy as np
 import pytest
 
 from airmesh import io_airfoil as io
+from helpers import fixture
 
-DL = Path(os.path.expanduser("~")) / "Downloads"
-SAMPLE_2COL = DL / "naca2405.txt"
-SAMPLE_3COL = DL / "naca2405_xyz.txt"
-SAMPLE_COARSE = DL / "naca2405_xyz_240y106x.txt"
-
-pytestmark = pytest.mark.skipif(
-    not SAMPLE_2COL.exists(), reason="sample airfoil files not present")
+SAMPLE_2COL = fixture("naca2405.txt")
+SAMPLE_3COL = fixture("naca2405_xyz.txt")
+SAMPLE_TABLE = fixture("naca2405_xupperlower.txt")
+SAMPLE_COARSE = fixture("naca2405_coarse.txt")
+OPEN_BLUNT = fixture("open_blunt_te.txt")
 
 
 def test_two_and_three_column_parse_to_same_chord():
@@ -24,6 +19,15 @@ def test_two_and_three_column_parse_to_same_chord():
     assert a.closed_te and b.closed_te
     assert a.te_gap < 1e-6 * a.chord
     assert len(a.coords) > 100
+
+
+def test_x_upper_lower_table_builds_one_same_section():
+    a = io.load(SAMPLE_2COL)
+    b = io.load(SAMPLE_TABLE)
+    assert b.chord == pytest.approx(a.chord, rel=1e-3)
+    assert b.closed_te
+    assert len(b.coords) > 100
+    assert any("x, upper, lower" in note for note in b.notes)
 
 
 def test_scaled_to_puts_le_at_origin():
@@ -52,13 +56,10 @@ def test_max_thickness_matches_naca_2405():
     assert 0.2 < xc < 0.6
 
 
-def test_open_contour_is_closed_and_flagged(tmp_path):
-    f = io.load(SAMPLE_3COL)
-    keep = f.coords[:-1]                        # drop the duplicated TE point
-    p = tmp_path / "open.txt"
-    np.savetxt(p, keep, delimiter=",")
-    g = io.load(p)
+def test_open_contour_is_closed_and_flagged():
+    g = io.load(OPEN_BLUNT)
     assert g.coords[0] == pytest.approx(g.coords[-1])
+    assert not g.closed_te and g.te_gap > 0.0
     assert any("open contour" in n for n in g.notes)
 
 

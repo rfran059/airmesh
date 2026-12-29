@@ -35,6 +35,7 @@ def client(tmp_path: Path, monkeypatch):
     done = runner.Job(id="meshdone", kind="mesh", status="done")
     done.outdir, done.base = root, "wing"
     done.result = {"msh": str(msh)}
+    done.artifacts = {"msh": str(msh)}
 
     running = runner.Job(id="meshrun", kind="mesh", status="running")
     running.outdir = root
@@ -52,6 +53,7 @@ def client(tmp_path: Path, monkeypatch):
     escape = runner.Job(id="meshescape", kind="mesh", status="done")
     escape.outdir = root
     escape.result = {"msh": str(leak)}
+    escape.artifacts = {"msh": str(leak)}
 
     for job in (done, running, batch, escape):
         runner.JOBS[job.id] = job

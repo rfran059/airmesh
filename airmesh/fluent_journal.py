@@ -5,16 +5,14 @@ import json
 import math
 from pathlib import Path
 
-from .export_fluent import normalize_mode
+from .presets import (DEFAULT_TURBULENCE_INTENSITY_PCT,
+                      DEFAULT_TURBULENT_VISCOSITY_RATIO,
+                      MAX_TURBULENCE_INTENSITY_PCT,
+                      MAX_TURBULENT_VISCOSITY_RATIO, TURBULENCE_PRESETS,
+                      normalize_mode)
 from .sizing import Flow
 
 DEFAULT_ITERATIONS = 300
-# Inlet/outlet boundary values. Fluent's TUI takes turbulence intensity in percent
-# ("turb-intensity 1" stores an intensity of 0.01 in the case).
-DEFAULT_TURBULENCE_INTENSITY_PCT = 1.0
-DEFAULT_TURBULENT_VISCOSITY_RATIO = 10.0
-MAX_TURBULENCE_INTENSITY_PCT = 50.0
-MAX_TURBULENT_VISCOSITY_RATIO = 1000.0
 
 
 def _number(value: float) -> str:

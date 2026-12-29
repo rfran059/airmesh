@@ -1,22 +1,48 @@
 """Tests for the detached airmesh host launcher."""
 
 from __future__ import annotations
-
-import os
-import runpy
-import subprocess
-import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-
+from pathlib import Path as _P
+from urllib.parse import parse_qs, urlparse as _up
+import copy as _copy
+import ctypes as _c2
+import ctypes as _ct
+import ctypes as _ct2
+import ctypes as _ct3
+import ctypes as _real_ct
+import hmac as _hmac
+import inspect as _inspect
+import io as _io
+import json as _cjson
+import json as _json
+import multiprocessing as _mp
+import os
+import os as _os
 import pytest
+import runpy
+import shutil as _shutil
+import socket as _real_sock
+import socket as _sock
+import stat as _st
+import stat as _stat
+import struct as _struct
+import subprocess as _sp
+import sys
+import sys as _sys
+import threading as _th
+import time as _time
+import time as _time2
+import uuid as _uuid
+
+
+import subprocess
+
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY = ROOT / "airmesh.py"
 
 
-@pytest.fixture(scope="module")
-def entry():
-    return runpy.run_path(ENTRY, {"__name__": "airmesh_entry"})
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows creation flags only exist on Windows Python")
@@ -69,7 +95,7 @@ def test_stop_ignores_a_missing_pid_file(entry, monkeypatch, tmp_path):
     monkeypatch.setitem(
         entry["_stop_detached"].__globals__, "RECORDS_DIR",
         tmp_path / "instances")
-    # r100 (judge B): with no record the endpoint is probed; success needs
+    # with no record the endpoint is probed; success needs
     # affirmative absence (refused), independent of whatever listens on the
     # developer's own 8090 during the test run.
     monkeypatch.setitem(entry["_stop_detached"].__globals__, "_tcp_state",
@@ -135,7 +161,6 @@ def _write_fixture_text(path, text):
 
 
 def _record(entry, tmp_path, monkeypatch, record, host="127.0.0.9", port=8090):
-    import json as _json
     monkeypatch.setitem(entry["_stop_detached"].__globals__, "RECORDS_DIR",
                         tmp_path / "instances")
     path = entry["_record_path"](host, port)
@@ -299,8 +324,6 @@ def test_stop_clears_record_only_when_endpoint_provably_absent(entry, tmp_path, 
 def test_schema_mutations_preserved(entry, tmp_path, monkeypatch):
     """One-field mutations of an otherwise valid record: all preserved
     byte-for-byte with exit 1 (state/pid invariants enforced)."""
-    import copy as _copy
-    import json as _json
 
     monkeypatch.setitem(entry["_stop_detached"].__globals__, "RECORDS_DIR",
                         tmp_path / "instances")
@@ -346,7 +369,6 @@ def test_two_launchers_cannot_steal_pending_reservation(entry, tmp_path, monkeyp
     record while A is between reserve and bind; B is refused and A's
     credential survives intact. Endpoint ownership is driven through the
     production seam (_tcp_state = present), so no reclaim path can fire."""
-    import json as _json
 
     monkeypatch.setitem(entry["_launch_detached"].__globals__, "RECORDS_DIR",
                         tmp_path / "instances")
@@ -388,7 +410,6 @@ def test_stop_asks_the_verified_instance_to_stop_itself(entry, tmp_path, monkeyp
     bearer token is never transmitted (asserted), no PID signalled. The
     instance here is AUTHENTICATED but UNHEALTHY (ok=false semantics via
     require_healthy=False): it must still be stoppable."""
-    import hmac as _hmac
     TOK = "a" * 32
     pid_file = _record(entry, tmp_path, monkeypatch,
                        {"pid": 424242, "token": TOK, "host": "127.0.0.9", "port": 8090, "state": "running"})
@@ -448,8 +469,6 @@ def test_stop_asks_the_verified_instance_to_stop_itself(entry, tmp_path, monkeyp
 # refused -> absent; reset/broken-pipe/timeout/malformed/unhealthy -> unknown.
 
 def _stub_server(entry, handler):
-    import threading as _th
-    from http.server import BaseHTTPRequestHandler, HTTPServer
 
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -467,10 +486,8 @@ def _stub_server(entry, handler):
 
 
 def test_probe_classifier_distinguishes_real_outcomes(entry):
-    import json as _json
 
     def healthy(h):
-        from urllib.parse import parse_qs, urlparse as _up
         ch = parse_qs(_up(h.path).query).get("challenge", [""])[0]
         body = _json.dumps({"ok": True, "gmsh": "5.0.0", "instance": "a" * 16,
                             "challenge_echo": ch, "proof": "a" * 64,
@@ -496,7 +513,6 @@ def test_probe_classifier_distinguishes_real_outcomes(entry):
         h.wfile.write(body)
 
     def resetter(h):
-        import struct as _struct
         h.connection.setsockopt(entry["socket"].SOL_SOCKET,
                                 entry["socket"].SO_LINGER,
                                 _struct.pack("ii", 1, 0))
@@ -527,7 +543,6 @@ def test_probe_classifier_distinguishes_real_outcomes(entry):
         srv.shutdown()
     # refused: bind, learn a port, close it, probe -> absent (or unknown on
     # stacks that swallow RST; never "identified")
-    import socket as _sock
     s = _sock.socket()
     s.bind(("127.0.0.1", 0))
     dead_port = s.getsockname()[1]
@@ -600,7 +615,6 @@ def test_launch_token_is_not_in_child_argv(entry, monkeypatch, tmp_path):
     # this test proves.
     monkeypatch.setitem(entry["_launch_detached"].__globals__,
                         "_harden_record_permissions", lambda *a, **k: None)
-    import io as _io
     monkeypatch.setattr(entry["subprocess"], "Popen", fake_popen)
     # _detached_kwargs needs a real file-ish handle for stdout on spawn, but
     # Popen is fake; LOG_PATH.open is the only real IO besides the record.
@@ -680,13 +694,11 @@ def test_probe_never_uses_proxy_and_rejects_redirects(entry, monkeypatch):
     """With a proxy configured in the environment, probing a healthy local
     stub still identifies it directly; a redirecting stub reads unknown
     (never followed, so no token-bearing path can be diverted)."""
-    import json as _json
 
     monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
 
     def healthy(h):
-        from urllib.parse import parse_qs, urlparse as _up
         ch = parse_qs(_up(h.path).query).get("challenge", [""])[0]
         body = _json.dumps({"ok": True, "gmsh": "5.0.0", "instance": "f" * 16,
                             "challenge_echo": ch, "shutdown_nonce": "e" * 32,
@@ -776,7 +788,6 @@ def test_startup_timeout_keeps_pending_record_as_recovery(entry, tmp_path, monke
     assert rc == 1
     record = entry["_record_path"]("127.0.0.9", 8124)
     assert record.is_file()
-    import json as _json
     saved = _json.loads(record.read_text(encoding="utf-8"))
     assert saved["state"] == "pending" and saved["token"] and saved["pid"] is None
 
@@ -784,7 +795,6 @@ def test_startup_timeout_keeps_pending_record_as_recovery(entry, tmp_path, monke
 def test_write_record_collision_leaves_sentinel_untouched(entry, tmp_path, monkeypatch):
     """An O_EXCL collision entry must survive: only temps this invocation
     created are ever removed."""
-    import uuid as _uuid
     monkeypatch.setattr(entry["uuid"], "uuid4",
                         lambda: type("U", (), {"hex": "fixedcollide"})())
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
@@ -807,7 +817,6 @@ def test_cross_process_clear_cannot_delete_newer_record(entry, tmp_path):
     """Deterministic interleaving at the lock boundary: a publisher that
     replaces the record after a stale clearer read it must win. The clear
     re-reads under the cross-process lock, so the newer record survives."""
-    import json as _json
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
     entry["_write_record"](rec, {"pid": 1, "token": "old", "host": "127.0.0.9",
                                  "port": 8090, "state": "running"})
@@ -825,14 +834,12 @@ def test_proxy_and_redirect_targets_receive_nothing(entry, monkeypatch):
     """Recording listeners: with proxy env set, probing + shutdown against a
     healthy stub must reach ONLY the stub — the proxy listener and a
     redirect target listener must receive zero requests (and no token)."""
-    import json as _json
 
     hits = {"proxy": [], "redirect": [], "target": []}
 
     def recorder(bucket):
         def handler(h):
             bucket.append(h.path)
-            from urllib.parse import parse_qs, urlparse as _up
             ch = parse_qs(_up(h.path).query).get("challenge", [""])[0]
             body = _json.dumps({"ok": True, "gmsh": "5.0.0",
                                 "instance": "f" * 16,
@@ -876,8 +883,6 @@ def test_shutdown_post_never_touches_proxy_or_redirect(entry, monkeypatch):
     """Real authenticated shutdown POST against a challenge-speaking stub,
     with a recording proxy listener nearby: the proxy receives nothing,
     and the token appears in NO captured header."""
-    import hmac as _hmac
-    import json as _json
 
     TOK = "d" * 32
     hits = {"proxy": [], "headers": []}
@@ -942,9 +947,6 @@ def test_shutdown_post_never_touches_proxy_or_redirect(entry, monkeypatch):
 
 def _mp_child_main(rec_path, result_q):
     """Two-process interleaving child (module-level so spawn can pickle it)."""
-    import json as _cjson
-    import runpy
-    import time as _time
 
     e = runpy.run_path(str(ENTRY), {"__name__": "airmesh_entry_child"})
     flag = Path(str(rec_path) + ".go")
@@ -970,7 +972,6 @@ def test_restrict_windows_acl_scrubs_token_default_logon_sid(entry, tmp_path):
     before strict verification."""
     if os.name != "nt":
         pytest.skip("Windows ACL path")
-    import subprocess as _sp
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
     entry["_ensure_records_dir"](rec.parent)
     leaf = rec.parent / ".tmp-logon-sid"
@@ -997,7 +998,6 @@ def test_restrict_windows_acl_scrubs_everyone_and_deny_ace(entry, tmp_path):
     _restrict_windows_acl, leaving a descriptor that verifies."""
     if os.name != "nt":
         pytest.skip("Windows ACL path")
-    import subprocess as _sp
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
     entry["_ensure_records_dir"](rec.parent)
     leaf = rec.parent / ".tmp-acl-scrub-alias"
@@ -1026,7 +1026,6 @@ def test_restrict_windows_acl_remove_g_failure_raises(entry, tmp_path, monkeypat
     OSError mentioning 'could not remove ACE'."""
     if os.name != "nt":
         pytest.skip("Windows ACL path")
-    import subprocess as _sp
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
     entry["_ensure_records_dir"](rec.parent)
     leaf = rec.parent / ".tmp-acl-remove-fail"
@@ -1181,9 +1180,6 @@ def test_stale_health_proof_cannot_replay(entry, monkeypatch):
     """A previously captured VALID health response (old challenge, correct
     proof for THAT challenge) must not satisfy a fresh verification:
     _verified_identity demands a proof over OUR new challenge."""
-    import hmac as _hmac
-    import threading as _th
-    from http.server import BaseHTTPRequestHandler, HTTPServer
 
     TOK = "d" * 32
     recorded = {}
@@ -1278,9 +1274,6 @@ def test_slow_trickle_respects_deadline(entry):
     Content-Length is VALID and below the cap, so only the deadline stops it.
     Framing is well-formed HTTP (CRLF line endings, CRLF-CRLF terminator),
     and body_started proves the client entered body processing."""
-    import socket as _sock
-    import threading as _th
-    import time as _time
 
     srv = _sock.socket()
     srv.bind(("127.0.0.1", 0))
@@ -1317,8 +1310,6 @@ def test_slow_trickle_respects_deadline(entry):
 def test_framing_validation_rejects(entry):
     """Raw-socket negative framing cases: signed/underscored/oversized/
     conflicting Content-Length, malformed status lines, surplus bytes."""
-    import socket as _sock
-    import threading as _th
 
     def serve_once(response_bytes):
         srv = _sock.socket()
@@ -1347,7 +1338,6 @@ def test_framing_validation_rejects(entry):
     assert serve_once(b"HTTP/garbage 200 OK\r\nContent-Length: 2\r\n\r\n{}") is None
     assert serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}EXTRA") is None
         # delayed surplus in a SEPARATE packet after the declared body
-    import time as _time2
 
     def serve_delayed():
         srv = _sock.socket()
@@ -1430,7 +1420,6 @@ def test_lockfile_hardening_failure_closes_descriptor(entry, tmp_path, monkeypat
 
     monkeypatch.setitem(entry["_CrossProcessLock"].__enter__.__globals__,
                         "_harden_record_permissions", _boom_harden)
-    import os as _os
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
     lock = entry["_CrossProcessLock"](rec)
     before = len(os.listdir("/proc/self/fd")) if Path("/proc/self/fd").exists() else None
@@ -1455,10 +1444,6 @@ def test_two_process_record_interleaving(entry, tmp_path):
     before unlink) while process B publishes a newer record; A's guarded
     delete must not remove B's record. Synchronization via a lockfile the
     parent controls deterministically."""
-    import json as _json
-    import multiprocessing as _mp
-    import sys as _sys
-    import time as _time
 
     rec_dir = tmp_path / "instances"
     entry["_ensure_records_dir"](rec_dir)
@@ -1508,12 +1493,10 @@ def test_two_process_record_interleaving(entry, tmp_path):
 
 
 def test_header_grammar_rejects_malformed(entry):
-    """Header-grammar regressions (r16): empty names, whitespace in names,
+    """Header-grammar regressions empty names, whitespace in names,
     separator characters, non-ASCII names, control characters in values —
     each must return a CONTROLLED inconclusive (None), never raise, on
     BOTH the health exchange and a shutdown-bound exchange."""
-    import socket as _sock
-    import threading as _th
 
     def serve_once(response_bytes, via_shutdown=False):
         srv = _sock.socket()
@@ -1558,11 +1541,10 @@ def test_header_grammar_rejects_malformed(entry):
 
 
 def test_socket_construction_failure_is_unknown(entry, monkeypatch):
-    """r16: socket() CONSTRUCTION raising OSError must classify as
+    """socket() CONSTRUCTION raising OSError must classify as
     inconclusive ("unknown" / None), never propagate and never read as
     absence — in direct classification, calibration, stop, and
     reservation preservation."""
-    import socket as _real_sock
 
     class _BoomSocket(_real_sock.socket):
         def __init__(self, *a, **k):
@@ -1580,15 +1562,11 @@ def test_socket_construction_failure_is_unknown(entry, monkeypatch):
 
 
 def test_unhealthy_authenticated_instance_is_stoppable(entry, tmp_path, monkeypatch):
-    """r16: a REAL raw exchange whose health body has ok=false but a valid
+    """a REAL raw exchange whose health body has ok=false but a valid
     challenge-bound proof: readiness (require_healthy=True) rejects it,
     identity (require_healthy=False) accepts it, and --stop succeeds
     end-to-end against it. The fixture record is written by the hardened
     production writer."""
-    import hmac as _hmac
-    import json as _json
-    import socket as _sock
-    import threading as _th
 
     TOK = "c" * 32
     # Test isolation: an earlier socket-construction fault-injection test
@@ -1612,7 +1590,6 @@ def test_unhealthy_authenticated_instance_is_stoppable(entry, tmp_path, monkeypa
         if len(parts) < 2:
             conn.close()               # bare TCP probe (classification): no request
             return
-        from urllib.parse import parse_qs, urlparse as _up
         ch = parse_qs(_up(parts[1]).query).get("challenge", [""])[0]
         if req.startswith("POST /api/shutdown"):
             hdrs = {}
@@ -1707,7 +1684,7 @@ def test_unhealthy_authenticated_instance_is_stoppable(entry, tmp_path, monkeypa
 
 
 def test_posix_directory_swap_cannot_redirect_locked_io(entry, tmp_path, monkeypatch):
-    """r16: deterministic directory-swap regression (POSIX). While a
+    """deterministic directory-swap regression (POSIX). While a
     CrossProcessLock holds the pinned records dir, swapping the directory
     PATHNAME must not redirect locked reads/writes/deletes: they operate
     on the pinned (original) directory via dir_fd-relative opens, and a
@@ -1715,8 +1692,6 @@ def test_posix_directory_swap_cannot_redirect_locked_io(entry, tmp_path, monkeyp
     if os.name == "nt":
         pytest.skip("descriptor-relative directory pinning is POSIX; "
                     "Windows uses the ACL-verified directory (disclosed residual)")
-    import json as _json
-    import shutil as _shutil
 
     g = entry["_launch_detached"].__globals__
     monkeypatch.setitem(g, "RECORDS_DIR", tmp_path / "instances")
@@ -1858,7 +1833,6 @@ def test_recovery_verification_failures_close_descriptors(entry, tmp_path, monke
     the recovery-retry descriptor must CLOSE them on failure (no leaks)."""
     if os.name == "nt":
         pytest.skip("POSIX descriptor paths; Windows evidence via ACL checks")
-    import os as _os
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
     rec.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(rec.parent, 0o700)
@@ -1890,9 +1864,7 @@ def test_recovery_verification_failures_close_descriptors(entry, tmp_path, monke
 def _held_lock_child(rec_path, ready_flag, release_flag):
     """Holder process: create the legacy-looking lockfile (mode 0000),
     flock it EXCLUSIVELY, signal readiness, wait for release."""
-    import os as _os
     import fcntl as _fcntl
-    import time as _time
     lock_path = str(rec_path).rsplit(".", 1)[0] + ".lock"
     fd = _os.open(lock_path, _os.O_RDWR | _os.O_CREAT, 0o600)
     _os.fchmod(fd, 0o000)
@@ -1914,8 +1886,6 @@ def test_recovery_cannot_split_a_held_lock_posix(entry, tmp_path, monkeypatch):
     and, after the holder exits, the same object locks normally."""
     if os.name == "nt":
         pytest.skip("POSIX flock semantics")
-    import multiprocessing as _mp
-    import time as _time
 
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
     rec.parent.mkdir(parents=True, exist_ok=True)
@@ -2018,7 +1988,7 @@ def test_recovery_cannot_split_a_held_lock_posix(entry, tmp_path, monkeypatch):
 
 
 def test_records_dir_symlinked_intermediate_refused(entry, tmp_path):
-    """r18: a symlinked INTERMEDIATE component of the records path is
+    """a symlinked INTERMEDIATE component of the records path is
     refused by the component walk (a whole-path open would have followed
     it and chmodded the target). Skips where symlinks are unavailable."""
     if os.name == "nt":
@@ -2041,12 +2011,11 @@ def test_records_dir_symlinked_intermediate_refused(entry, tmp_path):
 
 
 def test_recovery_retry_verification_failure_closes_descriptor(entry, tmp_path, monkeypatch):
-    """r18: separate fault injection for the RETRY descriptor: serializer
+    """separate fault injection for the RETRY descriptor: serializer
     verification succeeds, the RDWR retry opens, and ITS verification
     fails — exactly two verifications happen and BOTH descriptors close."""
     if os.name == "nt":
         pytest.skip("POSIX descriptor paths")
-    import os as _os
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
     rec.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(rec.parent, 0o700)
@@ -2083,7 +2052,7 @@ def test_recovery_retry_verification_failure_closes_descriptor(entry, tmp_path, 
 
 
 def test_stop_refuses_fifo_record_leaf(entry, tmp_path, monkeypatch):
-    """r18: a FIFO at the record leaf must refuse FAST (O_NONBLOCK open +
+    """a FIFO at the record leaf must refuse FAST (O_NONBLOCK open +
     fstat type check), never hang waiting for a writer."""
     if os.name == "nt":
         pytest.skip("POSIX FIFOs")
@@ -2094,15 +2063,13 @@ def test_stop_refuses_fifo_record_leaf(entry, tmp_path, monkeypatch):
     os.mkfifo(path)
     _no_network(entry, monkeypatch, allowed_tcp="absent")
     assert entry["_stop_detached"]("127.0.0.9", 8090) == 1
-    import stat as _st
     assert _st.S_ISFIFO(os.lstat(path).st_mode)   # preserved, untouched
 
 
 def test_deep_json_refused_across_lifecycle(entry, tmp_path, monkeypatch):
-    """r18: RecursionError is normalized centrally in
+    """RecursionError is normalized centrally in
     _read_record_verified, so launch's initial read, finalize, and
     conditional clear all refuse controlledly on deeply nested JSON."""
-    import subprocess as _sp
     deep = "[" * 2000 + "]" * 2000
     # finalize + clear via a fresh interpreter state is overkill; drive the
     # production helpers directly under the real locks:
@@ -2130,10 +2097,6 @@ def test_stop_refuses_when_instance_keeps_listening(entry, tmp_path, monkeypatch
     instance that ACKs shutdown but KEEPS LISTENING (never exits) must
     make --stop refuse (exit 1) with the record preserved — sustained
     disappearance is required, an ack alone is not success."""
-    import hmac as _hmac
-    import json as _json
-    import socket as _sock
-    import threading as _th
 
     TOK = "c" * 32
     post_validated = _th.Event()
@@ -2151,7 +2114,6 @@ def test_stop_refuses_when_instance_keeps_listening(entry, tmp_path, monkeypatch
         if len(parts) < 2:
             conn.close()
             return
-        from urllib.parse import parse_qs, urlparse as _up
         ch = parse_qs(_up(parts[1]).query).get("challenge", [""])[0]
         if req.startswith("POST /api/shutdown"):
             _hdrs = {}
@@ -2227,12 +2189,11 @@ def test_stop_refuses_when_instance_keeps_listening(entry, tmp_path, monkeypatch
 
 
 def test_probe_lock_refusals_close_descriptor(entry, tmp_path, monkeypatch):
-    """r19: EVERY refusal branch of _legacy_probe_lock closes its fd
+    """EVERY refusal branch of _legacy_probe_lock closes its fd
     (ownership transfers only on successful acquisition). Fault-injected
     per branch with captured descriptors asserted EBADF afterwards."""
     if os.name == "nt":
         pytest.skip("POSIX probe semantics")
-    import os as _os
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
     rec.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(rec.parent, 0o700)
@@ -2290,7 +2251,7 @@ def test_probe_lock_refusals_close_descriptor(entry, tmp_path, monkeypatch):
 
 
 def test_windows_legacy_signature_decisions(entry, monkeypatch):
-    """r24 (judge B): synthetic Windows legacy-signature DECISIONS via
+    """synthetic Windows legacy-signature DECISIONS via
     the pure helper the handle-bound probe actually uses — foreign
     owner, unsupported ACE type, and OWNER RIGHTS/direct owner allow
     all refuse; owner + deny-lockout qualifies."""
@@ -2310,7 +2271,7 @@ def test_windows_legacy_signature_decisions(entry, monkeypatch):
 
 
 def test_timeout_evidence_never_deletes_credential(entry, tmp_path, monkeypatch):
-    """r19: timeout evidence NEVER deletes a credential while the peer
+    """timeout evidence NEVER deletes a credential while the peer
     is (or recently was) positively identified: authenticated-but-
     unconfirmed shutdown keeps the record and reservation keeps it
     live. The extended-window stale path (zero accepts throughout) is
@@ -2331,7 +2292,6 @@ def test_timeout_evidence_never_deletes_credential(entry, tmp_path, monkeypatch)
     for fname in ("_stop_detached", "_request_shutdown", "_endpoint_absent_sustained", "_record_is_live"):
         if fname in entry:
             monkeypatch.setitem(entry[fname].__globals__, "_tcp_state", tcp_timeout)
-    import hmac as _hmac
 
     _health_calls = []
 
@@ -2360,14 +2320,13 @@ def test_timeout_evidence_never_deletes_credential(entry, tmp_path, monkeypatch)
 
 
 def test_windows_attr_failure_is_not_absence(entry, tmp_path, monkeypatch):
-    """r20 (judge A1): a GetFileAttributesW failure whose error is NOT
+    """a GetFileAttributesW failure whose error is NOT
     not-found must surface as a controlled verification failure —
     never FileNotFoundError — so stop refuses and reservation does not
     replace. Fault-injected at the ctypes boundary and asserted
     through the public read seam."""
     if os.name != "nt":
         pytest.skip("Windows ctypes seam")
-    import ctypes as _ct
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
     rec.parent.mkdir(parents=True, exist_ok=True)
     rec.write_bytes(b'{"pid": 1}')
@@ -2433,7 +2392,7 @@ def test_windows_attr_failure_is_not_absence(entry, tmp_path, monkeypatch):
 
 
 def test_pending_record_never_reclaimed_on_timeout_evidence(entry, monkeypatch):
-    """r19.5: the extended-window stale path exempts PENDING records:
+    """the extended-window stale path exempts PENDING records:
     even with sustained calibrated-timeout evidence, liveness keeps a
     pending record (the launcher may be between reserve and bind)."""
     monkeypatch.setitem(entry["_endpoint_absent_sustained"].__globals__,
@@ -2444,7 +2403,7 @@ def test_pending_record_never_reclaimed_on_timeout_evidence(entry, monkeypatch):
 
 
 def test_reserve_and_launch_preserve_dangling_record(entry, tmp_path, monkeypatch):
-    """r19: a dangling-symlink record leaf is PRESENT-but-unsafe:
+    """a dangling-symlink record leaf is PRESENT-but-unsafe:
     reservation refuses without overwriting it, and launch refuses
     without spawning."""
     if os.name == "nt":
@@ -2476,7 +2435,7 @@ def test_reserve_and_launch_preserve_dangling_record(entry, tmp_path, monkeypatc
 def _scripted_clock(monkeypatch, fn, states):
     """Deterministic (state, clock) driver for the REAL sustained
     predicate: the fake clock advances 0.1s per monotonic() call; the
-    state script carries the timeline. Returns the poll count."""
+    state script carries the timeline. Returns the poll clock dict."""
     seq = iter(states)
     clock = {"t": 0.0, "polls": 0}
 
@@ -2484,8 +2443,11 @@ def _scripted_clock(monkeypatch, fn, states):
         clock["t"] += 0.1
         return clock["t"]
 
-    monkeypatch.setitem(fn.__globals__, "_tcp_state",
-                        lambda *a, **k: next(seq, "present"))
+    def state(*_a, **_k):
+        clock["polls"] += 1
+        return next(seq, "present")
+
+    monkeypatch.setitem(fn.__globals__, "_tcp_state", state)
     monkeypatch.setitem(fn.__globals__, "time", type("T", (), {
         "monotonic": staticmethod(monotonic),
         "sleep": staticmethod(lambda s: None)})())
@@ -2516,7 +2478,7 @@ def _timestamped_predicate(entry, monkeypatch, state_fn):
 
 
 def test_timeout_evidence_threshold_and_resets(entry, monkeypatch):
-    """r42 (judge A): clock-controlled sustained predicate under the
+    """clock-controlled sustained predicate under the
     SCOPED policy. Timeout evidence confirms ONLY with
     timeout_evidence_ok on the extended window (boundary proven from
     both sides); with the destructive default it NEVER confirms.
@@ -2562,13 +2524,11 @@ def test_timeout_evidence_threshold_and_resets(entry, monkeypatch):
     assert pred("127.0.0.9", 9, **kw) is True
 
 def test_unhealthy_authenticated_record_never_reclaimed(entry, tmp_path, monkeypatch):
-    """r20 (judge A2): a cryptographically authenticated but UNHEALTHY
+    """a cryptographically authenticated but UNHEALTHY
     instance is live ownership: _verified_identity with
     require_healthy=False proves possession, _record_is_live keeps the
     record byte-for-byte, and reservation refuses — even when TCP
     evidence alone would read sustained timeouts."""
-    import hmac as _hmac
-    import json as _json
     tok = "d" * 32
 
     def health_unhealthy(host, port, challenge, timeout, require_healthy=True):
@@ -2640,7 +2600,7 @@ def _recovery_fixture(entry, tmp_path, monkeypatch):
 
 
 def test_recovery_holds_probe_through_replacement_posix(entry, tmp_path, monkeypatch):
-    """r20 (judge B2): with the real legacy signature, recovery ACQUIRES
+    """with the real legacy signature, recovery ACQUIRES
     the probe flock, HOLDS it through the entry revalidation and
     replacement, returns the fresh replacement descriptor (new inode),
     and closes the probe descriptor afterwards (no leak)."""
@@ -2681,7 +2641,7 @@ def test_recovery_holds_probe_through_replacement_posix(entry, tmp_path, monkeyp
 
 
 def test_recovery_refuses_on_entry_inode_mismatch_posix(entry, tmp_path, monkeypatch):
-    """r20 (judge B2): if the directory entry's inode CHANGES between
+    """if the directory entry's inode CHANGES between
     probe acquisition and the pre-unlink revalidation, recovery refuses
     WITHOUT unlinking the replacement; the swapped-in file survives
     byte-for-byte and the probe descriptor is closed on the refusal."""
@@ -2727,7 +2687,7 @@ def test_recovery_refuses_on_entry_inode_mismatch_posix(entry, tmp_path, monkeyp
 
 
 def test_timeout_threshold_exact_boundary(entry, monkeypatch):
-    """r21/r42 (judge B): explicit observation timestamps prove the 5s
+    """explicit observation timestamps prove the 5s
     calibrated-timeout boundary from both sides with the REAL
     predicate under the POST-ACK scoped admission
     (timeout_evidence_ok=True): evidence starting at t=0 confirms
@@ -2799,11 +2759,10 @@ def test_timeout_threshold_exact_boundary(entry, monkeypatch):
 
 
 def test_stop_cleanup_failures_are_controlled(entry, tmp_path, monkeypatch):
-    """r21 (judge B): EVERY stop cleanup path converts lock/unlink
+    """EVERY stop cleanup path converts lock/unlink
     failure into a controlled refusal (exit 1, record preserved),
     never a traceback — refusal-stale, timeout-stale, and
     authenticated branches each fault-injected."""
-    import json as _json
     rec_dict = {"pid": 515000, "token": "a" * 32, "host": "127.0.0.9",
                 "port": 8090, "state": "running"}
 
@@ -2837,7 +2796,7 @@ class _BoomLock:
 
 
 def test_stop_timeout_stale_cleanup_failure_controlled(entry, tmp_path, monkeypatch):
-    """r21: calibrated-timeout stale branch — cleanup failure is a
+    """calibrated-timeout stale branch — cleanup failure is a
     controlled refusal with the record preserved."""
     rec_dict = {"pid": 515001, "token": "a" * 32, "host": "127.0.0.9",
                 "port": 8090, "state": "running"}
@@ -2855,10 +2814,9 @@ def test_stop_timeout_stale_cleanup_failure_controlled(entry, tmp_path, monkeypa
 
 
 def test_stop_authenticated_cleanup_failure_controlled(entry, tmp_path, monkeypatch):
-    """r21: authenticated shutdown SUCCEEDS but cleanup cannot be
+    """authenticated shutdown SUCCEEDS but cleanup cannot be
     established -> controlled refusal distinguishing 'stopped' from
     'record cleared', record preserved, no traceback."""
-    import hmac as _hmac
     tok = "a" * 32
     rec_dict = {"pid": 515002, "token": tok, "host": "127.0.0.9",
                 "port": 8090, "state": "running"}
@@ -2888,11 +2846,10 @@ def test_stop_authenticated_cleanup_failure_controlled(entry, tmp_path, monkeypa
 
 
 def test_launch_lifecycle_diagnostics(entry, tmp_path, monkeypatch, capsys):
-    """r21 (judge B): launch failure diagnostics report the ACTUAL
+    """launch failure diagnostics report the ACTUAL
     lifecycle state: lock-entry failure (nothing spawned), post-spawn
     failure (child may be live, pending record preserved), and
     lock-release failure after successful finalization."""
-    import subprocess as _sp
     monkeypatch.setitem(entry["_launch_detached"].__globals__, "RECORDS_DIR",
                         tmp_path / "instances")
 
@@ -2909,7 +2866,7 @@ def test_launch_lifecycle_diagnostics(entry, tmp_path, monkeypatch, capsys):
 
 
 def test_launch_post_spawn_failure_diagnostic(entry, tmp_path, monkeypatch, capsys):
-    """r21 (judge B): a failure AFTER spawn reports the live-child
+    """a failure AFTER spawn reports the live-child
     recovery state (never 'nothing spawned'): readiness verification
     raising OSError escapes _launch_locked with spawned=True; the
     pending record survives as the recovery credential."""
@@ -2919,7 +2876,6 @@ def test_launch_post_spawn_failure_diagnostic(entry, tmp_path, monkeypatch, caps
                         tmp_path / "airmesh.log")
     # Free ephemeral port: the production host may legitimately be
     # listening on 8090 during the suite.
-    import socket as _sock
     _probe = _sock.socket()
     _probe.bind(("127.0.0.9", 0))
     _free_port = _probe.getsockname()[1]
@@ -2973,7 +2929,7 @@ def test_launch_post_spawn_failure_diagnostic(entry, tmp_path, monkeypatch, caps
 
 
 def test_recovery_probe_flock_held_at_replacement_posix(entry, tmp_path, monkeypatch):
-    """r21 (judge B6): at the REPLACEMENT boundary itself, the probe
+    """at the REPLACEMENT boundary itself, the probe
     flock is observably HELD: an independently opened descriptor on
     the ORIGINAL inode cannot take a nonblocking exclusive flock
     while replacement proceeds. The real replacement implementation
@@ -3032,11 +2988,10 @@ def test_recovery_probe_flock_held_at_replacement_posix(entry, tmp_path, monkeyp
 
 
 def test_record_identity_rejects_equal_but_invalid_representations(entry, tmp_path, monkeypatch):
-    """r22 (judge B): a record mutated to a schema-invalid but
+    """a record mutated to a schema-invalid but
     numerically-equal representation (float port, float pid, boolean
     pid) is NOT identical: conditional clear refuses (bytes preserved)
     and finalize refuses. Ordinary == would have deleted/overwritten."""
-    import json as _json
     base = {"pid": 4242, "token": "a" * 32, "host": "127.0.0.9",
             "port": 8090, "state": "running"}
     mutations = []
@@ -3057,7 +3012,7 @@ def test_record_identity_rejects_equal_but_invalid_representations(entry, tmp_pa
 
 
 def test_stop_legacy_inspection_and_unlink_failures_controlled(entry, tmp_path, monkeypatch):
-    """r22 (judge B): the no-record legacy branch converts BOTH stat
+    """the no-record legacy branch converts BOTH stat
     denial and unlink denial into controlled refusals (rc=1,
     diagnostic), never tracebacks; genuine absence still succeeds."""
     pid_path = entry["PID_PATH"]
@@ -3086,10 +3041,9 @@ def test_stop_legacy_inspection_and_unlink_failures_controlled(entry, tmp_path, 
 
 
 def test_stop_actual_unlink_denial_per_branch(entry, tmp_path, monkeypatch):
-    """r22 (judge B): an ACTUAL unlink denial inside the locked clear
+    """an ACTUAL unlink denial inside the locked clear
     (not lock-entry failure) is a controlled refusal on the
     refusal-stale branch: rc=1, record preserved byte-for-byte."""
-    import json as _json
     rec_dict = {"pid": 515003, "token": "a" * 32, "host": "127.0.0.9",
                 "port": 8090, "state": "running"}
     pid_file = _record(entry, tmp_path, monkeypatch, dict(rec_dict))
@@ -3115,11 +3069,9 @@ def test_stop_actual_unlink_denial_per_branch(entry, tmp_path, monkeypatch):
 
 
 def test_launch_refuses_unhealthy_authenticated_existing(entry, tmp_path, monkeypatch, capsys):
-    """r22 (judge B): possession-only identity preserves ownership but
+    """possession-only identity preserves ownership but
     does NOT report readiness: an authenticated-but-unhealthy existing
     instance -> nonzero launch, diagnostic, record preserved, no spawn."""
-    import hmac as _hmac
-    import socket as _sock
     tok = "c" * 32
     probe = _sock.socket()
     probe.bind(("127.0.0.9", 0))
@@ -3163,11 +3115,10 @@ def test_launch_refuses_unhealthy_authenticated_existing(entry, tmp_path, monkey
 
 
 def test_record_identity_bool_pid_one_is_not_identical(entry, tmp_path, monkeypatch):
-    """r23 (judge B): True == 1 under ordinary equality — the bool-pid
+    """True == 1 under ordinary equality — the bool-pid
     mutation is only meaningful against expected pid 1. Clear AND both
     finalize paths (locked + public) must refuse a numerically-equal
     invalid representation, preserving bytes; unmodified controls pass."""
-    import json as _json
     base = {"pid": 1, "token": "a" * 32, "host": "127.0.0.9",
             "port": 8090, "state": "running"}
     mutated = dict(base)
@@ -3230,13 +3181,12 @@ def _deep_tree(depth):
 
 
 def test_record_identity_nested_and_deep(entry, tmp_path, monkeypatch):
-    """r24 (judge B): the depth bound is exercised THROUGH the bound:
+    """the depth bound is exercised THROUGH the bound:
     a stored 60-deep record compared against an independently decoded
     STRUCTURALLY IDENTICAL 60-deep expectation (same keys all the way
     down) must refuse via the depth limit at clear, stop-cleanup, and
     both finalize paths — and a within-budget identical record
     finalizes successfully as the control."""
-    import json as _json
     base = {"pid": 4242, "token": "a" * 32, "host": "127.0.0.9",
             "port": 8090, "state": "running",
             "extra": {"flags": [1, {"on": True}], "n": 1}}
@@ -3284,7 +3234,7 @@ def test_record_identity_nested_and_deep(entry, tmp_path, monkeypatch):
 
 
 def test_windows_lock_leaf_regular_control(entry, tmp_path, monkeypatch):
-    """r24 (judge B): UNPRIVILEGED control, always run: a regular lock
+    """UNPRIVILEGED control, always run: a regular lock
     leaf opens handle-bound and locks; the full lock lifecycle
     (acquire EXISTING leaf -> release) works with a valid hardened
     credential record present and untouched."""
@@ -3328,7 +3278,7 @@ def _symlink_capability_probe(tmp_path):
 
 
 def test_windows_lock_leaf_reparse_refused(entry, tmp_path, monkeypatch):
-    """r25 (judge B): reparse substitution refused at the HANDLE with
+    """reparse substitution refused at the HANDLE with
     the specific reparse branch; target bytes and credential preserved;
     the legacy probe agrees (None,None). Fixture: the writer's real
     lock leaf is removed first, capability probed on a separate path,
@@ -3361,10 +3311,80 @@ def test_windows_lock_leaf_reparse_refused(entry, tmp_path, monkeypatch):
         lock_leaf.unlink(missing_ok=True)
 
 
+def test_windows_instance_marker_msvcrt_lock_refuses_second_holder(entry, tmp_path):
+    """Windows counterpart of the POSIX held-marker invariant: msvcrt's
+    byte-range lock keeps a lifetime marker 'held' against another
+    handle and frees it on release."""
+    if os.name != "nt":
+        pytest.skip("Windows handle semantics")
+    import msvcrt as _msvcrt
+    rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
+    rec.parent.mkdir(parents=True, exist_ok=True)
+    fd = entry["_acquire_instance_marker"](rec)
+    assert fd is not None
+    marker = entry["_instance_marker_path"](rec)
+    assert marker.is_file()
+    assert entry["_marker_state"](rec) == "held"
+    rival = os.open(marker, os.O_RDWR)
+    try:
+        os.lseek(rival, 0, 0)
+        with pytest.raises(OSError):
+            _msvcrt.locking(rival, _msvcrt.LK_NBLCK, 1)
+    finally:
+        os.close(rival)
+    entry["_release_instance_marker"](fd)
+    assert entry["_marker_state"](rec) == "free"
+    # after release another handle can acquire the byte-range lock
+    fd2 = os.open(marker, os.O_RDWR)
+    try:
+        os.lseek(fd2, 0, 0)
+        _msvcrt.locking(fd2, _msvcrt.LK_NBLCK, 1)
+        os.lseek(fd2, 0, 0)
+        _msvcrt.locking(fd2, _msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd2)
+
+
+def test_windows_lock_leaf_junction_refused(entry, tmp_path):
+    """A directory junction substituted for a lock leaf is refused as a
+    reparse/directory object; the junction target is never written."""
+    if os.name != "nt":
+        pytest.skip("Windows handle semantics")
+    rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
+    entry["_ensure_records_dir"](rec.parent)
+    record = {"pid": 777003, "token": "a" * 32, "host": "127.0.0.9",
+              "port": 8090, "state": "running"}
+    entry["_write_record"](rec, record)
+    before = rec.read_bytes()
+    target_dir = tmp_path / "junction-target"
+    target_dir.mkdir()
+    (target_dir / "keep.txt").write_bytes(b"untouched")
+    lock_leaf = rec.with_suffix(".lock")
+    lock_leaf.unlink(missing_ok=True)
+    made = _sp.run(["cmd", "/c", "mklink", "/J", str(lock_leaf), str(target_dir)],
+                   capture_output=True, text=True)
+    if made.returncode != 0:
+        pytest.skip(f"junction creation unavailable: {made.stderr.strip()[:120]}")
+    try:
+        assert getattr(os.path, "isjunction", lambda p: False)(lock_leaf) or \
+            (os.lstat(lock_leaf).st_file_attributes & 0x400), "not a junction"
+        with pytest.raises(OSError):
+            entry["_open_lock_leaf_windows"](lock_leaf)
+        lock = entry["_CrossProcessLock"](rec)
+        assert lock._legacy_probe_lock() == (None, None)
+        assert (target_dir / "keep.txt").read_bytes() == b"untouched"
+        assert sorted(p.name for p in target_dir.iterdir()) == ["keep.txt"]
+        assert rec.read_bytes() == before
+    finally:
+        try:
+            os.rmdir(lock_leaf)
+        except OSError:
+            pass
+
+
 def _strip_to_empty_dacl(entry, path):
     """inheritance:r + explicit principal removal -> present-empty DACL
     on this host (inheritance:r alone keeps explicit FA ACEs here)."""
-    import subprocess as _sp
     _sp.run(["icacls", str(path), "/inheritance:r"],
             capture_output=True, text=True, timeout=60)
     _me, _sid = entry["_current_user"]()
@@ -3379,7 +3399,6 @@ def _make_legacy_leaf(entry, tmp_path, record):
     PROTECTED and EMPTY (owner locked out entirely) via
     `icacls /inheritance:r` — empirically, every CreateFile mode is
     denied on it while GetNamedSecurityInfoW still answers."""
-    import subprocess as _sp
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
     entry["_ensure_records_dir"](rec.parent)
     entry["_write_record"](rec, record)
@@ -3392,7 +3411,6 @@ def _make_legacy_leaf(entry, tmp_path, record):
 
 def _handle_openable(path):
     """True iff a READ_CONTROL handle opens on path (ctypes probe)."""
-    import ctypes as _ct
     import ctypes.wintypes as _wt
     _k32 = _ct.WinDLL("kernel32", use_last_error=True)
     _k32.CreateFileW.restype = _wt.HANDLE
@@ -3410,7 +3428,6 @@ def _handle_openable(path):
 def _leaf_file_index(entry, path):
     """(volume, file_index) of path via a handle — proves genuine
     directory-entry substitution (distinct objects)."""
-    import ctypes as _ct
     import ctypes.wintypes as _wt
 
     class _BY_HANDLE(_ct.Structure):
@@ -3443,7 +3460,7 @@ def _leaf_file_index(entry, path):
 
 
 def test_windows_legacy_recovery_end_to_end(entry, tmp_path, monkeypatch):
-    """r27 (judge A): a handle-less legacy leaf is DIAGNOSED but never
+    """a handle-less legacy leaf is DIAGNOSED but never
     auto-replaced — no file-object identity exists on the named
     surface. Preconditions asserted (present-empty named SDDL, handle
     denied, diagnosis True, identity None); lock entry REFUSES with
@@ -3452,7 +3469,6 @@ def test_windows_legacy_recovery_end_to_end(entry, tmp_path, monkeypatch):
     RIGHTS allow asserted present) before recovery is invoked."""
     if os.name != "nt":
         pytest.skip("Windows recovery semantics")
-    import subprocess as _sp
     record = {"pid": 777003, "token": "a" * 32, "host": "127.0.0.9",
               "port": 8090, "state": "running"}
     rec, leaf = _make_legacy_leaf(entry, tmp_path, record)
@@ -3514,7 +3530,7 @@ def test_windows_legacy_recovery_end_to_end(entry, tmp_path, monkeypatch):
 
 
 def test_windows_named_substitution_genuine_refused(entry, tmp_path, monkeypatch):
-    """r27 (judge A/B): GENUINE directory-entry substitution. A
+    """GENUINE directory-entry substitution. A
     separate replacement file (distinct (volume,index), asserted) is
     os.replace()d over the qualifying leaf MID-RECOVERY — both
     flavors: (1) handle-openable replacement, (2) handle-inaccessible
@@ -3523,7 +3539,6 @@ def test_windows_named_substitution_genuine_refused(entry, tmp_path, monkeypatch
     The swap is injected at the production identity seam."""
     if os.name != "nt":
         pytest.skip("Windows recovery semantics")
-    import subprocess as _sp
     record = {"pid": 777004, "token": "a" * 32, "host": "127.0.0.9",
               "port": 8090, "state": "running"}
 
@@ -3594,7 +3609,7 @@ def test_windows_named_substitution_genuine_refused(entry, tmp_path, monkeypatch
 
 
 def test_windows_probe_current_user_failure_closes_handle(entry, tmp_path, monkeypatch):
-    """r27 (judge B): _current_user failing at probe time must not
+    """_current_user failing at probe time must not
     leak the acquired handle — it is now resolved BEFORE CreateFileW,
     so no handle exists yet; the probe refuses cleanly."""
     if os.name != "nt":
@@ -3615,11 +3630,10 @@ def test_windows_probe_current_user_failure_closes_handle(entry, tmp_path, monke
     # globals — the dict the probe actually resolves names in.
     _probe_globals = entry["_CrossProcessLock"]._legacy_probe_lock_windows.__globals__
     _real_current_user = _probe_globals["_current_user"]
-    # Judge B (r29): baseline BEFORE the fault — a leak from the
+    # Judge B baseline BEFORE the fault — a leak from the
     # injected probe must show as a post-call delta, not hide in a
     # post-hoc baseline. Warm-up absorbs one-time runtime handles.
     def _hc():
-        import ctypes as _c2
         import ctypes.wintypes as _w2
         _k = _c2.WinDLL("kernel32", use_last_error=True)
         _k.GetProcessHandleCount.restype = _w2.BOOL
@@ -3645,7 +3659,6 @@ def test_windows_probe_current_user_failure_closes_handle(entry, tmp_path, monke
     monkeypatch.setitem(_probe_globals, "_current_user", _real_current_user)
 
     def _handle_count():
-        import ctypes as _ct2
         import ctypes.wintypes as _wt2
         _k = _ct2.WinDLL("kernel32", use_last_error=True)
         _k.GetProcessHandleCount.restype = _wt2.BOOL
@@ -3661,7 +3674,6 @@ def test_windows_probe_current_user_failure_closes_handle(entry, tmp_path, monke
         stability, with a retained-handle NEGATIVE CONTROL (delta
         must register +1 while held, 0 after release). Warm-up first
         so one-time runtime allocations don't masquerade as leaks."""
-        import ctypes as _ct2
         import ctypes.wintypes as _wt2
         _k = _ct2.WinDLL("kernel32", use_last_error=True)
         _k.CreateFileW.restype = _wt2.HANDLE
@@ -3684,7 +3696,7 @@ def test_windows_probe_current_user_failure_closes_handle(entry, tmp_path, monke
 
 
 def test_oversized_record_refused_byte_preserving(entry, tmp_path, monkeypatch):
-    """r29 (judge B): (1) initial-size rejection; (2) cumulative
+    """(1) initial-size rejection; (2) cumulative
     streaming rejection with a BOUNDED synthetic reader (fails loudly
     if read past the guard; read count asserted); (3) exactly-at-
     limit success control; (4) finalize against an OVERSIZED PENDING
@@ -3827,7 +3839,7 @@ def test_oversized_record_refused_byte_preserving(entry, tmp_path, monkeypatch):
 
 
 def test_record_verify_dependency_failure_is_not_absence(entry, tmp_path, monkeypatch):
-    """r30 (judge A/B): the failure is injected ONLY at credential-
+    """the failure is injected ONLY at credential-
     handle verification: lock_leaf=True calls delegate to the real
     verifier (lock entry keeps working), credential verification at
     the expected record path raises FileNotFoundError. Counters are
@@ -3904,7 +3916,7 @@ def test_record_verify_dependency_failure_is_not_absence(entry, tmp_path, monkey
 
 
 def test_launch_transient_verify_failure_refuses(entry, tmp_path, monkeypatch):
-    """r30 (judge B): ONE-SHOT verification failure — the seam fails
+    """ONE-SHOT verification failure — the seam fails
     on the FIRST credential read only; later reads would succeed.
     Launch must still refuse (no retry-then-reclaim within the
     invocation), preserve the credential, and spawn nothing."""
@@ -3969,7 +3981,7 @@ def test_launch_transient_verify_failure_refuses(entry, tmp_path, monkeypatch):
 
 
 def test_windows_readfile_failure_refused(entry, tmp_path, monkeypatch):
-    """r29 (judge B): a ReadFile FAILURE after a valid JSON prefix is
+    """a ReadFile FAILURE after a valid JSON prefix is
     a refusal, never an accepted partial read (error 109 is
     BROKEN_PIPE, not EOF). Fault injected at the kernel32 ReadFile
     seam of the read path: first call returns the valid prefix,
@@ -3977,7 +3989,6 @@ def test_windows_readfile_failure_refused(entry, tmp_path, monkeypatch):
     credential bytes survive."""
     if os.name != "nt":
         pytest.skip("Windows ReadFile seam")
-    import ctypes as _ct
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
     entry["_ensure_records_dir"](rec.parent)
     record = {"pid": 777009, "token": "a" * 32, "host": "127.0.0.9",
@@ -4019,7 +4030,7 @@ def test_windows_readfile_failure_refused(entry, tmp_path, monkeypatch):
 
 
 def test_windows_handle_qualified_recovery_end_to_end(entry, tmp_path, monkeypatch):
-    """r28 (judge B): the HANDLE-qualified Windows branch completes a
+    """the HANDLE-qualified Windows branch completes a
     real replacement. Fixture: leaf whose DACL grants READ_CONTROL
     (owner read allow via Everyoneread is NOT enough — signature
     requires NO owner allow; use a DACL with SYSTEM allow only +
@@ -4043,7 +4054,6 @@ def test_windows_handle_qualified_recovery_end_to_end(entry, tmp_path, monkeypat
     then lock normally; credential byte-identical; rival excluded."""
     if os.name != "nt":
         pytest.skip("Windows recovery semantics")
-    import subprocess as _sp
     record = {"pid": 777008, "token": "a" * 32, "host": "127.0.0.9",
               "port": 8090, "state": "running"}
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
@@ -4060,7 +4070,6 @@ def test_windows_handle_qualified_recovery_end_to_end(entry, tmp_path, monkeypat
         pytest.skip(f"icacls fixture unavailable: {r2.stderr[:120]}")
     # Independent preconditions (NOT via the production qualifier):
     # READ_CONTROL opens, RDWR denied.
-    import ctypes as _ct3
     import ctypes.wintypes as _wt3
     _k3 = _ct3.WinDLL("kernel32", use_last_error=True)
     _k3.CreateFileW.restype = _wt3.HANDLE
@@ -4119,15 +4128,13 @@ def test_windows_handle_qualified_recovery_end_to_end(entry, tmp_path, monkeypat
 
 
 def test_concurrent_launch_lifecycle_isolation(entry, tmp_path, monkeypatch, capsys):
-    """r26 (judge B): TWO overlapping launch invocations on DISTINCT
+    """TWO overlapping launch invocations on DISTINCT
     endpoints (distinct _record_lock keys) with EXPLICIT barriers:
     A pauses post-spawn (wait asserted SENT, not timed out) while B
     runs to completion failing BEFORE reservation; only then is A
     released. Each invocation reports only its OWN lifecycle state.
     With the former shared-global dict, B's reset would corrupt A's
     flags and the diagnostics below would swap."""
-    import threading as _th
-    import socket as _sock
     monkeypatch.setitem(entry["_launch_detached"].__globals__, "RECORDS_DIR",
                         tmp_path / "instances")
     monkeypatch.setitem(entry["_launch_locked"].__globals__, "LOG_PATH",
@@ -4224,7 +4231,7 @@ def test_concurrent_launch_lifecycle_isolation(entry, tmp_path, monkeypatch, cap
 
 
 def test_operator_reset_recovers_handleless_leaf_in_production_dir(entry, tmp_path):
-    """r30 (judge A/B): operator recovery on the PRODUCTION creation
+    """operator recovery on the PRODUCTION creation
     path. Fresh records dir (absent -> _ensure_records_dir creates +
     hardens it: D:PAI owner-only). Handle-less leaf reproduced inside
     it faithfully (inheritance:r converts inherited ACEs explicit in
@@ -4237,7 +4244,6 @@ def test_operator_reset_recovers_handleless_leaf_in_production_dir(entry, tmp_pa
     been corrected in production.)"""
     if os.name != "nt":
         pytest.skip("Windows operator recovery")
-    import subprocess as _sp
     rec = tmp_path / "prod-instances" / "instance-127.0.0.9-8090.json"
     assert not rec.parent.exists(), "precondition: directory must start absent"
     entry["_ensure_records_dir"](rec.parent)   # production CREATE+hardening path
@@ -4288,13 +4294,12 @@ def test_operator_reset_recovers_handleless_leaf_in_production_dir(entry, tmp_pa
 
 
 def test_windows_path_not_found_is_not_absence(entry, tmp_path, monkeypatch):
-    """r31 (judge A): GetFileAttributesW ERROR_PATH_NOT_FOUND (3) —
+    """GetFileAttributesW ERROR_PATH_NOT_FOUND (3) —
     an unresolved parent — is NEVER _RecordAbsent. Injected at the
     read seam: read/stop/reserve/launch all refuse controlled;
     credential preserved; nothing published or spawned."""
     if os.name != "nt":
         pytest.skip("Windows attr seam")
-    import ctypes as _ct
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
     entry["_ensure_records_dir"](rec.parent)
     record = {"pid": 777012, "token": "a" * 32, "host": "127.0.0.9",
@@ -4344,7 +4349,7 @@ def test_windows_path_not_found_is_not_absence(entry, tmp_path, monkeypatch):
 
 
 def test_windows_unicode_dependency_failure_normalized(entry, tmp_path, monkeypatch):
-    """r31 (judge B): a UnicodeDecodeError (ValueError family) from a
+    """a UnicodeDecodeError (ValueError family) from a
     verification dependency normalizes to _RecordVerifyError at the
     read boundary; stop/launch refuse controlled; bytes preserved;
     zero spawns. _current_user is made to raise UnicodeDecodeError
@@ -4396,7 +4401,7 @@ def test_windows_unicode_dependency_failure_normalized(entry, tmp_path, monkeypa
 
 
 def test_windows_recovery_substitution_at_mutation_refused(entry, tmp_path, monkeypatch):
-    """r33 (judge A): the object-bound guarantee at the mutation
+    """the object-bound guarantee at the mutation
     boundary. Qualifying identity captured from the probe; entry
     substituted (unlink+recreate, distinct identity asserted) between
     qualification and mutation. Instrumented REAL disposition +
@@ -4411,7 +4416,6 @@ def test_windows_recovery_substitution_at_mutation_refused(entry, tmp_path, monk
     test_windows_handle_qualified_recovery_end_to_end.)"""
     if os.name != "nt":
         pytest.skip("Windows recovery semantics")
-    import subprocess as _sp
     record = {"pid": 777014, "token": "a" * 32, "host": "127.0.0.9",
               "port": 8090, "state": "running"}
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
@@ -4466,7 +4470,6 @@ def test_windows_recovery_substitution_at_mutation_refused(entry, tmp_path, monk
     monkeypatch.setattr(lock_cls, "_legacy_probe_lock_windows", _probe_spy)
     monkeypatch.setattr(lock_cls, "_replace_legacy_lockfile", _racing_replace)
     monkeypatch.setitem(_rep_globals, "_create_lock_leaf_windows", _spied_create)
-    import ctypes as _ct
     _orig_win32 = _ct.WinDLL
 
     def _patched_windll(name, *a, **k):
@@ -4519,7 +4522,7 @@ def test_windows_recovery_substitution_at_mutation_refused(entry, tmp_path, monk
 
 
 def test_windows_recovery_create_failure_no_double_close(entry, tmp_path, monkeypatch):
-    """r32 (judge A): when exclusive recreation RAISES after the
+    """when exclusive recreation RAISES after the
     probe fd was consumed+closed, the caller's finally must NOT
     close the (possibly reused) descriptor number again. Forced
     reuse: after the probe closes, a NEW descriptor is opened onto
@@ -4527,7 +4530,6 @@ def test_windows_recovery_create_failure_no_double_close(entry, tmp_path, monkey
     still be OPEN afterwards (fstat succeeds)."""
     if os.name != "nt":
         pytest.skip("Windows recovery semantics")
-    import subprocess as _sp
     record = {"pid": 777015, "token": "a" * 32, "host": "127.0.0.9",
               "port": 8090, "state": "running"}
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
@@ -4594,7 +4596,7 @@ def test_windows_recovery_create_failure_no_double_close(entry, tmp_path, monkey
 
 
 def test_stop_directory_pin_unicode_failure_refuses(entry, tmp_path, monkeypatch):
-    """r32 (judge B): UnicodeDecodeError during DIRECTORY ACL
+    """UnicodeDecodeError during DIRECTORY ACL
     verification (the _pin_records_dir path at stop entry) is a
     controlled rc=1 refusal — no traceback, no network/cleanup
     action, credential byte-identical."""
@@ -4623,7 +4625,7 @@ def test_stop_directory_pin_unicode_failure_refuses(entry, tmp_path, monkeypatch
 
 
 def test_read_runtime_error_normalized(entry, tmp_path, monkeypatch):
-    """r32 (judge B): RuntimeError (outside the old tuple) from the
+    """RuntimeError (outside the old tuple) from the
     byte-verification stage normalizes to _RecordVerifyError at the
     read boundary; finalize/clear refuse False; bytes preserved."""
     rec = tmp_path / "instances" / "instance-127.0.0.9-8090.json"
@@ -4652,7 +4654,7 @@ def test_read_runtime_error_normalized(entry, tmp_path, monkeypatch):
 
 
 def test_posix_unpinned_read_refuses_and_leaf_absence(entry, tmp_path, monkeypatch):
-    """r32 (judge B): POSIX _RecordAbsent originates ONLY from the
+    """POSIX _RecordAbsent originates ONLY from the
     descriptor-relative leaf lookup. (a) Unpinned read (dfd=None)
     refuses with _RecordVerifyError even when the leaf is absent.
     (b) Pinned read of an absent leaf in an EXISTING parent raises
@@ -4677,7 +4679,7 @@ def test_posix_unpinned_read_refuses_and_leaf_absence(entry, tmp_path, monkeypat
 
 
 def test_write_record_close_raise_no_double_close(entry, tmp_path, monkeypatch):
-    """r35 (judge B): target ONLY the credential temp descriptor.
+    """target ONLY the credential temp descriptor.
     Capture it at the _harden_record_permissions seam (called with the
     temp fd immediately after exclusive open), delegate every other
     close to the real os.close, inject exactly one release-then-raise
@@ -4738,7 +4740,7 @@ def test_verify_dep_excs_include_subprocess_and_ctypes(entry):
 
 
 def test_timeout_only_evidence_never_deletes_or_reclaims(entry, tmp_path, monkeypatch):
-    """r36 (judge A): timeout-only observations are inconclusive for
+    """timeout-only observations are inconclusive for
     DESTRUCTIVE decisions. A running record whose endpoint times out
     keeps its credential byte-for-byte, _record_is_live stays True,
     and reservation refuses."""
@@ -4793,7 +4795,7 @@ def test_timeout_only_evidence_never_deletes_or_reclaims(entry, tmp_path, monkey
 
 
 def test_handle_bound_verifier_requires_owner_full(entry, monkeypatch):
-    """r36 (judge B): exercise the REAL _verify_handle_security_windows
+    """exercise the REAL _verify_handle_security_windows
     credential path with synthetic descriptors, injecting only the
     descriptor-acquisition (GetSecurityInfo) and SID/SDDL seams.
     Read-only, inherit-only, missing-grant, foreign-owner and deny
@@ -4801,8 +4803,6 @@ def test_handle_bound_verifier_requires_owner_full(entry, monkeypatch):
     The lock-leaf policy stays separate (owner + no-deny only)."""
     if os.name != "nt":
         pytest.skip("Windows handle-bound verifier")
-    import ctypes as _real_ct
-    from pathlib import Path as _P
     vg = entry["_verify_handle_security_windows"].__globals__
     sid = "S-1-5-21-1-2-3-1001"
     p = _P("x")
@@ -4849,7 +4849,7 @@ def test_handle_bound_verifier_requires_owner_full(entry, monkeypatch):
     assert run(readonly, lock_leaf=True) is True
 
 def test_recover_lockfile_cleanup_failure_closes_result(entry, tmp_path, monkeypatch):
-    """r36/r39 (judge A): ONE armed invocation. Serializer (.dir.lock)
+    """ONE armed invocation. Serializer (.dir.lock)
     and result (endpoint lock leaf) descriptors are distinguished by
     actual path inside spy_verify during that invocation. Cleanup
     order is serializer-close first, then result-close: to force the
@@ -4952,13 +4952,12 @@ def test_recover_lockfile_cleanup_failure_closes_result(entry, tmp_path, monkeyp
 
 
 def test_post_ack_timeout_observations_preserve_credential(entry, tmp_path, monkeypatch):
-    """r42 (judge A): timeout evidence NEVER confirms for DESTRUCTIVE
+    """timeout evidence NEVER confirms for DESTRUCTIVE
     decisions, while POST-ACK confirmation (identity proven + valid
     shutdown ack) admits calibrated timeouts on the extended
     window. The normal --stop path with ack + timeout-only
     observations is exercised in the dedicated scoped test; here
     the refusal-only default must False on timeout observations."""
-    import hmac as _hmac
     tok = "a" * 32
     rec_dict = {"pid": 515901, "token": tok, "host": "127.0.0.9",
                 "port": 8090, "state": "running"}
@@ -4979,47 +4978,40 @@ def test_post_ack_timeout_observations_preserve_credential(entry, tmp_path, monk
                                          + _hmac.new(tok.encode(), b"shutdown-ack:" + b"e" * 32,
                                                      "sha256").hexdigest() + '"}').encode(), False))
     # Post-ack observations: calibrated timeouts in BURSTS broken by
-    # accepts (never sustained for the extended window), so the real
-    # predicate cannot confirm -> _request_shutdown refuses ->
-    # --stop keeps the record. _tcp_state is scripted through the
-    # shared _scripted_clock helper shape (lambda alternates states);
-    # the predicate's deadline bounds total polls.
-    _poll = {"n": 0}
-
-    def _churn(_host, _port, timeout=0.4):
-        _poll["n"] += 1
-        return "present" if _poll["n"] % 7 == 0 else "absent_evidence"
-
-    monkeypatch.setitem(entry["_endpoint_absent_sustained"].__globals__,
-                        "_tcp_state", _churn)
+    # accepts (never sustained for the extended window), driven by the
+    # shared _scripted_clock helper (fake clock, no real sleeps).
+    pred = entry["_endpoint_absent_sustained"]
+    churn = (["present"] + ["absent_evidence"] * 5) * 16
+    clock = _scripted_clock(monkeypatch, pred, churn)
     # DESTRUCTIVE default: timeouts never confirm (kwarg absent).
-    assert entry["_endpoint_absent_sustained"]("127.0.0.9", 8090) is False
+    assert pred("127.0.0.9", 8090) is False
+    assert clock["polls"] > 5
     # _request_shutdown must refuse (False) here -> --stop keeps the record.
+    _scripted_clock(monkeypatch, pred, churn)
     assert entry["_request_shutdown"]("127.0.0.9", 8090, tok) is False
     assert pid_file.read_bytes() == before
     # Normal --stop path with ack + churned timeout-only observations:
     # rc=1, record kept byte-for-byte.
     monkeypatch.setitem(entry["_stop_detached"].__globals__,
                         "_get_health_on", health_stub)
+    _scripted_clock(monkeypatch, pred, churn)
     assert entry["_stop_detached"]("127.0.0.9", 8090) == 1
     assert pid_file.read_bytes() == before
     # Positive controls: sustained REFUSAL confirms (any caller), and
     # SUSTAINED calibrated timeouts confirm POST-ACK only (extended
     # window) — never under the destructive default.
-    monkeypatch.setitem(entry["_endpoint_absent_sustained"].__globals__,
-                        "_tcp_state", lambda *a, **k: "absent")
-    assert entry["_endpoint_absent_sustained"]("127.0.0.9", 8090) is True
-    monkeypatch.setitem(entry["_endpoint_absent_sustained"].__globals__,
-                        "_tcp_state", lambda *a, **k: "absent_evidence")
-    assert entry["_endpoint_absent_sustained"]("127.0.0.9", 8090) is False
-    assert entry["_endpoint_absent_sustained"](
-        "127.0.0.9", 8090, timeout_evidence_ok=True,
-        timeout_minimum_s=entry["_TIMEOUT_ABSENCE_MINIMUM_S"]) is True
+    _scripted_clock(monkeypatch, pred, ["absent"] * 20)
+    assert pred("127.0.0.9", 8090) is True
+    _scripted_clock(monkeypatch, pred, ["absent_evidence"] * 100)
+    assert pred("127.0.0.9", 8090) is False
+    _scripted_clock(monkeypatch, pred, ["absent_evidence"] * 100)
+    assert pred("127.0.0.9", 8090, timeout_evidence_ok=True,
+                timeout_minimum_s=entry["_TIMEOUT_ABSENCE_MINIMUM_S"]) is True
     assert pid_file.read_bytes() == before
 
 
 def test_records_dir_creation_race_never_rehardens(entry, tmp_path, monkeypatch):
-    """r41 (judge A): a losing creator must VERIFY, never re-harden, a
+    """a losing creator must VERIFY, never re-harden, a
     directory a winner may already have populated. Fault-inject the
     race: the (single) mkdir succeeds for the winner; a second
     _ensure_records_dir over the populated dir must not call
@@ -5049,11 +5041,10 @@ def test_records_dir_creation_race_never_rehardens(entry, tmp_path, monkeypatch)
 
 
 def test_ambiguous_spawn_preserves_pending_credential(entry, tmp_path, monkeypatch):
-    """r43 (judge A): an exception FROM subprocess.Popen is ambiguous —
+    """an exception FROM subprocess.Popen is ambiguous —
     the child may exist. The pending credential must survive (never
     cleared on ambiguity) and retirement must be attempted; a
     pre-Popen log failure is confirmed non-spawn and DOES clear."""
-    import json as _json
     rec_path = tmp_path / "instances" / "instance-127.0.0.1-8090.json"
     rec_path.parent.mkdir(parents=True, exist_ok=True)
     token_holder = {}
@@ -5108,7 +5099,7 @@ def test_ambiguous_spawn_preserves_pending_credential(entry, tmp_path, monkeypat
     assert retire_calls, "ambiguous spawn never attempted authenticated retirement"
     assert cleared == [], "ambiguous spawn attempted to clear the credential"
     assert rec_path.exists(), "ambiguous spawn destroyed the pending credential"
-    # Byte-for-byte preservation (r44): capture the reservation bytes
+    # Byte-for-byte preservation capture the reservation bytes
     # the seam published and compare exactly — parsed equality would
     # hide trailing-byte mutations.
     assert rec_path.read_bytes() == token_holder["bytes"]
@@ -5151,14 +5142,12 @@ def test_ambiguous_spawn_preserves_pending_credential(entry, tmp_path, monkeypat
         and _expected["state"] == "pending"
 
 def test_stop_finalization_mid_stop_clears_and_replacement_preserved(entry, tmp_path, monkeypatch):
-    """r44 (judge A/B): drive the REAL _stop_detached lifecycle. The
+    """drive the REAL _stop_detached lifecycle. The
     record is PENDING at snapshot time; between snapshot and cleanup
     a hook finalizes it to RUNNING (same token) — cleanup must clear
     the CURRENT record (rc=0, file gone). A same-token record naming
     a DIFFERENT endpoint, and a different-token replacement, must be
     preserved byte-for-byte (rc=1)."""
-    import hmac as _hmac
-    import json as _json
     tok = "b" * 32
     base = {"pid": None, "token": tok, "host": "127.0.0.9", "port": 8090,
             "state": "pending"}
@@ -5240,7 +5229,7 @@ def test_stop_finalization_mid_stop_clears_and_replacement_preserved(entry, tmp_
     assert rc == 1, rc
     assert pid_file.read_bytes() == before, "different-endpoint record was modified"
 
-    # --- Mid-stop mutations during the REVALIDATION read (r46) ---
+    # --- Mid-stop mutations during the REVALIDATION read ---
     # Each case: valid snapshot first, mutation applied at revalidation
     # read #2; authenticated shutdown + confirmation must be REACHED
     # (counters), conditional deletion must NOT be attempted, and the
@@ -5299,13 +5288,12 @@ def test_stop_finalization_mid_stop_clears_and_replacement_preserved(entry, tmp_
             _json.loads(pid_file.read_text()) == _mut, _name
 
 def test_posix_losing_creator_never_fchmods(entry, tmp_path, monkeypatch):
-    """r43 (judge B): POSIX creation provenance — a losing invocation
+    """POSIX creation provenance — a losing invocation
     must REFUSE (never fchmod) an existing non-0700 records directory
     it did not create; a self-created directory IS restricted."""
     if os.name == "nt":
         import pytest as _pt
         _pt.skip("POSIX provenance path")
-    import stat as _stat
     target = tmp_path / "existing" / "instances"
     # Pre-create permissive (0755): a directory this invocation did
     # NOT create (plain mkdir, no walk) — provenance must refuse it.
@@ -5334,7 +5322,7 @@ def test_posix_losing_creator_never_fchmods(entry, tmp_path, monkeypatch):
 
 
 def test_spawn_kwargs_preparation_failure_is_confirmed_nonspawn(entry, tmp_path, monkeypatch):
-    """r44 (judge B): _detached_kwargs raising is a CONFIRMED
+    """_detached_kwargs raising is a CONFIRMED
     non-spawn — zero Popen calls, zero retirement attempts, and the
     fresh reservation is conditionally removed."""
     rec_path = tmp_path / "instances" / "instance-127.0.0.1-8090.json"
@@ -5380,11 +5368,10 @@ def test_spawn_kwargs_preparation_failure_is_confirmed_nonspawn(entry, tmp_path,
 
 
 def test_unsigned_or_forged_ack_never_confirms(entry, tmp_path, monkeypatch):
-    """r44 (judge A): a valid health proof followed by an unsigned,
+    """a valid health proof followed by an unsigned,
     wrongly-signed, or replayed shutdown ack must NOT enable
     timeout-evidence confirmation — _request_shutdown returns False
     and the credential survives every variant."""
-    import hmac as _hmac
     tok = "a" * 32
     nonce = "e" * 32
 
@@ -5426,11 +5413,10 @@ def test_unsigned_or_forged_ack_never_confirms(entry, tmp_path, monkeypatch):
 
 
 def test_authenticated_cleanup_failure_injected_after_ack(entry, tmp_path, monkeypatch):
-    """r44 (judge A): cleanup failure is injected ONLY at the clear
+    """cleanup failure is injected ONLY at the clear
     step — after a verified signed ack and confirmed disappearance —
     with counters proving authentication, ack, and revalidation all
     ran; the record survives and stop returns 1 (controlled)."""
-    import hmac as _hmac
     tok = "a" * 32
     rec_dict = {"pid": 515000, "token": tok, "host": "127.0.0.9",
                 "port": 8090, "state": "running"}
@@ -5465,8 +5451,8 @@ def test_authenticated_cleanup_failure_injected_after_ack(entry, tmp_path, monke
                         "_get_health_on", counting_health)
     monkeypatch.setitem(entry["_request_shutdown"].__globals__,
                         "_exchange_on", counting_exchange)
-    monkeypatch.setitem(entry["_endpoint_absent_sustained"].__globals__,
-                        "_tcp_state", lambda *a, **k: "absent")
+    _scripted_clock(monkeypatch, entry["_endpoint_absent_sustained"],
+                    ["absent"] * 200)
 
     def boom(*a, **k):
         seen["clear"] += 1
@@ -5481,14 +5467,13 @@ def test_authenticated_cleanup_failure_injected_after_ack(entry, tmp_path, monke
 
 
 def test_posix_provenance_interleave_never_fchmods_existing(entry, tmp_path, monkeypatch):
-    """r44 (judge A): two-thread interleave — a walk over an EXISTING
+    """two-thread interleave — a walk over an EXISTING
     permissive directory pauses at its first component probe while
     another walk creates a different tree; the first must still
     refuse and must never fchmod the existing directory."""
     if os.name == "nt":
         import pytest as _pt
         _pt.skip("POSIX walk")
-    import threading as _th
     existing = tmp_path / "existing" / "instances"
     existing.mkdir(parents=True, exist_ok=True)
     os.chmod(existing.parent, 0o755)
@@ -5544,7 +5529,7 @@ def test_posix_provenance_interleave_never_fchmods_existing(entry, tmp_path, mon
     assert all(m == 0o700 for m in fchmod_calls), fchmod_calls
 
 def test_posix_mkdir_open_substitution_refused(entry, tmp_path, monkeypatch):
-    """r46 (judge A): GENUINE substitution between creation-identity
+    """GENUINE substitution between creation-identity
     capture and the following open — a DISTINCT directory (different
     (st_dev, st_ino), owner=current, mode satisfying the just-created
     mask) replaces the entry we mkdir'd. The walk must refuse WITHOUT
@@ -5593,7 +5578,7 @@ def test_posix_mkdir_open_substitution_refused(entry, tmp_path, monkeypatch):
     assert (target / "marker.txt").read_text() == "winner"
 
 def test_posix_restrictive_umask_creation_succeeds(entry, tmp_path, monkeypatch):
-    """r46 (judge B): under a umask stripping owner bits, creation
+    """under a umask stripping owner bits, creation
     still succeeds owner-only (chmod-by-name after identity proof —
     never fchmod on an O_PATH fd, which Linux rejects with EBADF)."""
     if os.name == "nt":
@@ -5611,7 +5596,7 @@ def test_posix_restrictive_umask_creation_succeeds(entry, tmp_path, monkeypatch)
 
 # ---------------------------------------------------------------- r100
 def test_stop_without_record_refuses_when_endpoint_not_affirmatively_absent(entry, monkeypatch, tmp_path):
-    """r100 (judge B): a missing launch record does NOT authorize reporting
+    """a missing launch record does NOT authorize reporting
     success. --stop returns 0 only when the endpoint is affirmatively absent
     (connection refused); present or inconclusive evidence is refused (1)
     because nothing there can be authenticated from the launcher."""
@@ -5628,7 +5613,7 @@ def test_stop_without_record_refuses_when_endpoint_not_affirmatively_absent(entr
 
 
 def test_clear_pending_record_explicit_confirm_and_absent_endpoint(entry, monkeypatch, tmp_path):
-    """r100 (judge B): orphaned PENDING launch records have an explicit,
+    """orphaned PENDING launch records have an explicit,
     confirmed recovery path: --clear-pending-record modifies nothing without
     --confirm, refuses a non-pending record or a non-absent endpoint, and
     conditionally clears a pending record only when the endpoint is
@@ -5660,10 +5645,9 @@ def test_clear_pending_record_explicit_confirm_and_absent_endpoint(entry, monkey
 
 
 def test_launcher_has_no_cli_token_channel(entry):
-    """r100 (judge B): the launch token is delivered ONLY through the
+    """the launch token is delivered ONLY through the
     environment (AIRMESH_INSTANCE_TOKEN) — there is no --instance-token
     command-line option that would expose it in argv."""
-    import inspect as _inspect
     src = _inspect.getsource(entry["main"])
     assert "instance-token" not in src and "instance_token" not in src
 

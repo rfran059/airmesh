@@ -2,7 +2,21 @@
   "name": "airmesh-ui-regression",
   "private": true,
   "type": "module",
-  "description": "Dev-only browser regression harness (tests/ui_regression.mjs, tests/e2e_overview.mjs). Not part of the application runtime.",
+  "description": "Dev-only Node/Playwright browser regression harness for airmesh: e2e_overview, e2e_seven_elements, ui_regression, ui_boundary, ui_columns, ui_output, ui_spline, ui_spline_multi, ui_be183_sparse, ui_turbulence_timestep, ui_wake and ui_frontend_static. Drives the running app at AIRMESH_BASE (default http://127.0.0.9:8090/); e2e_overview requires AIRMESH_SMOKE_JOB=<completed job id>. Not part of the application runtime.",
+  "scripts": {
+    "e2e_overview": "node e2e_overview.mjs",
+    "e2e_seven_elements": "node e2e_seven_elements.mjs",
+    "ui_be183_sparse": "node ui_be183_sparse.mjs",
+    "ui_boundary": "node ui_boundary.mjs",
+    "ui_columns": "node ui_columns.mjs",
+    "ui_frontend_static": "node ui_frontend_static.mjs",
+    "ui_output": "node ui_output.mjs",
+    "ui_regression": "node ui_regression.mjs",
+    "ui_spline": "node ui_spline.mjs",
+    "ui_spline_multi": "node ui_spline_multi.mjs",
+    "ui_turbulence_timestep": "node ui_turbulence_timestep.mjs",
+    "ui_wake": "node ui_wake.mjs"
+  },
   "devDependencies": {
     "playwright-core": "^1.65.0"
   }

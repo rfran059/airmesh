@@ -18,12 +18,11 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 import uuid
 import webbrowser
 from pathlib import Path
+
+from airmesh import _winsec
 
 DEFAULT_HOST = "127.0.0.9"
 DEFAULT_PORT = 8090          # port 1 is on Chromium's blocked list (ERR_UNSAFE_PORT)
@@ -119,6 +118,39 @@ def _unlock_fd(fd: int) -> None:
     else:
         import fcntl
         fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+# Upper bound for every cross-process lock acquisition. Critical sections are
+# milliseconds; the launcher holds the endpoint lock through readiness (<=15 s).
+LOCK_WAIT_S = 10.0
+_LOCK_POLL_S = 0.05
+
+
+def _lock_fd_bounded(fd: int, path, timeout_s: float | None = None) -> None:
+    """Exclusive lock on the first byte of ``fd`` with a bounded wait.
+
+    Polls a non-blocking lock (msvcrt LK_NBLCK / flock LOCK_NB) until the
+    deadline; on expiry raises TimeoutError naming ``path`` so a caller never
+    hangs forever and the diagnostic says which lock was contested.
+    """
+    limit = LOCK_WAIT_S if timeout_s is None else float(timeout_s)
+    deadline = time.monotonic() + max(0.0, limit)
+    while True:
+        try:
+            os.lseek(fd, 0, 0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except OSError as exc:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"timed out after {limit:g} s waiting for lock {path} "
+                    f"({exc}); another airmesh process holds it") from exc
+            time.sleep(_LOCK_POLL_S)
 
 
 def _acquire_instance_marker(record_path: Path):
@@ -382,12 +414,7 @@ class _CrossProcessLock:
                 _verify_open_file(self._fd, self._lock_path)
             if created:
                 _harden_record_permissions(self._lock_path, fd=self._fd)
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(self._fd, msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self._fd, fcntl.LOCK_EX)
+            _lock_fd_bounded(self._fd, self._lock_path)
         except BaseException:
             if self._fd is not None:
                 try:
@@ -407,12 +434,8 @@ class _CrossProcessLock:
         live. It is the non-reparse/non-directory evidence available
         on the named-SD path, where no handle exists."""
         import ctypes as _ct
-        import ctypes.wintypes as _wt
-        _k32 = _ct.WinDLL("kernel32", use_last_error=True)
-        _k32.GetFileAttributesW.restype = _wt.DWORD
-        _k32.GetFileAttributesW.argtypes = [_wt.LPCWSTR]
         _ct.set_last_error(0)
-        v = _k32.GetFileAttributesW(_ct.c_wchar_p(str(self._lock_path)))
+        v = _winsec.kernel32().GetFileAttributesW(_ct.c_wchar_p(str(self._lock_path)))
         if v == 0xFFFFFFFF:
             return None
         return v
@@ -424,14 +447,15 @@ class _CrossProcessLock:
         only probe surface for a protected empty DACL. Returns the
         SDDL string, or None when the query itself fails."""
         import ctypes as _ct
-        _adv = _ct.WinDLL("advapi32", use_last_error=True)
+        _adv = _winsec.advapi32()
         _sd = _ct.c_void_p()
         _own = _ct.c_void_p()
         _grp = _ct.c_void_p()
         _dacl = _ct.c_void_p()
         _sacl = _ct.c_void_p()
         err = _adv.GetNamedSecurityInfoW(
-            _ct.c_wchar_p(str(self._lock_path)), 1, 0x00000001 | 0x00000004,
+            _ct.c_wchar_p(str(self._lock_path)), _winsec.SE_FILE_OBJECT,
+            _winsec.OWNER_SECURITY_INFORMATION | _winsec.DACL_SECURITY_INFORMATION,
             _ct.byref(_own), _ct.byref(_grp), _ct.byref(_dacl),
             _ct.byref(_sacl), _ct.byref(_sd))
         if err != 0 or not _sd:
@@ -441,7 +465,7 @@ class _CrossProcessLock:
         except Exception:
             return None
         finally:
-            _ct.WinDLL("kernel32", use_last_error=True).LocalFree(_sd)
+            _winsec.local_free(_sd)
 
     def _named_legacy_diagnosis(self):
         """Named-surface DIAGNOSIS (never identity, never replacement
@@ -474,28 +498,14 @@ class _CrossProcessLock:
         file-object identity on the named surface, so identity-based
         replacement is impossible there (refusal, not approximation)."""
         import ctypes as _ct
-        import ctypes.wintypes as _wt
-        _INVALID = _ct.c_void_p(-1).value
-        _k32 = _ct.WinDLL("kernel32", use_last_error=True)
-        _k32.CreateFileW.restype = _wt.HANDLE
-        _k32.CreateFileW.argtypes = [_wt.LPCWSTR, _wt.DWORD, _wt.DWORD,
-                                     _ct.c_void_p, _wt.DWORD, _wt.DWORD,
-                                     _ct.c_void_p]
-
-        class _BY_HANDLE(_ct.Structure):
-            _fields_ = [("dwFileAttributes", _wt.DWORD),
-                        ("ftCreationTime", _wt.FILETIME),
-                        ("ftLastAccessTime", _wt.FILETIME),
-                        ("ftLastWriteTime", _wt.FILETIME),
-                        ("dwVolumeSerialNumber", _wt.DWORD),
-                        ("nFileSizeHigh", _wt.DWORD),
-                        ("nFileSizeLow", _wt.DWORD),
-                        ("nNumberOfLinks", _wt.DWORD),
-                        ("nFileIndexHigh", _wt.DWORD),
-                        ("nFileIndexLow", _wt.DWORD)]
+        _k32 = _winsec.kernel32()
+        _INVALID = _winsec.INVALID_HANDLE_VALUE
 
         h = _k32.CreateFileW(_ct.c_wchar_p(str(self._lock_path)),
-                             0x00020000, 0x3, None, 3, 0x00200000, None)
+                             _winsec.READ_CONTROL,
+                             _winsec.FILE_SHARE_READ_WRITE, None,
+                             _winsec.OPEN_EXISTING,
+                             _winsec.FILE_FLAG_OPEN_REPARSE_POINT, None)
         if h == _INVALID or not h:
             # Handle-less leaf: NO file-object identity exists on this
             # surface (an SDDL digest identifies a descriptor, not an
@@ -503,15 +513,15 @@ class _CrossProcessLock:
             # None: revalidation then refuses, as it must.
             return None
         try:
-            info = _BY_HANDLE()
+            info = _winsec.BY_HANDLE_FILE_INFORMATION()
             if not _k32.GetFileInformationByHandle(h, _ct.byref(info)):
                 return None
-            if info.dwFileAttributes & 0x400:
+            if info.dwFileAttributes & _winsec.FILE_ATTRIBUTE_REPARSE_POINT:
                 return None
             return (info.dwVolumeSerialNumber,
                     (info.nFileIndexHigh << 32) | info.nFileIndexLow)
         finally:
-            _k32.CloseHandle(h)
+            _winsec.close_handle(h)
 
     def _legacy_probe_lock_windows(self):
         """Windows leg of the legacy probe. Two surfaces, one decision,
@@ -528,34 +538,9 @@ class _CrossProcessLock:
         because an SDDL digest is not file-object identity. Returns
         (fd, identity) on handle qualification, else (None, None)."""
         import ctypes as _ct
-        import ctypes.wintypes as _wt
         import msvcrt as _msvcrt
-        _INVALID = _ct.c_void_p(-1).value
-        _READ_CONTROL = 0x00020000
-        _DELETE = 0x00010000
-        _FILE_SHARE_READ_WRITE = 0x3
-        _FILE_SHARE_DELETE = 0x4
-        _OPEN_EXISTING = 3
-        _FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
-        _FILE_ATTRIBUTE_DIRECTORY = 0x10
-        _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
-        _k32 = _ct.WinDLL("kernel32", use_last_error=True)
-        _k32.CreateFileW.restype = _wt.HANDLE
-        _k32.CreateFileW.argtypes = [_wt.LPCWSTR, _wt.DWORD, _wt.DWORD,
-                                     _ct.c_void_p, _wt.DWORD, _wt.DWORD,
-                                     _ct.c_void_p]
-
-        class _BY_HANDLE(_ct.Structure):
-            _fields_ = [("dwFileAttributes", _wt.DWORD),
-                        ("ftCreationTime", _wt.FILETIME),
-                        ("ftLastAccessTime", _wt.FILETIME),
-                        ("ftLastWriteTime", _wt.FILETIME),
-                        ("dwVolumeSerialNumber", _wt.DWORD),
-                        ("nFileSizeHigh", _wt.DWORD),
-                        ("nFileSizeLow", _wt.DWORD),
-                        ("nNumberOfLinks", _wt.DWORD),
-                        ("nFileIndexHigh", _wt.DWORD),
-                        ("nFileIndexLow", _wt.DWORD)]
+        _k32 = _winsec.kernel32()
+        _INVALID = _winsec.INVALID_HANDLE_VALUE
 
         # Resolve the SID BEFORE acquiring the handle: every operation
         # after a successful CreateFileW must be inside the cleanup
@@ -567,10 +552,11 @@ class _CrossProcessLock:
         # that opens READ_CONTROL but denies DELETE cannot bind its
         # mutation and refuses here.
         h = _k32.CreateFileW(_ct.c_wchar_p(str(self._lock_path)),
-                             _READ_CONTROL | _DELETE,
-                             _FILE_SHARE_READ_WRITE | _FILE_SHARE_DELETE,
-                             None, _OPEN_EXISTING,
-                             _FILE_FLAG_OPEN_REPARSE_POINT, None)
+                             _winsec.READ_CONTROL | _winsec.DELETE,
+                             _winsec.FILE_SHARE_READ_WRITE
+                             | _winsec.FILE_SHARE_DELETE,
+                             None, _winsec.OPEN_EXISTING,
+                             _winsec.FILE_FLAG_OPEN_REPARSE_POINT, None)
         if h == _INVALID or not h:
             # No handle surface: this leaf can be DIAGNOSED via the
             # named SD but can never be identity-bound, so automatic
@@ -579,21 +565,23 @@ class _CrossProcessLock:
             return None, None
         acquired = False
         try:
-            info = _BY_HANDLE()
+            info = _winsec.BY_HANDLE_FILE_INFORMATION()
             if not _k32.GetFileInformationByHandle(h, _ct.byref(info)):
                 return None, None
-            if info.dwFileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+            if info.dwFileAttributes & _winsec.FILE_ATTRIBUTE_REPARSE_POINT:
                 return None, None      # reparse leaf: never legacy-breakage
-            if info.dwFileAttributes & _FILE_ATTRIBUTE_DIRECTORY:
+            if info.dwFileAttributes & _winsec.FILE_ATTRIBUTE_DIRECTORY:
                 return None, None
             identity = (info.dwVolumeSerialNumber,
                         (info.nFileIndexHigh << 32) | info.nFileIndexLow)
-            _adv = _ct.windll.advapi32
+            _adv = _winsec.advapi32()
             _sd = _ct.c_void_p()
             _owner_psid = _ct.c_void_p()
             _dacl = _ct.c_void_p()
             err = _adv.GetSecurityInfo(
-                h, 1, 0x00000001 | 0x00000004,
+                h, _winsec.SE_FILE_OBJECT,
+                _winsec.OWNER_SECURITY_INFORMATION
+                | _winsec.DACL_SECURITY_INFORMATION,
                 _ct.byref(_owner_psid), None, _ct.byref(_dacl), None,
                 _ct.byref(_sd))
             if err != 0:
@@ -605,8 +593,7 @@ class _CrossProcessLock:
                             _security_descriptor_to_sddl(_sd))[1], sid):
                     return None, None          # not our lockout signature
             finally:
-                if _sd:
-                    _k32.LocalFree(_sd)
+                _winsec.local_free(_sd)
             fd = _msvcrt.open_osfhandle(h, os.O_RDONLY)
             acquired = True
             return fd, identity
@@ -614,7 +601,7 @@ class _CrossProcessLock:
             return None, None
         finally:
             if not acquired:
-                _k32.CloseHandle(h)
+                _winsec.close_handle(h)
 
     def _legacy_probe_lock(self):
         """Open the lock leaf and take a NONBLOCKING exclusive flock,
@@ -700,7 +687,7 @@ class _CrossProcessLock:
             # (Replacement itself re-probes and HOLDS the lock — see
             # _recover_lockfile — so the check and the mutation are one
             # critical section on the same object.)
-            fd, ident = self._legacy_probe_lock()
+            fd, _ = self._legacy_probe_lock()
             if fd is None:
                 return False
             os.close(fd)
@@ -731,10 +718,7 @@ class _CrossProcessLock:
             try:
                 import ctypes as _ct
                 import ctypes.wintypes as _wt
-                _k32 = _ct.WinDLL("kernel32", use_last_error=True)
-                _k32.SetFileInformationByHandle.restype = _wt.BOOL
-                _k32.SetFileInformationByHandle.argtypes = [
-                    _wt.HANDLE, _ct.c_int, _ct.c_void_p, _wt.DWORD]
+                _k32 = _winsec.kernel32()
 
                 class _DISP(_ct.Structure):
                     _fields_ = [("DeleteFile", _wt.BOOL)]
@@ -743,7 +727,8 @@ class _CrossProcessLock:
                 import msvcrt as _msvcrt2
                 _h = _ct.c_void_p(_msvcrt2.get_osfhandle(_close_target))
                 if not _k32.SetFileInformationByHandle(
-                        _h, 4, _ct.byref(_disp), _ct.sizeof(_disp)):
+                        _h, _winsec.FILE_DISPOSITION_INFO_CLASS,
+                        _ct.byref(_disp), _ct.sizeof(_disp)):
                     raise OSError(_ct.get_last_error(),
                                   "object-bound lockfile disposition failed")
                 # Close BEFORE recreate (disposition takes effect at
@@ -829,12 +814,7 @@ class _CrossProcessLock:
                 raise
         _result = None  # ownership slot: untransferred result descriptor (r36)
         try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(fd_dir, msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(fd_dir, fcntl.LOCK_EX)
+            _lock_fd_bounded(fd_dir, self._lock_path.parent / ".dir.lock")
             # Re-check under the dir lock: a concurrent recoverer may
             # already have replaced the file — retry RDWR first and use
             # the recovered descriptor if it now opens.
@@ -1010,52 +990,28 @@ def _open_lock_leaf_windows(path: Path) -> int:
     every refusal closes the handle. A pathname-ACL check can be raced
     by leaf substitution; the handle cannot."""
     import ctypes as _ct
-    import ctypes.wintypes as _wt
     import msvcrt as _msvcrt
-    _INVALID = _ct.c_void_p(-1).value
-    _GENERIC_READ_WRITE = 0xC0000000
-    _FILE_SHARE_READ_WRITE = 0x3
-    _OPEN_EXISTING = 3
-    _FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
-    _FILE_ATTRIBUTE_DIRECTORY = 0x10
-    _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
-    _k32 = _ct.WinDLL("kernel32", use_last_error=True)
-    _k32.CreateFileW.restype = _wt.HANDLE
-    _k32.CreateFileW.argtypes = [_wt.LPCWSTR, _wt.DWORD, _wt.DWORD,
-                                 _ct.c_void_p, _wt.DWORD, _wt.DWORD,
-                                 _ct.c_void_p]
-    h = _k32.CreateFileW(_ct.c_wchar_p(str(path)), _GENERIC_READ_WRITE,
-                         _FILE_SHARE_READ_WRITE, None, _OPEN_EXISTING,
-                         _FILE_FLAG_OPEN_REPARSE_POINT, None)
+    _INVALID = _winsec.INVALID_HANDLE_VALUE
+    _k32 = _winsec.kernel32()
+    h = _k32.CreateFileW(_ct.c_wchar_p(str(path)), _winsec.GENERIC_READ_WRITE,
+                         _winsec.FILE_SHARE_READ_WRITE, None,
+                         _winsec.OPEN_EXISTING,
+                         _winsec.FILE_FLAG_OPEN_REPARSE_POINT, None)
     if h == _INVALID or not h:
         err = _ct.get_last_error()
-        if err == 2:
+        if err == _winsec.ERROR_FILE_NOT_FOUND:
             raise FileNotFoundError(f"lock leaf {path} does not exist")
-        if err == 5:
+        if err == _winsec.ERROR_ACCESS_DENIED:
             raise PermissionError(f"lock leaf {path} is not accessible")
         raise OSError(err, f"CreateFile failed for lock leaf {path}")
     try:
-        _k32.GetFileAttributesW.restype = _wt.DWORD
-
-        class _BY_HANDLE(_ct.Structure):
-            _fields_ = [("dwFileAttributes", _wt.DWORD),
-                        ("ftCreationTime", _wt.FILETIME),
-                        ("ftLastAccessTime", _wt.FILETIME),
-                        ("ftLastWriteTime", _wt.FILETIME),
-                        ("dwVolumeSerialNumber", _wt.DWORD),
-                        ("nFileSizeHigh", _wt.DWORD),
-                        ("nFileSizeLow", _wt.DWORD),
-                        ("nNumberOfLinks", _wt.DWORD),
-                        ("nFileIndexHigh", _wt.DWORD),
-                        ("nFileIndexLow", _wt.DWORD)]
-
-        info = _BY_HANDLE()
+        info = _winsec.BY_HANDLE_FILE_INFORMATION()
         if not _k32.GetFileInformationByHandle(h, _ct.byref(info)):
             err = _ct.get_last_error()
             raise OSError(err, f"GetFileInformationByHandle failed for {path}")
-        if info.dwFileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+        if info.dwFileAttributes & _winsec.FILE_ATTRIBUTE_REPARSE_POINT:
             raise OSError(f"lock leaf {path} is a reparse point; refusing")
-        if info.dwFileAttributes & _FILE_ATTRIBUTE_DIRECTORY:
+        if info.dwFileAttributes & _winsec.FILE_ATTRIBUTE_DIRECTORY:
             raise OSError(f"lock leaf {path} is a directory; refusing")
         # Owner/no-deny verification on THIS handle (lock leaves may
         # carry inherited ACEs inside a parent-verified directory, so
@@ -1074,29 +1030,22 @@ def _create_lock_leaf_windows(path: Path) -> int:
     _restrict_windows_acl and bridged to an fd). FileExistsError when
     the leaf already exists (caller falls back to the verified open)."""
     import ctypes as _ct
-    import ctypes.wintypes as _wt
     import msvcrt as _msvcrt
-    _INVALID = _ct.c_void_p(-1).value
-    _GENERIC_READ_WRITE = 0xC0000000
-    _FILE_SHARE_READ_WRITE = 0x3
-    _CREATE_NEW = 1
-    _k32 = _ct.WinDLL("kernel32", use_last_error=True)
-    _k32.CreateFileW.restype = _wt.HANDLE
-    _k32.CreateFileW.argtypes = [_wt.LPCWSTR, _wt.DWORD, _wt.DWORD,
-                                 _ct.c_void_p, _wt.DWORD, _wt.DWORD,
-                                 _ct.c_void_p]
-    h = _k32.CreateFileW(_ct.c_wchar_p(str(path)), _GENERIC_READ_WRITE,
-                         _FILE_SHARE_READ_WRITE, None, _CREATE_NEW, 0, None)
+    _INVALID = _winsec.INVALID_HANDLE_VALUE
+    _k32 = _winsec.kernel32()
+    h = _k32.CreateFileW(_ct.c_wchar_p(str(path)), _winsec.GENERIC_READ_WRITE,
+                         _winsec.FILE_SHARE_READ_WRITE, None,
+                         _winsec.CREATE_NEW, 0, None)
     if h == _INVALID or not h:
         err = _ct.get_last_error()
-        if err == 80:      # ERROR_FILE_EXISTS
+        if err == _winsec.ERROR_FILE_EXISTS:
             raise FileExistsError(f"lock leaf {path} already exists")
         raise OSError(err, f"CreateFile(CREATE_NEW) failed for {path}")
     try:
         _restrict_windows_acl(path)
         return _msvcrt.open_osfhandle(h, os.O_RDWR)
     except BaseException:
-        _k32.CloseHandle(h)
+        _winsec.close_handle(h)
         raise
 
 
@@ -1192,8 +1141,19 @@ def _tool(name: str) -> str:
     return found or str(candidate)
 
 
+_CURRENT_USER_CACHE: tuple[str, str] | None = None
+
+
 def _current_user() -> tuple[str, str]:
-    """(username, SID) of the process owner from whoami (never env-derived)."""
+    """(username, SID) of the process owner from whoami (never env-derived).
+
+    Cached for the process lifetime: the SID of the owning user cannot change
+    under a running process, and every ACL verification would otherwise spawn
+    whoami again.
+    """
+    global _CURRENT_USER_CACHE
+    if _CURRENT_USER_CACHE is not None:
+        return _CURRENT_USER_CACHE
     out = subprocess.run([_tool("whoami"), "/user", "/fo", "csv", "/nh"],
                          capture_output=True, text=True,
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -1204,7 +1164,8 @@ def _current_user() -> tuple[str, str]:
     sid = parts[-1].strip().strip('"')
     if not sid.startswith("S-1-") or not user:
         raise OSError(f"unexpected whoami output: {out.stdout[:120]!r}")
-    return user, sid
+    _CURRENT_USER_CACHE = (user, sid)
+    return _CURRENT_USER_CACHE
 
 
 def _sddl_of(path: Path) -> str:
@@ -1291,9 +1252,7 @@ def _parse_sddl(sddl: str):
     alias = {"SY": _SYSTEM_SID, "BA": _ADMINS_SID, "OW": _OWNER_RIGHTS_SID,
              "WD": "S-1-1-0", "WR": "S-1-1-0", "AU": "S-1-5-11",
              "BU": "S-1-5-32-545"}
-    if "D:" not in sddl:
-        raise OSError(f"SDDL has no DACL: {sddl[:120]!r}")
-    dacl = sddl[sddl.index("D:") + 2:]
+    dacl = rest[2:]
     # DACL control flags precede the first ACE parenthesis and are not ACE
     # content. Supported tokens only, each at most the documented forms:
     # P (protected), AI (auto-inherited), AR (auto-recovered)... The parser
@@ -1423,7 +1382,7 @@ def _restrict_windows_acl(path: Path) -> None:
     ACL afterwards (icacls prints qualified names, not SIDs, so accept an
     ACE for our SID in either form). Raises on any uncertainty (fail closed).
     """
-    user, sid = _current_user()
+    _, sid = _current_user()
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     result = subprocess.run(
         [_tool("icacls"), str(path), "/inheritance:r", "/grant:r", f"*{sid}:F"],
@@ -1637,6 +1596,16 @@ def _pin_records_dir(dirpath: Path):
     return _cm()
 
 
+_VERIFIED_RECORDS_DIRS: set[str] = set()
+
+
+def _records_dir_cache_key(target: Path) -> str:
+    try:
+        return os.path.normcase(str(target.resolve()))
+    except (OSError, ValueError, RuntimeError):
+        return os.path.normcase(str(target))
+
+
 def _ensure_records_dir(dirpath: Path | None = None) -> Path:
     """Create the records directory owner-only BEFORE any credential file
     exists in it, so inheritance never exposes a token-bearing file.
@@ -1645,10 +1614,12 @@ def _ensure_records_dir(dirpath: Path | None = None) -> Path:
     module RECORDS_DIR): record helpers always pass their own path's
     parent, so tests using tmp paths never touch production state.
 
-    An existing directory is VERIFIED on every call (owner grant present,
-    no unexpected principals) — a pre-existing permissive dir fails closed
-    instead of being silently trusted. Restricting a populated dir is
-    avoided (it would strip child ACEs, verified); verification only reads.
+    An existing directory is VERIFIED (owner grant present, no unexpected
+    principals) — a pre-existing permissive dir fails closed instead of
+    being silently trusted. Restricting a populated dir is avoided (it would
+    strip child ACEs, verified); verification only reads. A verified path is
+    memoized for the process lifetime (the Windows check shells out to
+    PowerShell, and every lock acquisition re-enters here).
     """
     target = dirpath if dirpath is not None else RECORDS_DIR
     # Exclusive creation ownership (r41/r43): on Windows the pathname
@@ -1666,8 +1637,12 @@ def _ensure_records_dir(dirpath: Path | None = None) -> Path:
             created = False
         if created:
             _restrict_windows_acl(target)
+            _VERIFIED_RECORDS_DIRS.add(_records_dir_cache_key(target))
         else:
-            _verify_windows_acl(target, require_owner=True)
+            key = _records_dir_cache_key(target)
+            if key not in _VERIFIED_RECORDS_DIRS:
+                _verify_windows_acl(target, require_owner=True)
+                _VERIFIED_RECORDS_DIRS.add(key)
     else:
         # POSIX: descriptor-bound verification — open the dir WITHOUT
         # following symlinks, fstat/fchmod through the descriptor, and
@@ -1801,6 +1776,104 @@ def _reserve_record(path: Path, record: dict, is_live) -> bool:
     with _record_lock(path), _CrossProcessLock(path) as _lock:
         return _reserve_record_locked(path, record, is_live=is_live,
                                       dfd=_lock._dfd)
+
+
+# Handoff grace window: after an in-place restart releases the lifetime
+# marker, the replacement needs a moment to acquire it. Until it does, the
+# launch record (whose mtime was touched at hand-off) keeps counting as live
+# so a concurrent launcher cannot take the record away mid-restart.
+HANDOFF_GRACE_S = 20.0
+
+
+def _record_recent(path: Path, grace_s: float | None = None) -> bool:
+    """True when the record file was written within the handoff grace window.
+
+    Uses only stat (read-only, never creates anything). Missing or
+    unstattable files are not recent.
+    """
+    limit = HANDOFF_GRACE_S if grace_s is None else float(grace_s)
+    try:
+        st = path.stat()
+    except OSError:
+        return False
+    age = time.time() - st.st_mtime
+    return -5.0 <= age <= limit
+
+
+def _record_token_matches(path: Path, token: str) -> dict | None:
+    """Side-effect-free record peek used only to decide whether hand-off
+    helpers may touch a record; every mutation is still gated by the
+    verified under-lock read."""
+    if not token:
+        return None
+    try:
+        data = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
+        return None
+    if isinstance(data, dict) and data.get("token") == token:
+        return data
+    return None
+
+
+def _note_handoff(host: str, port: int, token: str) -> None:
+    """Mark the hand-off instant on OUR launch record (mtime only).
+
+    The record content is untouched; refreshing mtime starts the grace window
+    in _record_is_live that keeps the record owned while the replacement
+    process starts and re-acquires the lifetime marker.
+    """
+    if not token:
+        return
+    try:
+        path = _record_path(host, port)
+    except (ValueError, OSError):
+        return
+    if _record_token_matches(path, token) is None:
+        return
+    try:
+        os.utime(path, None)
+    except OSError:
+        pass
+
+
+def _update_record_pid(host: str, port: int, token: str, pid: int) -> bool:
+    """Rewrite our launch record with the replacement host's pid.
+
+    Windows detached restart spawns a new interpreter under the same token;
+    the record's pid must name the process that is actually serving. Identity
+    fields are preserved byte-for-byte (state, token, fingerprint, nonce) and
+    the write happens only under both locks after a verified re-read.
+    """
+    if not token or not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        path = _record_path(host, port)
+    except (ValueError, OSError):
+        return False
+    if _record_token_matches(path, token) is None:
+        return False
+    try:
+        with _record_lock(path), _CrossProcessLock(path) as _lock:
+            try:
+                current = _read_record_verified(path, dfd=_lock._dfd)
+            except _VERIFY_DEP_EXCS:
+                return False
+            if (not isinstance(current, dict)
+                    or current.get("token") != token
+                    or current.get("state") != "running"):
+                return False
+            if current.get("pid") == pid:
+                return True
+            updated = dict(current)
+            updated["pid"] = pid
+            try:
+                _validate_record(updated)
+            except (TypeError, ValueError):
+                return False
+            _write_record_locked(path, updated, dfd=_lock._dfd)
+            return True
+    except (_VERIFY_DEP_EXCS + (TimeoutError, RecursionError)):
+        return False
 
 
 def _finalize_record(path: Path, pending: dict, running: dict) -> bool:
@@ -2041,66 +2114,45 @@ def _read_record_bytes_windows(path: Path) -> bytes:
     import ctypes as _ct
     import ctypes.wintypes as _wt
 
-    _INVALID = _ct.c_void_p(-1).value
-    _GENERIC_READ = 0x80000000
-    _FILE_SHARE_READ = 0x1
-    _OPEN_EXISTING = 3
-    _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
-    _FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
-    _k32 = _ct.WinDLL("kernel32", use_last_error=True)   # get_last_error works
-    _k32.CreateFileW.restype = _wt.HANDLE
-    _k32.CreateFileW.argtypes = [_wt.LPCWSTR, _wt.DWORD, _wt.DWORD,
-                                 _ct.c_void_p, _wt.DWORD, _wt.DWORD,
-                                 _ct.c_void_p]
+    _INVALID = _winsec.INVALID_HANDLE_VALUE
+    _k32 = _winsec.kernel32()
     # Existence via attributes (does not follow into content): absent
     # entry is the ONLY FileNotFoundError stop accepts.
-    _k32.GetFileAttributesW.restype = _wt.DWORD
     _attrs = _k32.GetFileAttributesW(_ct.c_wchar_p(str(path)))
     if _attrs == 0xFFFFFFFF:      # INVALID_FILE_ATTRIBUTES (unsigned DWORD)
         _err = _ct.get_last_error()
-        if _err == 2:        # ERROR_FILE_NOT_FOUND: the LEAF is absent
+        if _err == _winsec.ERROR_FILE_NOT_FOUND:   # the LEAF is absent
             raise _RecordAbsent(_err, f"launch record {path} does not exist")
-        if _err == 3:
+        if _err == _winsec.ERROR_PATH_NOT_FOUND:
             # ERROR_PATH_NOT_FOUND: an intermediate component is
             # missing/unresolvable — leaf absence is NOT established.
             # (The Windows pin holds no directory handle, so this
             # cannot be promoted to confirmed absence.)
             raise _RecordVerifyError(
                 f"launch record parent path unresolved for {path} "
-                f"(win32 error 3)")
+                f"(win32 error {_err})")
         # Access denial, sharing violations, etc. are NOT absence: this
         # is a controlled verification failure, never license to treat
         # the record as missing (stop would report false success and
         # reservation would replace an unverifiable credential).
         raise OSError(_err, f"GetFileAttributes failed for launch record {path}")
-    h = _k32.CreateFileW(_ct.c_wchar_p(str(path)), _GENERIC_READ,
-                         _FILE_SHARE_READ, None, _OPEN_EXISTING,
-                         _FILE_FLAG_OPEN_REPARSE_POINT, None)
+    h = _k32.CreateFileW(_ct.c_wchar_p(str(path)), _winsec.GENERIC_READ,
+                         _winsec.FILE_SHARE_READ, None,
+                         _winsec.OPEN_EXISTING,
+                         _winsec.FILE_FLAG_OPEN_REPARSE_POINT, None)
     if h == _INVALID or not h:
         err = _ct.get_last_error()
-        if err == 2:      # ERROR_FILE_NOT_FOUND: vanished between checks
+        if err == _winsec.ERROR_FILE_NOT_FOUND:   # vanished between checks
             raise _RecordAbsent(err, f"launch record {path} vanished")
         raise OSError(err, f"CreateFile failed for launch record {path}")
     try:
-        class _BY_HANDLE(_ct.Structure):
-            _fields_ = [("dwFileAttributes", _wt.DWORD),
-                        ("ftCreationTime", _wt.FILETIME),
-                        ("ftLastAccessTime", _wt.FILETIME),
-                        ("ftLastWriteTime", _wt.FILETIME),
-                        ("dwVolumeSerialNumber", _wt.DWORD),
-                        ("nFileSizeHigh", _wt.DWORD),
-                        ("nFileSizeLow", _wt.DWORD),
-                        ("nNumberOfLinks", _wt.DWORD),
-                        ("nFileIndexHigh", _wt.DWORD),
-                        ("nFileIndexLow", _wt.DWORD)]
-
-        info = _BY_HANDLE()
+        info = _winsec.BY_HANDLE_FILE_INFORMATION()
         if not _k32.GetFileInformationByHandle(h, _ct.byref(info)):
             raise OSError(_ct.get_last_error(),
                           f"GetFileInformationByHandle failed for {path}")
-        if info.dwFileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+        if info.dwFileAttributes & _winsec.FILE_ATTRIBUTE_REPARSE_POINT:
             raise OSError(f"launch record {path} is a reparse point; refusing")
-        if info.dwFileAttributes & 0x10:      # FILE_ATTRIBUTE_DIRECTORY
+        if info.dwFileAttributes & _winsec.FILE_ATTRIBUTE_DIRECTORY:
             raise OSError(f"launch record {path} is not a regular file")
         if ((info.nFileSizeHigh << 32) | info.nFileSizeLow) > _MAX_RECORD_BYTES:
             raise OSError(f"launch record {path} exceeds the maximum "
@@ -2128,9 +2180,9 @@ def _read_record_bytes_windows(path: Path) -> bytes:
             chunks.append(buf.raw[:nread.value])
         out = b"".join(chunks)
     finally:
-        _close_target, h = h, None
-        if not _k32.CloseHandle(_close_target):
-            raise OSError(_ct.get_last_error(), f"CloseHandle failed for {path}")
+        # CloseHandle failure is not raised here: cleanup must never replace
+        # the exception (or the verified bytes) in flight.
+        _winsec.close_handle(h)
     return out
 
 
@@ -2140,18 +2192,17 @@ def _verify_handle_security_windows(handle, path: Path, *, lock_leaf: bool = Fal
     for the OBJECT owner/DACL, then the identical checks as the pathname
     verifier (owner == current user, allowlist, fail-closed deny)."""
     import ctypes as _ct
-    import ctypes.wintypes as _wt
-    _adv = _ct.windll.advapi32
-    _OWNER_SEC_INFO = 0x00000001
-    _DAC_SECURITY_INFORMATION = 0x00000004
+    _adv = _winsec.advapi32()
     sd = _ct.c_void_p()
     owner_psid = _ct.c_void_p()
     dacl = _ct.c_void_p()
-    # GetSecurityInfo(HANDLE, SE_FILE_OBJECT=1, ...)
-    err = _adv.GetSecurityInfo(handle, 1,
-                               _OWNER_SEC_INFO | _DAC_SECURITY_INFORMATION,
-                               _ct.byref(owner_psid), None, _ct.byref(dacl),
-                               None, _ct.byref(sd))
+    # GetSecurityInfo(HANDLE, SE_FILE_OBJECT, ...): the handle is passed
+    # through the declared c_void_p prototype (never default int truncation).
+    err = _adv.GetSecurityInfo(
+        handle, _winsec.SE_FILE_OBJECT,
+        _winsec.OWNER_SECURITY_INFORMATION | _winsec.DACL_SECURITY_INFORMATION,
+        _ct.byref(owner_psid), None, _ct.byref(dacl),
+        None, _ct.byref(sd))
     if err != 0:
         raise OSError(err, f"GetSecurityInfo(handle) failed for {path}")
     try:
@@ -2183,21 +2234,20 @@ def _verify_handle_security_windows(handle, path: Path, *, lock_leaf: bool = Fal
             # owner/OWNER RIGHTS grant.
             _verify_descriptor_security(_owner2, aces, sid, path)
     finally:
-        if sd:
-            _ct.WinDLL("kernel32", use_last_error=True).LocalFree(sd)
+        _winsec.local_free(sd)
 
 
 def _sid_to_string(psid) -> str:
     """ConvertSidToStringSidW on a PSID pointer (handle-owned memory)."""
     import ctypes as _ct
     import ctypes.wintypes as _wt
-    text = _ct.c_wchar_p()
-    if not _ct.windll.advapi32.ConvertSidToStringSidW(psid, _ct.byref(text)):
+    text = _wt.LPWSTR()
+    if not _winsec.advapi32().ConvertSidToStringSidW(psid, _ct.byref(text)):
         raise OSError(_ct.get_last_error(), "ConvertSidToStringSid failed")
     try:
         return text.value
     finally:
-        _ct.WinDLL("kernel32", use_last_error=True).LocalFree(text)
+        _winsec.local_free(text)
 
 
 def _security_descriptor_to_sddl(sd) -> str:
@@ -2205,16 +2255,16 @@ def _security_descriptor_to_sddl(sd) -> str:
     (the descriptor memory is handle-owned; the string is ours to free)."""
     import ctypes as _ct
     import ctypes.wintypes as _wt
-    text = _ct.c_wchar_p()
+    text = _wt.LPWSTR()
     _SDDL_REVISION_1 = 1
-    if not _ct.windll.advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+    if not _winsec.advapi32().ConvertSecurityDescriptorToStringSecurityDescriptorW(
             sd, _SDDL_REVISION_1, 0x0F, _ct.byref(text), None):
         raise OSError(_ct.get_last_error(),
                       "ConvertSecurityDescriptorToString failed")
     try:
         return text.value
     finally:
-        _ct.WinDLL("kernel32", use_last_error=True).LocalFree(text)
+        _winsec.local_free(text)
 
 
 
@@ -2754,6 +2804,16 @@ def _record_is_live(record: dict) -> bool:
     if _mstate == "free":
         # The OS released the host's lifetime lock: the recorded process is
         # gone even if its dead port is timeout-class rather than refused.
+        # Exception (handoff grace): an in-place restart releases the marker
+        # a moment before the replacement process acquires it. Inside the
+        # grace window a freshly touched record (see _note_handoff) still
+        # counts as live so a second launcher cannot steal it mid-handoff.
+        try:
+            _rp = _record_path(record["host"], record["port"])
+        except Exception:
+            return False
+        if _record_recent(_rp):
+            return True
         return False
     if _mstate == "held":
         return True
@@ -3166,9 +3226,8 @@ def _probe_instance(host: str, port: int, timeout: float = 2.0) -> tuple[str, st
         return "absent", "", "", ""
     return "unknown", "", "", ""
 
-def _hmac_hex(secret: str, message: str) -> str:
-    import hmac as _hmac
-    return _hmac.new(secret.encode(), message.encode(), "sha256").hexdigest()
+# One HMAC implementation shared with the API server (airmesh/_winsec.py).
+_hmac_hex = _winsec.hmac_hex
 
 
 def _verified_identity(host: str, port: int, token: str, timeout: float = 2.0,
@@ -3191,11 +3250,10 @@ def _verified_identity(host: str, port: int, token: str, timeout: float = 2.0,
     fingerprint, nonce, proof = parsed
     if fingerprint != _token_fingerprint(token):
         return False
-    # r99 (judge A): exchange-bound proof — HMAC(token,
-    # "health-binding:{challenge}:{nonce}") covering BOTH the launcher's
-    # fresh challenge and the server-issued one-time shutdown nonce from
-    # the SAME exchange (the legacy "health:{challenge}" form is never
-    # accepted by the API).
+    # Exchange-bound proof: HMAC(token, "health-binding:{challenge}:{nonce}")
+    # covers BOTH the launcher's fresh challenge and the server-issued
+    # one-time shutdown nonce from the SAME exchange; the legacy
+    # "health:{challenge}" form is never accepted by the API.
     return _hmac.compare_digest(
         proof, _hmac_hex(token, f"health-binding:{challenge}:{nonce}"))
 
@@ -3209,7 +3267,7 @@ def _request_shutdown(host: str, port: int, token: str) -> bool:
     import hmac as _hmac
     challenge = uuid.uuid4().hex
     try:
-        url = f"{_validate_endpoint(host, port)}/api/health?challenge={challenge}"
+        _validate_endpoint(host, port)
     except ValueError:
         return False
     # Identity (possession proof) is verified WITHOUT requiring gmsh-health:
@@ -3225,7 +3283,7 @@ def _request_shutdown(host: str, port: int, token: str) -> bool:
             proof, _hmac_hex(token, f"health-binding:{challenge}:{nonce}")):
         return False                      # server does not hold our token
     try:
-        base_url = _validate_endpoint(host, port)
+        _validate_endpoint(host, port)
     except ValueError:
         return False
     req = (f"POST /api/shutdown HTTP/1.1\r\n"
@@ -3333,9 +3391,9 @@ def _clear_stop_record(record_path, expected) -> tuple[bool, str | None]:
 
 
 def _clear_pending_record(host: str, port: int, confirm: bool) -> int:
-    """r100 (judge B): operator recovery for an ORPHANED PENDING launch
-    record (launcher crashed, or child exited before binding). Deliberately
-    explicit and narrow:
+    """Operator recovery for an ORPHANED PENDING launch record (launcher
+    crashed, or child exited before binding). Deliberately explicit and
+    narrow:
 
       * only a record whose state is exactly 'pending' may be cleared here
         (an instance that reached 'running' is stopped via authenticated
@@ -3499,7 +3557,7 @@ def _stop_detached(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> int:
                   f"(it authenticates nothing and was not signalled) — "
                   f"inspect or remove it manually")
             return 1
-        # r100 (judge B): a missing record is NOT proof that nothing is
+        # Invariant: a missing record is NOT proof that nothing is
         # listening. Success (0) requires an affirmatively ABSENT endpoint
         # (connection refused on every candidate); a present or
         # inconclusive endpoint is a controlled refusal — with no record
@@ -3714,8 +3772,8 @@ def main() -> int:
     _prepend_local_gmsh(os.environ)
     # Identity for THIS serving process comes ONLY from the environment
     # variable AIRMESH_INSTANCE_TOKEN set by the detached launcher before
-    # spawn — the token is never accepted through argv (r100, judge B: a
-    # token in the command line is visible to every process on the host).
+    # spawn — the token is never accepted through argv, because a token
+    # in the command line is visible to every process on the host.
     if args.reload:
         import uvicorn
 
@@ -3768,6 +3826,12 @@ def main() -> int:
                 restart_argv.append("--no-browser")
             print("airmesh restarting...", flush=True)
             detached = marker_fd is not None
+            _token = os.environ.get("AIRMESH_INSTANCE_TOKEN") or ""
+            if detached and _token:
+                # Refresh the record mtime so _record_is_live keeps it owned
+                # during the hand-off gap (marker released, replacement not yet
+                # attached): a concurrent launcher cannot steal the record then.
+                _note_handoff(args.host, args.port, _token)
             _release_instance_marker(marker_fd)
             marker_fd = None
             try:
@@ -3777,7 +3841,12 @@ def main() -> int:
                     # inherit the current environment, including its identity.
                     LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
                     with LOG_PATH.open("a", encoding="utf-8") as log:
-                        subprocess.Popen(restart_argv, **_detached_kwargs(log))
+                        _proc = subprocess.Popen(restart_argv, **_detached_kwargs(log))
+                    if _token:
+                        # The record must name the process that is actually
+                        # serving: write the replacement's pid back under the
+                        # record locks (identity fields untouched).
+                        _update_record_pid(args.host, args.port, _token, _proc.pid)
                 else:
                     exec_args = ([_quote_windows_exec_arg(a) for a in restart_argv]
                                  if os.name == "nt" else restart_argv)

@@ -109,6 +109,12 @@ def _structured(wall, outward, downstream, p, *, nose=None):
     heights = np.r_[0, np.cumsum(steps)]
     strip = wall[None, :, :] + heights[:, None, None] * outward[None, :, :]
     ids = np.arange(strip.shape[0] * strip.shape[1]).reshape(strip.shape[:2])
+    # Placement samples the two surfaces with the same count and shares the LE point.
+    nose = len(wall) // 2 if nose is None else nose
+    # The nose guide runs straight upstream and horizontal, so it splits the whole core
+    # into an upper and a lower half against the inlet wall. Following the leading-edge
+    # normal instead produced a short, tilted stub that structured nothing.
+    upstream = np.array([-1.0, 0.0])
     # The upper and lower wall endpoints coincide, but every off-wall node is distinct.
     ids[0, -1] = 0
     ids.flat[len(wall):] -= 1
@@ -136,12 +142,6 @@ def _structured(wall, outward, downstream, p, *, nose=None):
     quads = np.vstack((wall_quads, fan_quads))
     if (quality.quad_sj(xy, quads) <= 0).any():
         raise ValueError('C-grid layer or fan cells fold; reduce layer depth or inspect the wall coordinates')
-    # Placement samples the two surfaces with the same count and shares the LE point.
-    nose = len(wall) // 2 if nose is None else nose
-    # The nose guide runs straight upstream and horizontal, so it splits the whole core
-    # into an upper and a lower half against the inlet wall. Following the leading-edge
-    # normal instead produced a short, tilted stub that structured nothing.
-    upstream = np.array([-1.0, 0.0])
     # The blocking boundary is not `interface`: it is the outer row (a closed walk over
     # both surfaces, starting and ending at the cusp) plus the fan arc. Return both, and
     # the column index of the leading edge, so a blocker can split at the right nodes.
@@ -178,15 +178,15 @@ def _ray_hit(origin, direction, poly):
     return float(hits.min()) if len(hits) else np.inf
 
 
-def _add_guides(geo, xy, polygons, node_tags, noses, box, size):
+def _add_guides(geo, xy, polygons, node_tags, specs, box, size):
     xmin, ymin, xmax, ymax = box
     frame = np.array([[xmin, ymin], [xmax, ymin], [xmax, ymax], [xmin, ymax]])
     guides, segments = [], []
-    for index, direction in noses:
+    for index, direction in specs:
         origin = xy[index]
         limit = min(_ray_hit(origin, direction, poly) for poly in [frame, *polygons, *segments])
         if limit <= 1e-7 or not np.isfinite(limit):
-            raise ValueError('C-grid nose guide has no clearance; separate the elements or enlarge the domain')
+            raise ValueError('C-grid wake guide has no clearance; separate the elements or enlarge the domain')
         # Run all the way to the far field: a guide that stops short leaves a ragged
         # transition and does nothing for the uniformity of the core. Keep at least
         # one far-field cell between its endpoint and the frame: a 2 % ray margin is
@@ -247,10 +247,22 @@ def _polygon_sides_valid(polys) -> bool:
     return all(4 <= len(poly) <= 8 for poly in polys)
 
 
+def _quad_core_share_ok(quads, tris) -> bool:
+    """True when a quadrilateral core has quads and a meaningful quad share."""
+    total = len(quads) + len(tris)
+    return bool(len(quads) and total and
+                len(quads) / total >= 1.0 - quality.TRI_SHARE_MAX)
+
+
 def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
-               top_divisions=0, bottom_divisions=0, *, repair_wall_junctions=False):
+               top_divisions=0, bottom_divisions=0, *, repair_wall_junctions=False,
+               last_heights=None):
     import gmsh
     prefix_count = len(xy)
+    if last_heights is None:
+        last_heights = [p.dy1_mm * p.growth ** (p.layers - 1)] * len(interfaces)
+    if len(last_heights) != len(interfaces):
+        raise ValueError('C-grid needs one last-layer height per element interface')
 
     gmsh.initialize(readConfigFiles=False)
     try:
@@ -264,10 +276,9 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
         holes, curves, tags = [], [], {}
         polygons = [xy[interface] for interface in interfaces]
         core_min_target = float("inf")
-        for interface, polygon in zip(interfaces, polygons):
+        for interface, polygon, last_layer in zip(interfaces, polygons, last_heights):
             lengths = _norm(np.roll(polygon, -1, axis=0) - polygon)
             sizes = np.minimum(lengths, np.roll(lengths, 1))
-            last_layer = p.dy1_mm * p.growth ** (p.layers - 1)
             if p.core_far_mult:
                 # The ring's edges stay fixed, but their lengths are not a lower
                 # bound on core size. A bounded floor prevents tiny cells against
@@ -310,8 +321,7 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
             # almost on the far-field edge when the box is shallow (SICN 0.015
             # measured with 0.1 c top clearance); a Distance/Threshold field
             # bounds the size near the ring and relaxes it to max_size far away.
-            last_layer = p.dy1_mm * p.growth ** (p.layers - 1)
-            near = min(2.0 * last_layer, p.max_size_mm)
+            near = min(2.0 * min(last_heights), p.max_size_mm)
             dist = gmsh.model.mesh.field.add("Distance")
             gmsh.model.mesh.field.setNumbers(dist, "CurvesList", curves)
             gmsh.model.mesh.field.setNumber(dist, "Sampling", 200)
@@ -369,6 +379,11 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
                 best, best_score = core, score
             accepted = (sicn >= quality.SICN_GATE and sj >= quality.SJ_FLOOR and
                         (p.topology != 'hexagonal' or clean_wall))
+            if p.topology == 'quadrilateral':
+                # A quad core must actually carry quads: a failed recombine that
+                # falls back to triangles is not an acceptable core (the old
+                # `len(quads) else 1.0` read a missing quad block as perfect).
+                accepted = accepted and _quad_core_share_ok(quads, tris)
             if accepted:
                 if p.topology != 'hexagonal':
                     break
@@ -395,6 +410,8 @@ def _core_mesh(xy, interfaces, noses, wake, box, p, rect_domain, configure_core,
             gmsh.model.mesh.clear()
         if best is None:
             raise RuntimeError('C-grid core generated no cells')
+        if p.topology == 'quadrilateral' and not len(best[1]):
+            raise RuntimeError('C-grid quadrilateral core generated no quads')
         points, quads, tris, boundary = best
         polys = []
         if p.topology == 'polyhedral' and len(tris):
@@ -462,7 +479,7 @@ def _join_core(gmsh, surf, xy, tags, curves, outer_groups, guides):
         raise RuntimeError('C-grid core generated no cells')
     edges = {tuple(sorted(e)) for e in _cell_edges(quads, tris)}
     if any(tuple(sorted(e)) not in edges for g in guides for e in connectivity(1, g, 2)):
-        raise RuntimeError('C-grid core did not preserve a nose guide')
+        raise RuntimeError('C-grid core did not preserve an embedded wake guide')
     boundary = {name: [tuple(edge) for curve in group for edge in connectivity(1, curve, 2)]
                 for name, group in outer_groups.items()}
     return xy, quads, tris, boundary
@@ -579,12 +596,22 @@ def build_grid(contours, p, rect_domain, configure_core=None):
     box = (xmin - p.inlet_c * span, ymin - p.bottom_c * span,
            xmax + p.outlet_c * span, ymax + p.top_c * span)
     bands = channel_size.corridors(contours, box, p.channel_length_c) if p.channel_size_mm else []
+    # Clamp the corridor target before sizing the wall-station budget: a stale
+    # too-fine target used to blow the 2048-station cap in _gap_stations even
+    # though add_fields would have clamped it ten lines later.
+    channel_target = p.channel_size_mm
+    if bands and channel_target:
+        channel_target = channel_size.clamped_target(bands, channel_target, p.max_size_mm)
+        if channel_target != p.channel_size_mm:
+            p.channel_size_clamped_mm = channel_target
 
     def configure(gmsh, fields, bounds):
         if configure_core is not None:
             configure_core(gmsh, fields, bounds)
-        fields.extend(channel_size.add_fields(gmsh, bands, p, span))
+        fields.extend(channel_size.add_fields(gmsh, bands, p, span, target=channel_target))
 
+    last_heights = [p.dy1_for(i) * p.growth ** (p.layers - 1)
+                    for i in range(len(contours))]
     blocks, quad_blocks, interfaces, noses, wake = [], [], [], [], []
     wall_zones, wake_quads, offset, added = {}, 0, 0, 0
     cap_scores, layer_scores = [], []
@@ -599,7 +626,7 @@ def build_grid(contours, p, rect_domain, configure_core=None):
         if bands and p.topology in ('quadrilateral', 'hexagonal', 'hex_penta'):
             le = wall[len(wall) // 2].copy()
             initial = len(wall)
-            wall, outward = _gap_stations(wall, outward, bands, pe, pe.channel_size_mm, chord)
+            wall, outward = _gap_stations(wall, outward, bands, pe, channel_target, chord)
             added += len(wall) - initial
             nose_col = int(np.flatnonzero((wall == le).all(axis=1))[0])
         (xy, quads, interface, edges, fan_count, nose, heading,
@@ -651,11 +678,11 @@ def build_grid(contours, p, rect_domain, configure_core=None):
         if core_box[3] - core_box[1] <= 0.2 * (ymax - ymin):
             raise ValueError('C-grid wall inflation depth leaves no room for the core')
 
-    wake = [(i, d) for i, d in wake if clear_to_frame(xy[i], d) is not None]
     # No structure lines: an embedded line does not make the core ordered, it only
     # splits a cell row (measured: the inlet-to-nose line changed nothing but the cell
     # count). Ordering the core needs real blocking, not a guide curve.
     noses = []
+    wake = [(i, d) for i, d in wake if clear_to_frame(xy[i], d) is not None]
     if not np.isfinite(xy).all() or np.any(xy <= box[:2]) or np.any(xy >= box[2:]):
         raise ValueError('C-grid layer/fan patch touches the far field; increase domain clearance or reduce layer depth')
     _check_separation([xy[interface] for interface in interfaces])
@@ -665,7 +692,7 @@ def build_grid(contours, p, rect_domain, configure_core=None):
     xy, core_quads, tris, polys, boundary, kept_guides = _core_mesh(
         xy, interfaces, noses, wake, core_box, seed_params, rect_domain, configure,
         top_divisions=top_divisions, bottom_divisions=bottom_divisions,
-        repair_wall_junctions=quality_core)
+        repair_wall_junctions=quality_core, last_heights=last_heights)
     shape_metrics = {}
     if quality_core:
         from . import hexpenta
@@ -687,11 +714,13 @@ def build_grid(contours, p, rect_domain, configure_core=None):
         'cgrid_gap_stations_added': added,
         'cgrid_cap_sj': min(cap_scores), 'cgrid_layer_sj': min(layer_scores),
         'cgrid_core_sj': core_sj,
-        'cgrid_guides': kept_guides, 'cgrid_wake_guides': kept_guides,
-        'cgrid_nose_guides': len(noses),
+        'cgrid_guides': kept_guides, 'cgrid_nose_guides': len(noses),
+        'cgrid_wake_guides': kept_guides,
         **bl_metrics,
         **shape_metrics,
     }
+    if p.channel_size_mm:
+        metrics['channel_size_bands'] = int(getattr(p, 'channel_size_bands', len(bands)))
     if polys:
         metrics.update(quality.polygon_summary(xy, polys))
     return xy, quads, tris, polys, boundary, metrics

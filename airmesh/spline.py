@@ -141,6 +141,11 @@ def _self_intersects(pts: np.ndarray, closed: bool,
                 ((np.abs(d2) <= eps) & _on(bi, c, d)) | \
                 ((np.abs(d3) <= eps) & _on(c, ai, bi)) | \
                 ((np.abs(d4) <= eps) & _on(d, ai, bi))
+        # A fully collinear pair (all four orientations ~0) only shares a line:
+        # a zero-thickness retrace does not cross, so it is not an intersection.
+        collinear = ((np.abs(d1) <= eps) & (np.abs(d2) <= eps)
+                     & (np.abs(d3) <= eps) & (np.abs(d4) <= eps))
+        touch &= ~collinear
         hit = proper | touch
         ii = np.arange(s, e)[:, None]
         jj = np.arange(m)[None, :]
@@ -336,26 +341,40 @@ def _orient_closed(body: np.ndarray) -> tuple[np.ndarray, int, np.ndarray]:
     """Rotate a closed loop so it starts at the TE; return (body, LE index, TE).
 
     The caller has already verified that the input's first and last points
-    coincide.  Their common point is the join of the two surfaces, normally the
-    trailing edge.  A file closed at the leading edge (XFLR5 sometimes exports
-    that) is recognised by the joint being the minimum-x point and rotated to
-    the opposite extreme.
+    coincide.  Their common point is the join of the two surfaces — the
+    trailing edge — but only when it sits at the chordwise extreme: the point
+    farthest from the nose (the min-x / leading-edge end).  A loop whose join
+    sits at the nose (XFLR5 sometimes exports that) or anywhere between the two
+    extremes is rotated to the extreme; the join is never accepted as the TE
+    merely because it closed the loop.
     """
+    if len(body) < 4:
+        raise ValueError("closed contour needs at least 4 distinct points")
     x = body[:, 0]
-    joint = body[0]
-    xmin, xmax = float(x.min()), float(x.max())
-    scale = max(xmax - xmin, 1e-12)
-    if xmax - joint[0] <= 1e-7 * scale:
-        te_i = 0
-    elif joint[0] - xmin <= 1e-7 * scale:
-        te_i = int(np.argmax(x))
-    else:
-        te_i = 0
+    span_joint = np.linalg.norm(body - body[0], axis=1)      # from the join
+    nose = int(np.argmin(x))
+    span_nose = np.linalg.norm(body - body[nose], axis=1)    # from the nose
+    far = float(span_nose.max())
+    tol = 1e-7 * max(far, 1e-12)
+    joint_is_nose = nose == 0 or float(span_nose[0]) <= tol
+    # a blunt TE's two corners are adjacent in the loop: either can be the
+    # farthest point from the nose, so accept the join's neighbours as well
+    joint_at_extreme = max(float(span_nose[0]), float(span_nose[1]),
+                           float(span_nose[-1])) >= far - tol
+    te_i = 0
+    if joint_is_nose or not joint_at_extreme:
+        # rotate to the chordwise extreme (the TE); index 0 is the join itself
+        te_i = int(np.argmax(span_joint))
+        if te_i == 0:
+            te_i = int(np.argmax(np.roll(span_joint, -1)))
     if te_i:
         body = np.vstack([body[te_i:], body[:te_i]])
     te = body[0]
+    span = np.linalg.norm(body - te, axis=1)
+    if float(span.max()) <= 0:
+        raise ValueError("cannot locate a leading edge on this contour")
     # split at the point farthest from the TE: independent of the x sign
-    le = int(np.argmax(np.linalg.norm(body - te, axis=1)))
+    le = int(np.argmax(span))
     if le == 0 or le >= len(body) - 1:
         raise ValueError("cannot locate a leading edge on this contour")
     return body, le, te

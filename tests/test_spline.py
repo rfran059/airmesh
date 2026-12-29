@@ -12,12 +12,11 @@ import pytest
 
 from airmesh import io_airfoil as io, mesher, placement, sizing, spline
 
-FIXTURE = (Path.home() / "Documents/Highlander Racing/26E-Aerodynamics"
-           / "Wing Coords/xflr5/BE122 125.dat")
-BE183_FIXTURE = (Path.home() / "hermes workspace" / "Benzing_Airfoils"
-                 / "txt" / "Be_183-056.txt")
-BE183_055_FIXTURE = (Path.home() / "hermes workspace" / "Benzing_Airfoils"
-                     / "txt" / "Be_183-055.txt")
+from helpers import fixture
+
+FIXTURE = fixture("be122_125.dat")
+BE183_FIXTURE = fixture("be183_056.txt")
+BE183_055_FIXTURE = fixture("be183_055.txt")
 
 
 # --------------------------------------------------------------------------
@@ -249,7 +248,6 @@ def test_open_contour_gets_one_straight_bridge():
 # --------------------------------------------------------------------------
 # (e) BE122 fixture: monotone arclength, nose curvature maximum
 # --------------------------------------------------------------------------
-@pytest.mark.skipif(not FIXTURE.is_file(), reason="BE122 fixture not available")
 def test_be122_resample_is_smooth_with_nose_curvature_maximum():
     raw = io.load(FIXTURE).coords
     out = spline.resample(raw, samples_per_edge=4)
@@ -335,8 +333,6 @@ def test_open_sparse_outline_refines_as_surface_points_increase(tmp_path):
     assert counts[0] < counts[1] < counts[2], counts
 
 
-@pytest.mark.skipif(not BE183_055_FIXTURE.is_file(),
-                    reason="Be 183-055 Benzing fixture not available")
 def test_be183_055_surface_points_refine_mesh_outline():
     """The operator's sparse 33-point open-TE file: 18 -> 30 -> 40 Surface pts
     must increase the wall stations instead of staying at 33 spline knots."""
@@ -376,8 +372,7 @@ def test_open_blunt_te_close_keeps_a_sharp_cusp_at_dense_spacing(tmp_path):
         assert len(wall) == len(p)
 
 
-@pytest.mark.skipif(not BE183_055_FIXTURE.is_file(),
-                    reason="Be 183-055 Benzing fixture not available")
+@pytest.mark.slow
 def test_be183_055_stock_18_builds_every_cgrid_topology():
     """Stock 18 Surface pts, Smooth outline on: all four C-grid topologies
     must build instead of failing the sharp trailing-edge check."""
@@ -396,8 +391,6 @@ def test_be183_055_stock_18_builds_every_cgrid_topology():
         assert result.passed, (topology, result.gates)
 
 
-@pytest.mark.skipif(not BE183_FIXTURE.is_file(),
-                    reason="Be 183-056 Benzing fixture not available")
 def test_be183_056_sparse_blunt_te_prepares_with_spline():
     placement._smooth_file.cache_clear()
     spec = placement.ElementSpec(path=str(BE183_FIXTURE), spline=True,
@@ -453,7 +446,6 @@ def test_element_spec_defaults_off_and_off_matches_legacy(tmp_path):
 # (f) end-to-end BE122 100/85 structured build with the spline on
 # --------------------------------------------------------------------------
 @pytest.mark.slow
-@pytest.mark.skipif(not FIXTURE.is_file(), reason="BE122 fixture not available")
 def test_be122_single_element_structured_builds_with_spline(tmp_path):
     from airmesh import mesher
 
@@ -480,7 +472,6 @@ def test_be122_single_element_structured_builds_with_spline(tmp_path):
 # --------------------------------------------------------------------------
 # (g) preserve the imported leading-edge knot and avoid folding inflation
 # --------------------------------------------------------------------------
-@pytest.mark.skipif(not FIXTURE.is_file(), reason="BE122 fixture not available")
 @pytest.mark.parametrize("surface,density", [(90, 10), (32, 16)])
 def test_be122_dense_spline_does_not_fold_20_inflation_layers(surface, density):
     from airmesh import cgrid, mesher, quality
@@ -488,7 +479,9 @@ def test_be122_dense_spline_does_not_fold_20_inflation_layers(surface, density):
     contour = placement.place([placement.ElementSpec(
         str(FIXTURE), chord_mm=100.0, n_per_surface=surface,
         spline=True, spline_density=density)])[0]
-    p = mesher.MeshParams(topology="quadrilateral", dy1_mm=0.014357271075025874,
+    size = sizing.solve(sizing.Flow(U=30.0, chord_mm=100.0), y_plus=1.5,
+                        layers=20, growth=1.1)
+    p = mesher.MeshParams(topology="quadrilateral", dy1_mm=size.dy1_mm,
                           layers=20, growth=1.1, cgrid_wake_columns=20)
     wall, outward, downstream, _ = cgrid._wall_frame(contour)
     xy, quads, *_ = cgrid._structured(wall, outward, downstream, p)
@@ -498,7 +491,6 @@ def test_be122_dense_spline_does_not_fold_20_inflation_layers(surface, density):
 
 # The LE knot used for upper/lower splitting is the imported LE, not min-x
 # --------------------------------------------------------------------------
-@pytest.mark.skipif(not FIXTURE.is_file(), reason="BE122 fixture not available")
 def test_be122_spline_keeps_the_imported_leading_edge_for_splitting():
     for n, density in ((32, 16), (48, 12)):
         element = placement.place([placement.ElementSpec(

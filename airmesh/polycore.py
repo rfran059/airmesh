@@ -462,6 +462,9 @@ def polygonize(
             key=lambda ti: (math.atan2(tri_centroids[ti, 1] - vy, tri_centroids[ti, 0] - vx), ti),
         )
     repair_cache: dict[frozenset[int], tuple[tuple[int, ...], float] | None] = {}
+    # One global exact-cover budget shared by every _fan_patch_cover call, so
+    # one hard patch cannot reset the backtracking allowance.
+    repair_budget = [200000]
 
     def _cell_geometry(tids: frozenset[int]):
         if tids in repair_cache:
@@ -505,13 +508,12 @@ def polygonize(
         for w in avail:
             for ti in w:
                 cover.setdefault(ti, []).append(w)
-        budget = [200000]
 
         def rec(rem: frozenset[int]):
             if not rem:
                 return []
-            budget[0] -= 1
-            if budget[0] <= 0:
+            repair_budget[0] -= 1
+            if repair_budget[0] <= 0:
                 return None
             opts = None
             for ti in sorted(rem):

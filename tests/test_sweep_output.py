@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 
 from airmesh import runner
+from helpers import fixture
 
-FOIL = (Path.home() / 'Documents/Highlander Racing/26E-Aerodynamics/Wing Coords'
-        / 'xflr5/BE122 125.dat')
+FOIL = fixture("be122_125.dat")
 
 
 def payload(tmp, fluent=True):
@@ -24,7 +24,7 @@ def payload(tmp, fluent=True):
     }
 
 
-@pytest.mark.skipif(not FOIL.is_file(), reason='local Highlander Racing section not available')
+@pytest.mark.slow
 @pytest.mark.parametrize('fluent', [True, False])
 def test_sweep_writes_labelled_mesh_and_fluent_folders(tmp_path, fluent):
     job = runner.Job(id=f"sweep-test-{int(fluent)}", kind="batch")

@@ -45,7 +45,7 @@
 
     <section class="logcard">
       <h2>Log</h2>
-      <pre id="log" class="log" aria-live="polite">Ready</pre>
+      <pre id="log" class="log" role="log" aria-live="off">Ready</pre>
       <div id="artifacts" class="artifacts"></div>
     </section>
 
@@ -92,7 +92,7 @@
         <label for="U">Freestream U (m/s)<input id="U" type="number" value="30" step="0.5"></label>
         <label for="rho">Density ρ (kg/m³)<input id="rho" type="number" value="1.225" step="0.005"></label>
         <label for="Tc">Temperature (°C)<input id="Tc" type="number" value="15" step="1"></label>
-        <label for="layers">Layers<input id="layers" type="number" value="16" min="1" max="60"></label>
+        <label for="layers">Layers<input id="layers" type="number" value="16" min="1" max="80"></label>
         <label for="growth">Growth rate<input id="growth" type="number" value="1.2" step="0.01" min="1.01" max="3"></label>
         <label for="mode">Sizing mode
           <select id="mode">
@@ -227,6 +227,7 @@
   <div class="col right">
 
   <section class="statuscard" aria-label="Run status">
+    <span id="srStatus" class="sr-only" role="status" aria-live="polite"></span>
     <div class="statusline"><span id="statusBadge" class="badge">idle</span><span id="statusMsg" aria-live="polite">nothing running</span><div class="actions statusactions">
       <button id="run" class="primary" type="button">Generate mesh</button>
       <button id="openGmsh" class="secondary" type="button" disabled title="Generate a successful mesh first">Open in Gmsh</button>
@@ -278,7 +279,7 @@
           <span class="picklabel">Element (trailing edge)</span>
           <div id="elButtons" class="elbuttons"><span class="empty">mesh first</span></div>
         </div>
-        <label class="zoom" for="window">Zoom <span class="mono" id="windowOut">2.00 %c</span>
+        <label class="zoom" for="window">Zoom <span class="mono" id="windowOut">1.58 %c · 3.80 mm</span>
           <input id="window" type="range" min="0" max="1000" step="5" value="500">
         </label>
         <button class="ghost" id="refreshCrop" type="button">Refresh</button>

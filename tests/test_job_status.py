@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
-import pytest
-
 from airmesh import runner
+from helpers import fixture
 
-MAIN = Path(os.path.expanduser("~")) / "Downloads" / "naca2405.txt"
-
-pytestmark = pytest.mark.skipif(not MAIN.exists(), reason="sample file missing")
+MAIN = fixture("naca2405.txt")
 
 
 def _payload(outdir: Path) -> dict:

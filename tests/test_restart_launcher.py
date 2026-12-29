@@ -2,18 +2,12 @@
 
 from __future__ import annotations
 
-import runpy
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY = ROOT / "airmesh.py"
-
-
-@pytest.fixture(scope="module")
-def entry():
-    return runpy.run_path(ENTRY, {"__name__": "airmesh_entry"})
 
 
 def _g(entry):

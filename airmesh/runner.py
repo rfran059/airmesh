@@ -381,6 +381,51 @@ def _write_history_atomic(rows: list) -> None:
     _write_json_atomic(HISTORY, rows)
 
 
+def _quarantine_history(reason) -> bool:
+    """Rename a corrupt history file aside and warn; caller starts from [].
+
+    The quarantined name keeps the original bytes for inspection while the
+    next write creates a fresh jobs.json, so one bad row can never wedge the
+    artifact buttons or the history migration path permanently.
+    """
+    try:
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+        target = HISTORY.with_name(f"{HISTORY.name}.corrupt-{stamp}")
+        counter = 1
+        while target.exists():
+            target = HISTORY.with_name(f"{HISTORY.name}.corrupt-{stamp}-{counter}")
+            counter += 1
+        os.replace(HISTORY, target)
+    except OSError as exc:
+        print(f"airmesh: corrupt history {HISTORY} could not be quarantined "
+              f"({reason}; move failed: {exc}); starting from []", file=sys.stderr)
+        return False
+    print(f"airmesh: corrupt history {HISTORY} quarantined to {target} ({reason}); "
+          "starting from []", file=sys.stderr)
+    return True
+
+
+def _read_history_rows() -> list:
+    """Read the job history list; a corrupt file is quarantined and ignored."""
+    if not HISTORY.is_file():
+        return []
+    try:
+        text = HISTORY.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    if not text.strip():
+        return []
+    try:
+        rows = json.loads(text)
+    except ValueError as exc:
+        _quarantine_history(f"invalid JSON: {exc}")
+        return []
+    if not isinstance(rows, list):
+        _quarantine_history(f"expected a JSON list, got {type(rows).__name__}")
+        return []
+    return rows
+
+
 def _persist(job: "Job", strict: bool = False, state: dict | None = None) -> bool:
     """Mirror a finished job to disk; never let bookkeeping fail a run.
 
@@ -388,16 +433,17 @@ def _persist(job: "Job", strict: bool = False, state: dict | None = None) -> boo
     mid-write (or a concurrent batch sibling) cannot leave a truncated jobs.json
     that would lose every artifact button after the next restart.
 
+    Case children (``kind == "case"``) are never persisted as their own rows:
+    the sweep parent's batch row already embeds every case, and a >60-case
+    sweep used to push the parent row out of the 60-row retention window.
+    Legacy case rows are filtered out whenever history is rewritten.
+
     With ``strict=True`` (on-demand registrations whose durability is part of
     the API contract) failure is reported to the caller instead of swallowed.
     ``state`` overrides the persisted result/artifacts (candidate-state
     persistence for transactional registration: the live job is untouched
     until the candidate is durable).
     """
-    # Case-row suppression is DEFERRED to the sweep-history slice with
-    # its dedicated regressions (judge B): HEAD semantics persist every
-    # job kind here; changing that contract lands only with the suite
-    # that pins retention/restoration/legacy-cleanup behavior.
     _want_row = {
         "id": job.id, "kind": job.kind,
         "status": (state or {}).get("status", job.status),
@@ -410,16 +456,16 @@ def _persist(job: "Job", strict: bool = False, state: dict | None = None) -> boo
         "started": job.started,
         "finished": (state or {}).get("finished", job.finished),
     }
+    # Cases live inside the parent batch row; persist nothing for them.
+    if _want_row["kind"] == "case":
+        return True
     try:
         HISTORY.parent.mkdir(parents=True, exist_ok=True)
         with _PERSIST_LOCK:
-            rows = []
-            if HISTORY.is_file():
-                rows = json.loads(HISTORY.read_text(encoding="utf-8") or "[]")
-                if not isinstance(rows, list):
-                    rows = []
+            rows = _read_history_rows()
             rows = [row for row in rows
-                    if isinstance(row, dict) and row.get("id") != job.id]
+                    if isinstance(row, dict) and row.get("id") != job.id
+                    and row.get("kind") != "case"]
             rows.append(dict(_want_row))
             try:
                 _write_history_atomic(rows[-_HISTORY_KEEP:])
@@ -475,11 +521,7 @@ def _persist_migrated(jid: str, artifacts: dict, plan_roots: list, result: dict,
     treated as durable success.
     """
     with _PERSIST_LOCK:
-        rows = []
-        if HISTORY.is_file():
-            rows = json.loads(HISTORY.read_text(encoding="utf-8") or "[]")
-            if not isinstance(rows, list):
-                rows = []
+        rows = _read_history_rows()
         matches = 0
         want_row = None
         for row in rows:
@@ -601,11 +643,11 @@ def load_history() -> int:
 
     Only completed entries whose output folder still exists are restored; a live job in this
     process always wins. Returns how many were restored.
+
+    A corrupt jobs.json is quarantined (renamed to jobs.json.corrupt-TIMESTAMP
+    with a warning) and the reload starts from an empty history.
     """
-    try:
-        rows = json.loads(HISTORY.read_text(encoding="utf-8") or "[]")
-    except (OSError, ValueError):
-        return 0
+    rows = _read_history_rows()
     restored = 0
     # Preflight: a legacy row must not share its id with ANY other history
     # row. Migration publishes into .jobs/<jid>/ before writeback can fail;
@@ -759,9 +801,10 @@ def load_history() -> int:
                             continue
                         _shared_cands = []
                         if _mk == "fluent_msh":
-                            # Owned fluent basenames carry a uuid suffix;
-                            # the shared publication name is <stem>_fluent.msh
-                            # (stem derived from the registered mesh name).
+                            # Owned fluent basenames keep the same
+                            # <stem>_fluent.msh name under .jobs/<jid>/
+                            # (the shared publication name is identical);
+                            # only the directory distinguishes them.
                             _msh_v = _arts_m.get("msh")
                             _stem_f = Path(_msh_v).stem if isinstance(_msh_v, str) and _msh_v else ""
                             _fluent_name = f"{_stem_f}_fluent.msh" if _stem_f else _base_m
@@ -961,15 +1004,7 @@ def load_history() -> int:
                 if plan_roots:
                     roots = list(plan_roots)
                 else:
-                    roots = [str(outdir)]
-                    if outdir.name == "mesh":
-                        roots.append(str(outdir.parent / "fluent"))
-                    elif outdir.parent.name == "mesh":
-                        # legacy labelled sweep dir: <root>/mesh/<label>/
-                        roots.append(str(outdir.parent.parent / "fluent" / outdir.name))
-                    elif outdir.parent.name == "sweeps" and outdir.parent.parent.name == "mesh":
-                        # sweep dir: <root>/mesh/sweeps/<label>/
-                        roots.append(str(outdir.parent.parent.parent / "fluent" / "sweeps" / outdir.name))
+                    roots = [str(p) for p in output.trusted_roots(outdir)]
                 migrated: dict[str, str] = {}
                 _expected_identities: dict[str, tuple] = {}
                 ok = True
@@ -1660,6 +1695,10 @@ def load_history() -> int:
         job._worker_lifecycle = True     # r68: restored row IS complete
         JOBS[jid] = job
         restored += 1
+    try:
+        _sweep_staging()      # startup cleanup of abandoned staging / snapshots
+    except BaseException:
+        pass
     return restored
 
 
@@ -2589,6 +2628,73 @@ def _staging_root() -> Path:
     return Path(override).expanduser() if override else HISTORY.parent / "staging"
 
 
+_STAGING_GRACE_S = 3600
+
+
+def _sweep_staging(max_age_s: float | None = None) -> None:
+    """Remove abandoned staging / Fluent-snapshot folders older than a grace.
+
+    Sweeps ``runs/staging`` (and the legacy system-temp ``airmesh-tofluent-*``
+    snapshots) for directories whose mtime is older than the grace window.
+    Active jobs' folders are never touched (id-prefix check against JOBS), and
+    every filesystem probe is guarded: a cleanup pass must never fail a job or
+    block startup.
+    """
+    if max_age_s is None:
+        max_age_s = _STAGING_GRACE_S
+    now = time.time()
+    active: list[str] = []
+    try:
+        with _LOCK:
+            items = list(JOBS.items())
+    except BaseException:
+        items = []
+    for jid, job in items:
+        try:
+            if not worker_is_complete(job):
+                active.append(str(jid))
+        except BaseException:
+            continue
+    roots: list[Path] = []
+    try:
+        roots.append(_staging_root())
+    except BaseException:
+        pass
+    try:
+        roots.append(Path(tempfile.gettempdir()))
+    except BaseException:
+        pass
+    seen: set[str] = set()
+    for root in roots:
+        try:
+            entries = list(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            name = entry.name
+            is_stage = name.startswith("airmesh-")
+            is_tofluent = name.startswith("airmesh-tofluent-")
+            if not (is_stage or is_tofluent):
+                continue
+            if root != roots[0] and not is_tofluent:
+                continue    # only legacy tofluent snapshots in system temp
+            if any(jid and (name == f"airmesh-{jid}" or name.startswith(f"airmesh-{jid}-")
+                            or name.startswith(f"airmesh-tofluent-{jid}"))
+                   for jid in active):
+                continue
+            key = str(entry)
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                st = entry.lstat()
+                if not entry.is_dir() or now - st.st_mtime <= max_age_s:
+                    continue
+                shutil.rmtree(entry, ignore_errors=True)
+            except OSError:
+                continue
+
+
 def _make_stage(job: Job) -> Path:
     """A unique, server-owned folder for one attempt's script, params and .msh.
 
@@ -2598,12 +2704,15 @@ def _make_stage(job: Job) -> Path:
     """
     prefix = f"airmesh-{job.id}-"
     try:
+        _sweep_staging()
+    except BaseException:
+        pass
+    try:
         root = _staging_root()
         root.mkdir(parents=True, exist_ok=True)
         return Path(tempfile.mkdtemp(prefix=prefix, dir=str(root)))
     except OSError:
         return Path(tempfile.mkdtemp(prefix=prefix))
-
 
 def _as_bool(v, default=False):
     return bool(v) if v is not None else default
@@ -2824,100 +2933,121 @@ def _to_fluent(msh: Path, out: Path, job: "Job" | None = None,
     tmp = out.with_name(f".{out.stem}.{uuid.uuid4().hex[:8]}.tmp{out.suffix}")
     _conv_in = msh
     _snap_dir = None
-    if expected_identity is not None:
-        # PRIVATE SNAPSHOT through a verified descriptor (mirrors the
-        # endpoint path): identity must match the accepted installation.
-        try:
-            import tempfile as _tfx
-            import stat as _statx
-            _snap_dir = Path(_tfx.mkdtemp(prefix="airmesh-tofluent-"))
-            _conv_in = _snap_dir / "source.msh"
-            _xflags = os.O_RDONLY
-            if hasattr(os, "O_NOFOLLOW"):
-                _xflags |= os.O_NOFOLLOW
-            if hasattr(os, "O_NONBLOCK"):
-                _xflags |= os.O_NONBLOCK
-            _xfd = os.open(msh, _xflags)
+    try:
+        if expected_identity is not None:
+            # PRIVATE SNAPSHOT through a verified descriptor (mirrors the
+            # endpoint path): identity must match the accepted installation.
+            # The snapshot lives under the staging root so startup/grace
+            # sweeps can reclaim it if the process dies mid-conversion.
             try:
-                _xst = os.fstat(_xfd)
-                if not _statx.S_ISREG(_xst.st_mode) or not _xst.st_ino \
-                        or _xst.st_nlink != 1 \
-                        or (_xst.st_dev, _xst.st_ino) != tuple(expected_identity) \
-                        or output.is_symlink_entry(msh) \
-                        or output.lstat_identity(msh) != (_xst.st_dev, _xst.st_ino):
-                    raise ValueError("Fluent export source identity mismatch")
-                _xdup = os.dup(_xfd)
+                import tempfile as _tfx
+                import stat as _statx
                 try:
-                    _xfh = os.fdopen(_xdup, "rb")
-                except Exception:
-                    os.close(_xdup)
-                    raise
-                _xcopied = 0
-                with _xfh, open(_conv_in, "wb") as _xout:
-                    while True:
-                        _xb = _xfh.read(65536)
-                        if not _xb:
-                            break
-                        _xcopied += len(_xb)
-                        _xout.write(_xb)
-                _xst2 = os.fstat(_xfd)
-                if _xcopied != _xst.st_size or _xst2.st_nlink != 1 \
-                        or (_xst2.st_dev, _xst2.st_ino) != (_xst.st_dev, _xst.st_ino) \
-                        or _xst2.st_size != _xst.st_size \
-                        or getattr(_xst2, "st_mtime_ns", None) != getattr(_xst, "st_mtime_ns", None) \
-                        or getattr(_xst2, "st_ctime_ns", None) != getattr(_xst, "st_ctime_ns", None) \
-                        or output.is_symlink_entry(msh) \
-                        or output.lstat_identity(msh) != (_xst.st_dev, _xst.st_ino):
-                    raise ValueError("Fluent export source changed during snapshot")
-            finally:
-                os.close(_xfd)
-        except (OSError, ValueError, RuntimeError) as _xe:
+                    _snap_root = _staging_root()
+                    _snap_root.mkdir(parents=True, exist_ok=True)
+                    _snap_dir = Path(_tfx.mkdtemp(prefix="airmesh-tofluent-",
+                                                 dir=str(_snap_root)))
+                except OSError:
+                    _snap_dir = Path(_tfx.mkdtemp(prefix="airmesh-tofluent-"))
+                _conv_in = _snap_dir / "source.msh"
+                _xflags = os.O_RDONLY
+                if hasattr(os, "O_NOFOLLOW"):
+                    _xflags |= os.O_NOFOLLOW
+                if hasattr(os, "O_NONBLOCK"):
+                    _xflags |= os.O_NONBLOCK
+                _xfd = os.open(msh, _xflags)
+                try:
+                    _xst = os.fstat(_xfd)
+                    if not _statx.S_ISREG(_xst.st_mode) or not _xst.st_ino \
+                            or _xst.st_nlink != 1 \
+                            or (_xst.st_dev, _xst.st_ino) != tuple(expected_identity) \
+                            or output.is_symlink_entry(msh) \
+                            or output.lstat_identity(msh) != (_xst.st_dev, _xst.st_ino):
+                        raise ValueError("Fluent export source identity mismatch")
+                    _xdup = os.dup(_xfd)
+                    try:
+                        _xfh = os.fdopen(_xdup, "rb")
+                    except Exception:
+                        os.close(_xdup)
+                        raise
+                    _xcopied = 0
+                    with _xfh, open(_conv_in, "wb") as _xout:
+                        while True:
+                            _xb = _xfh.read(65536)
+                            if not _xb:
+                                break
+                            _xcopied += len(_xb)
+                            _xout.write(_xb)
+                    _xst2 = os.fstat(_xfd)
+                    if _xcopied != _xst.st_size or _xst2.st_nlink != 1 \
+                            or (_xst2.st_dev, _xst2.st_ino) != (_xst.st_dev, _xst.st_ino) \
+                            or _xst2.st_size != _xst.st_size \
+                            or getattr(_xst2, "st_mtime_ns", None) != getattr(_xst, "st_mtime_ns", None) \
+                            or getattr(_xst2, "st_ctime_ns", None) != getattr(_xst, "st_ctime_ns", None) \
+                            or output.is_symlink_entry(msh) \
+                            or output.lstat_identity(msh) != (_xst.st_dev, _xst.st_ino):
+                        raise ValueError("Fluent export source changed during snapshot")
+                finally:
+                    os.close(_xfd)
+            except (OSError, ValueError, RuntimeError) as _xe:
+                if job is not None:
+                    job.say(f"note: Fluent export source unverifiable ({_xe})")
+                return None
+        try:
+            if boundary_mode is None and job is not None:
+                boundary_mode = getattr(job, "boundary_mode", None)
+            boundary_mode = export_fluent.normalize_mode(boundary_mode)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            proc = subprocess.run([sys.executable, "-m", "airmesh.fluent_cli",
+                                   "--msh", str(_conv_in), "--out", str(tmp),
+                                   "--boundary-mode", boundary_mode],
+                                  cwd=str(Path(__file__).resolve().parent.parent),
+                                  capture_output=True, text=True, timeout=600, **headless_kwargs())
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            tmp.unlink(missing_ok=True)
             if job is not None:
-                job.say(f"note: Fluent export source unverifiable ({_xe})")
-            if _snap_dir is not None:
-                import shutil as _shx
-                _shx.rmtree(_snap_dir, ignore_errors=True)
+                job.say(f"note: Fluent export failed ({exc})")
             return None
-    try:
-        if boundary_mode is None and job is not None:
-            boundary_mode = getattr(job, "boundary_mode", None)
-        boundary_mode = export_fluent.normalize_mode(boundary_mode)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.run([sys.executable, "-m", "airmesh.fluent_cli",
-                               "--msh", str(_conv_in), "--out", str(tmp),
-                               "--boundary-mode", boundary_mode],
-                              cwd=str(Path(__file__).resolve().parent.parent),
-                              capture_output=True, text=True, timeout=600, **headless_kwargs())
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        tmp.unlink(missing_ok=True)
-        if _snap_dir is not None:
-            import shutil as _shx2
-            _shx2.rmtree(_snap_dir, ignore_errors=True)
-        if job is not None:
-            job.say(f"note: Fluent export failed ({exc})")
-        return None
-    ok = proc.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 0
-    if not ok:
-        tail = (proc.stderr or "").strip().splitlines()[-1:] or ["conversion failed"]
-        if job is not None:
-            job.say(f"note: Fluent export failed ({tail[0]})")
-        tmp.unlink(missing_ok=True)
-        if _snap_dir is not None:
-            import shutil as _shx3
-            _shx3.rmtree(_snap_dir, ignore_errors=True)
-        return None
-    try:
-        os.replace(tmp, out)
-    except OSError as exc:
-        tmp.unlink(missing_ok=True)          # never leave the temp behind
-        if job is not None:
-            job.say(f"note: Fluent export failed ({exc})")
-        return None
+        ok = proc.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 0
+        if not ok:
+            tail = (proc.stderr or "").strip().splitlines()[-1:] or ["conversion failed"]
+            if job is not None:
+                job.say(f"note: Fluent export failed ({tail[0]})")
+            tmp.unlink(missing_ok=True)
+            return None
+        try:
+            os.replace(tmp, out)
+        except OSError as exc:
+            tmp.unlink(missing_ok=True)          # never leave the temp behind
+            if job is not None:
+                job.say(f"note: Fluent export failed ({exc})")
+            return None
+        return out
     finally:
         if _snap_dir is not None:
-            import shutil as _shx4
-            _shx4.rmtree(_snap_dir, ignore_errors=True)
-    return out
+            shutil.rmtree(_snap_dir, ignore_errors=True)
+
+
+def _preserve_failed_attempt(job_id: str, attempt_dir: Path | None) -> None:
+    """Keep a rejected run's last emitted .py + _params.json for debugging.
+
+    Copied to ``<runs>/failed/<job id>/`` BEFORE the private stage is removed,
+    so a quality rejection can be reproduced (or inspected) after the fact.
+    Nothing is copied for accepted runs; failures are swallowed by the caller.
+    """
+    if attempt_dir is None:
+        return
+    src_dir = Path(attempt_dir)
+    if not src_dir.is_dir():
+        return
+    files = sorted(src_dir.glob("*.py")) + sorted(src_dir.glob("*_params.json"))
+    if not files:
+        return
+    dest = HISTORY.parent / "failed" / str(job_id)
+    dest.mkdir(parents=True, exist_ok=True)
+    for src in files:
+        if src.is_file():
+            shutil.copy2(src, dest / src.name)
 
 
 def _run_script(job: Job, script: Path, outdir: Path, base: str) -> tuple[Path, dict]:
@@ -2996,32 +3126,10 @@ def _finish(job: Job, msh: Path, outdir: Path, base: str, params_doc: dict,
                 f"(limit {g.get('limit')})")
     for w in metrics.get("warnings") or []:
         job.say(f"note: {w}")
-    # previews live in their own folder so the mesh folder stays clean; they are
-    # rendered into the job's private staging folder and published after acceptance,
-    # never pruned by glob (that used to delete another job's renders)
-    prevdir = outdir / "previews"
-    prevdir.mkdir(exist_ok=True)
-    crop = prevdir / f"{base}_crop.png"
-    over = prevdir / f"{base}_overview.png"
     meta = params_doc["_meta"]
-    chord = float(meta["chord_mm"])
-    le = meta["le"]
-    st = float(meta.get("station", 1.0))   # trailing edge by default
-    total_mm = float((meta.get("sizing") or {}).get("total_mm") or 0.5)
-    dy1 = float((meta.get("sizing") or {}).get("dy1_mm") or 0) or None
-    win = min(0.05, max(0.004, 3.0 * total_mm / chord))   # BL in the bottom third
-    if params_doc.get("topology") in mesher.topology.CGRID_MODES:
-        win = min(0.30, max(win, 6.0 * total_mm / chord))
-    preview_ok = True
-    for kind, out in (("crop", crop), ("overview", over)):
-        try:
-            _render(job, kind, msh, out, station=st, window=win, chord=chord,
-                    le=(le[0], None), dy1=dy1, total=total_mm, te=(meta.get("element_te") or [None])[0])
-            preview_ok = preview_ok and out.is_file()
-        except Exception as exc:
-            preview_ok = False
-            job.say(f"preview ({kind}) unavailable: {exc}")
-
+    # Previews are rendered ONLY after the report is accepted (see
+    # _render_previews in run_job), so a rejected attempt never spends time
+    # rendering or exposes preview files for a mesh nobody can download.
     # no pruning pass here: the staging folder is whole-job-owned and is deleted
     # after the run (rmtree in run_job), scripts and params included
     # triangle counts: every supplied alias must independently be a
@@ -3042,7 +3150,6 @@ def _finish(job: Job, msh: Path, outdir: Path, base: str, params_doc: dict,
         _tri = _t1 if _has1 else _t2
     return {
         "msh": str(msh), "msh_staged": str(msh), "fluent_msh": None,
-        "crop": str(crop), "overview": str(over),
         "_meta": meta,
         "zones": zones,
         "nodes": metrics.get("nodes"), "quads": metrics.get("quads"),
@@ -3083,9 +3190,44 @@ def _finish(job: Job, msh: Path, outdir: Path, base: str, params_doc: dict,
         "wake_field_expr": metrics.get("wake_field_expr"),
         "passed": passed, "gates": gates, "failed_gates": failed_gates,
         "warnings": metrics.get("warnings") or [],
-        "preview_ok": preview_ok,
         "size_mb": round(msh.stat().st_size / 1e6, 2),
     }
+
+
+def _render_previews(job: Job, msh: Path, outdir: Path, base: str,
+                     params_doc: dict, result: dict) -> None:
+    """Render crop/overview previews into the private stage AFTER acceptance.
+
+    Mutates ``result`` with ``crop``/``overview``/``preview_ok``. Only called
+    once the mesh report has passed the strict acceptance checks, so a rejected
+    run does no preview work and leaves no preview paths in its report.
+    """
+    prevdir = outdir / "previews"
+    prevdir.mkdir(exist_ok=True)
+    crop = prevdir / f"{base}_crop.png"
+    over = prevdir / f"{base}_overview.png"
+    meta = params_doc["_meta"]
+    chord = float(meta["chord_mm"])
+    le = meta["le"]
+    st = float(meta.get("station", 1.0))   # trailing edge by default
+    total_mm = float((meta.get("sizing") or {}).get("total_mm") or 0.5)
+    dy1 = float((meta.get("sizing") or {}).get("dy1_mm") or 0) or None
+    win = min(0.05, max(0.004, 3.0 * total_mm / chord))   # BL in the bottom third
+    if params_doc.get("topology") in mesher.topology.CGRID_MODES:
+        win = min(0.30, max(win, 6.0 * total_mm / chord))
+    preview_ok = True
+    for kind, out in (("crop", crop), ("overview", over)):
+        try:
+            _render(job, kind, msh, out, station=st, window=win, chord=chord,
+                    le=(le[0], None), dy1=dy1, total=total_mm,
+                    te=(meta.get("element_te") or [None])[0])
+            preview_ok = preview_ok and out.is_file()
+        except Exception as exc:
+            preview_ok = False
+            job.say(f"preview ({kind}) unavailable: {exc}")
+    result["crop"] = str(crop)
+    result["overview"] = str(over)
+    result["preview_ok"] = preview_ok
 
 
 def _finite(value) -> bool:
@@ -3434,6 +3576,7 @@ def _publish_artifacts(job: Job, plan: output.Plan, result: dict) -> str:
 
 def run_job(job: Job, payload: dict) -> None:
     stage: Path | None = None
+    _last_attempt: Path | None = None
     _indeterminate_registration = False   # suppress finalizer persist when set
     # r71 (judge A): preservation is NOT durability. This flag records that
     # the durable registration could not be established, so terminal text
@@ -3497,6 +3640,7 @@ def run_job(job: Job, payload: dict) -> None:
                 # attempt's .msh or params for its own output
                 adir = stage / f"attempt{attempt + 1}"
                 adir.mkdir()
+                _last_attempt = adir
                 pts = placement.place(specs,
                                       stack_aoa_deg=float(payload["elements"][0].get("stack_aoa", 0.0)))
                 chord = float(np.ptp(pts[0][:, 0]))
@@ -3569,6 +3713,12 @@ def run_job(job: Job, payload: dict) -> None:
                 job.complete("error", "mesh report is incomplete: no readable .msh artifact")
                 job.say(f"ERROR: {job.error}", 1.0)
                 return
+
+            # Previews are rendered ONLY after acceptance (report + real mesh
+            # accepted above), into the private stage; a stubbed _finish may
+            # already have supplied them.
+            if result.get("preview_ok") is None:
+                _render_previews(job, Path(result["msh"]), stage, base, doc, result)
 
             if plan.bundle:
                 from . import fluent_journal
@@ -4181,6 +4331,11 @@ def run_job(job: Job, payload: dict) -> None:
             # recorded as primary (never silently dropped) and the
             # boundary re-raises it after terminalizing+persisting.
             try:
+                if job.status != "done" and _last_attempt is not None:
+                    try:
+                        _preserve_failed_attempt(job.id, _last_attempt)
+                    except Exception:
+                        pass
                 if stage is not None:
                     shutil.rmtree(stage, ignore_errors=True)
             except Exception:
@@ -4411,8 +4566,44 @@ def start_mesh(payload: dict) -> Job:
         return job
 
 
+def _batch_settings(payload: dict):
+    """Validate knob / range / step / case cap BEFORE admission.
+
+    Raises ValueError with the same messages _run_batch used, so a bad batch
+    is a synchronous 400 and never registers a doomed worker or emits a
+    half-validated job row.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("batch payload must be an object")
+    b = payload.get("batch", {})
+    if not isinstance(b, dict):
+        raise ValueError("batch settings must be an object")
+    knob = str(b.get("knob", "stack_aoa"))
+    if knob not in KNOBS:
+        raise ValueError(f"unknown sweep knob {knob!r}; expected one of {KNOBS}")
+
+    def _num(name: str, default: float) -> float:
+        value = b.get(name, default)
+        if isinstance(value, bool):
+            raise ValueError(f"batch {name} must be a number, not a boolean")
+        try:
+            number = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"batch {name} must be a number") from exc
+        if not np.isfinite(number):
+            raise ValueError(f"batch {name} must be a finite number")
+        return number
+
+    start = _num("start", 0.0)
+    stop = _num("stop", 10.0)
+    step = abs(_num("step", 2.5))
+    values = _sweep_values(start, stop, step)
+    return knob, start, stop, step, values
+
+
 def start_batch(payload: dict) -> Job:
     _validate_element_count(payload)
+    _batch_settings(payload)
     with _START_GATE:
         _guard_start_admission()
         job = new_job("batch")
@@ -4470,11 +4661,6 @@ def _run_batch(job: Job, payload: dict) -> None:
     _persist_attempted = False            # r58: finalizer persist-attempt ledger
     _undurable_ok = True                  # r71: error transition established
     _primary_term = None
-    # r75 (judge B): batch has no Fluent commit state; the copied
-    # downgrade condition names its OWN committed-registration state,
-    # initialised before any fallible operation.
-    _durable_committed = False
-    _manifest_committed = False
     _diag_case_name = None            # r85: child diagnostic carrier (B2)
     try:
         try:
@@ -4486,13 +4672,7 @@ def _run_batch(job: Job, payload: dict) -> None:
             job.begin()
             job.boundary_mode = boundary_mode(payload)
             b = payload["batch"]
-            knob = str(b.get("knob", "stack_aoa"))
-            if knob not in KNOBS:
-                raise ValueError(f"unknown sweep knob {knob!r}; expected one of {KNOBS}")
-            start = float(b.get("start", 0.0))
-            stop = float(b.get("stop", 10.0))
-            step = abs(float(b.get("step", 2.5)))
-            values = _sweep_values(start, stop, step)
+            knob, start, stop, step, values = _batch_settings(payload)
             root = Path(payload["output"]["dir"]).expanduser()
             base = (payload["output"].get("base_name") or "case").strip() or "case"
             root.mkdir(parents=True, exist_ok=True)
@@ -4511,294 +4691,306 @@ def _run_batch(job: Job, payload: dict) -> None:
             job.say(f"sweep folder {mesh_dir.name}" + (" (+ fluent)" if want_fluent else ""), 0.01)
 
             rows = []
-            for i, val in enumerate(values):
-                sub = payload.copy()
-                sub["elements"] = [dict(e) for e in payload["elements"]]
-                if knob == "stack_aoa":
-                    sub["elements"][0]["stack_aoa"] = val
-                else:
-                    sub["elements"][-1]["aoa_deg"] = val
-                name = output.case_name(base, i, knob, val)
-                sub["output"] = {**case_output, "base_name": name}
-                job.say(f"[{i+1}/{len(values)}] {name}", i / max(len(values), 1))
-
-                cj = Job(id=f"{job.id}-{i}", kind="case")
-                # Register under _LOCK (r74): the SAME lock busy_snapshot
-                # takes, so the parent's completion cannot be observed
-                # before this child exists in the registry.
-                with _LOCK:
-                    JOBS[cj.id] = cj
-                    cj._worker_lifecycle = True
-                    cj._batch_unresolved = True
-                # A case is accepted only when it is SETTLED. Settlement and
-                # success are SEPARATE decisions (r74, judge B): an ordinary
-                # completed case failure retires the child (no leak); only
-                # an UNRESOLVED child (completion withheld, or evidence that
-                # could not be inspected) stays registered and blocked.
-                # r75/r76 (judge B): the child's escaping instance is the
-                # PRIMARY from the moment run_job returns/raises. EVERY
-                # later operation (inspection, comparison, registry) is
-                # guarded, and secondary terminations accumulate BEHIND it
-                # via _capture_term — they can never replace it, and none
-                # can escape past the ledger into the enclosing handler.
-                _case_exc = None
-                _diag_case_name = None
-                try:
-                    run_job(cj, sub)
-                except BaseException as _ce:
-                    _case_exc = _ce
-                _case_primary = None
-                if _case_exc is not None and not isinstance(_case_exc, Exception):
-                    _case_primary = _case_exc
-                _insp_term = None
-
-                def _ledger(_exc):
-                    nonlocal _insp_term
-                    if not isinstance(_exc, Exception):
-                        _insp_term = _capture_term(_insp_term, _exc)
-
-                _event_set = False
-                _event_unknown = False
-                try:
-                    _event_set = bool(cj._worker_done.is_set())
-                except BaseException as _ise:
-                    _event_set = False
-                    _event_unknown = True
-                    _ledger(_ise)
-                _status = None
-                _cerr = None
-                _err_present = False
-                _pend_unknown = True
-                _pend = True
-                _dur = False
-                _inst_ok = True
-                try:
-                    _inst = object.__getattribute__(cj, "__dict__")
-                    _status = _inst.get("status")
-                    _err_present = "error" in _inst
-                    _cerr = _inst.get("error")
-                    _praw = _inst.get("_registration_pending", _MISSING)
-                    if _praw is True:
-                        _pend = True
-                        _pend_unknown = False
-                    elif _praw is False:
-                        _pend = False
-                        _pend_unknown = False
+            _batch_error = None
+            try:
+                for i, val in enumerate(values):
+                    sub = payload.copy()
+                    sub["elements"] = [dict(e) for e in payload["elements"]]
+                    if knob == "stack_aoa":
+                        sub["elements"][0]["stack_aoa"] = val
                     else:
+                        sub["elements"][-1]["aoa_deg"] = val
+                    name = output.case_name(base, i, knob, val)
+                    sub["output"] = {**case_output, "base_name": name}
+                    job.say(f"[{i+1}/{len(values)}] {name}", i / max(len(values), 1))
+
+                    cj = Job(id=f"{job.id}-{i}", kind="case")
+                    # Register under _LOCK (r74): the SAME lock busy_snapshot
+                    # takes, so the parent's completion cannot be observed
+                    # before this child exists in the registry.
+                    with _LOCK:
+                        JOBS[cj.id] = cj
+                        cj._worker_lifecycle = True
+                        cj._batch_unresolved = True
+                    # A case is accepted only when it is SETTLED. Settlement and
+                    # success are SEPARATE decisions (r74, judge B): an ordinary
+                    # completed case failure retires the child (no leak); only
+                    # an UNRESOLVED child (completion withheld, or evidence that
+                    # could not be inspected) stays registered and blocked.
+                    # r75/r76 (judge B): the child's escaping instance is the
+                    # PRIMARY from the moment run_job returns/raises. EVERY
+                    # later operation (inspection, comparison, registry) is
+                    # guarded, and secondary terminations accumulate BEHIND it
+                    # via _capture_term — they can never replace it, and none
+                    # can escape past the ledger into the enclosing handler.
+                    _case_exc = None
+                    _diag_case_name = None
+                    try:
+                        run_job(cj, sub)
+                    except BaseException as _ce:
+                        _case_exc = _ce
+                    _case_primary = None
+                    if _case_exc is not None and not isinstance(_case_exc, Exception):
+                        _case_primary = _case_exc
+                    _insp_term = None
+
+                    def _ledger(_exc):
+                        nonlocal _insp_term
+                        if not isinstance(_exc, Exception):
+                            _insp_term = _capture_term(_insp_term, _exc)
+
+                    _event_set = False
+                    _event_unknown = False
+                    try:
+                        _event_set = bool(cj._worker_done.is_set())
+                    except BaseException as _ise:
+                        _event_set = False
+                        _event_unknown = True
+                        _ledger(_ise)
+                    _status = None
+                    _cerr = None
+                    _err_present = False
+                    _pend_unknown = True
+                    _pend = True
+                    _dur = False
+                    _inst_ok = True
+                    try:
+                        _inst = object.__getattribute__(cj, "__dict__")
+                        _status = _inst.get("status")
+                        _err_present = "error" in _inst
+                        _cerr = _inst.get("error")
+                        _praw = _inst.get("_registration_pending", _MISSING)
+                        if _praw is True:
+                            _pend = True
+                            _pend_unknown = False
+                        elif _praw is False:
+                            _pend = False
+                            _pend_unknown = False
+                        else:
+                            _pend = True
+                            _pend_unknown = True
+                        _dur = _inst.get("_durable_registration") is True
+                    except BaseException as _cise:
+                        _inst_ok = False
                         _pend = True
                         _pend_unknown = True
-                    _dur = _inst.get("_durable_registration") is True
-                except BaseException as _cise:
-                    _inst_ok = False
-                    _pend = True
-                    _pend_unknown = True
-                    _ledger(_cise)
-                # Reconciliation evidence is collected BEFORE any
-                # settlement/retirement decision (r75-r77, judge B).
-                # Exact Boolean instance evidence only: missing, null or
-                # malformed is UNKNOWN, never confirmed absence.
-                _child_indet = False
-                _indet_unknown = False
-                try:
-                    _ci = object.__getattribute__(cj, "__dict__")
-                    _iraw = _ci.get("_registration_indeterminate", _MISSING)
-                    if _iraw is True:
-                        _child_indet = True
-                    elif _iraw is False:
-                        _child_indet = False
-                    else:
+                        _ledger(_cise)
+                    # Reconciliation evidence is collected BEFORE any
+                    # settlement/retirement decision (r75-r77, judge B).
+                    # Exact Boolean instance evidence only: missing, null or
+                    # malformed is UNKNOWN, never confirmed absence.
+                    _child_indet = False
+                    _indet_unknown = False
+                    try:
+                        _ci = object.__getattribute__(cj, "__dict__")
+                        _iraw = _ci.get("_registration_indeterminate", _MISSING)
+                        if _iraw is True:
+                            _child_indet = True
+                        elif _iraw is False:
+                            _child_indet = False
+                        else:
+                            _indet_unknown = True
+                    except BaseException as _cie:
                         _indet_unknown = True
-                except BaseException as _cie:
-                    _indet_unknown = True
-                    _ledger(_cie)
-                # r84 (judge B): child registration uncertainty is
-                # tracked on the CHILD's case (named in the parent error
-                # below) — it never sets the PARENT's manifest flag.
-                # The parent flag is set only by the parent's own
-                # manifest transaction paths.
-                # r87/r88 (judge B2): record the case diagnostic AT
-                # OBSERVATION — whether the child returned or raised —
-                # and format it through the ONE case-aware formatter so
-                # ordinary, fallback, and persistence-error paths all
-                # carry the same named-case preservation warning.
-                if _child_indet:
-                    _diag_case_name = name
-                # Settlement ENFORCES every collected field (r76/r77),
-                # with every comparison guarded behind the ledger: a
-                # hostile __eq__/__bool__ can never replace the child's
-                # escaping termination. Contradictory done+error
-                # evidence and malformed error values are unresolved.
-                _terminal = False
-                _err_clean = False
-                _err_valid = False
-                _status_done = False
-                try:
-                    # Exact-bool conversions INSIDE the guard (r78):
-                    # a comparison returning a hostile object whose
-                    # __bool__ raises becomes unresolved evidence here,
-                    # never an escape past the child's primary.
-                    _terminal = bool(_status in ("done", "error"))
-                    _status_done = bool(_status == "done")
-                    # r78 (judge B): error evidence is VALID only when
-                    # present and None-or-string; missing/malformed is
-                    # unknown for EVERY terminal status. Clean (for
-                    # done acceptance) additionally requires no text.
-                    # r79 (judge B): EXACT type only. A str subclass with
-                    # a lying __bool__ is malformed evidence, never clean.
-                    _err_valid = bool(_err_present and (
-                        _cerr is None or type(_cerr) is str))
-                    if _cerr is None:
-                        _err_clean = True
-                    elif type(_cerr) is str and not _cerr:
-                        _err_clean = True
-                    else:
-                        _err_clean = False
-                    _err_clean = bool(_err_clean and _err_valid)
-                except BaseException as _vce:
-                    _ledger(_vce)
+                        _ledger(_cie)
+                    # r84 (judge B): child registration uncertainty is
+                    # tracked on the CHILD's case (named in the parent error
+                    # below) — it never sets the PARENT's manifest flag.
+                    # The parent flag is set only by the parent's own
+                    # manifest transaction paths.
+                    # r87/r88 (judge B2): record the case diagnostic AT
+                    # OBSERVATION — whether the child returned or raised —
+                    # and format it through the ONE case-aware formatter so
+                    # ordinary, fallback, and persistence-error paths all
+                    # carry the same named-case preservation warning.
+                    if _child_indet:
+                        _diag_case_name = name
+                    # Settlement ENFORCES every collected field (r76/r77),
+                    # with every comparison guarded behind the ledger: a
+                    # hostile __eq__/__bool__ can never replace the child's
+                    # escaping termination. Contradictory done+error
+                    # evidence and malformed error values are unresolved.
+                    _terminal = False
                     _err_clean = False
                     _err_valid = False
-                # Settlement (r77): a completed error-status child is
-                # legitimately settled (it retires, no wedge); the
-                # clean-error requirement gates ACCEPTANCE (done only).
-                # r84 (judge B): settlement requires the child to have
-                # entered the worker lifecycle — exact instance True.
-                # A latched event with missing/malformed lifecycle
-                # evidence is UNRESOLVED (the polling/shutdown readers
-                # agree), never accepted or retired.
-                _lc_raw = _MISSING
-                _lc_unknown = False
-                try:
-                    _lc_raw = _ci.get("_worker_lifecycle", _MISSING)
-                except BaseException as _lce:
-                    _lc_unknown = True
-                    _ledger(_lce)
-                _lc_entered = bool(_lc_raw is True and not _lc_unknown)
-                _settled = bool(_terminal and _event_set and _inst_ok
-                                and not _event_unknown and not _indet_unknown
-                                and _lc_entered
-                                and (not _pend_unknown)
-                                and (not _pend or _dur)
-                                and not _child_indet
-                                and _err_valid
-                                and (_err_clean or not _status_done))
-                _transition_ok = False
-                try:
-                    with _LOCK:
-                        try:
-                            cj._batch_unresolved = not _settled
-                        except BaseException as _bue:
-                            _ledger(_bue)
-                        # r77 (judge B): VERIFY the exact instance value.
-                        # An ignored assignment leaves the barrier wrong
-                        # and must fail the transition closed.
-                        try:
-                            _now = object.__getattribute__(cj, "__dict__").get(
-                                "_batch_unresolved")
-                        except BaseException as _ve:
-                            _ledger(_ve)
-                            _now = None
-                        _barrier_now = _now is (not _settled)
-                        _transition_ok = bool(_barrier_now)
-                        if _settled and _transition_ok:
+                    _status_done = False
+                    try:
+                        # Exact-bool conversions INSIDE the guard (r78):
+                        # a comparison returning a hostile object whose
+                        # __bool__ raises becomes unresolved evidence here,
+                        # never an escape past the child's primary.
+                        _terminal = bool(_status in ("done", "error"))
+                        _status_done = bool(_status == "done")
+                        # r78 (judge B): error evidence is VALID only when
+                        # present and None-or-string; missing/malformed is
+                        # unknown for EVERY terminal status. Clean (for
+                        # done acceptance) additionally requires no text.
+                        # r79 (judge B): EXACT type only. A str subclass with
+                        # a lying __bool__ is malformed evidence, never clean.
+                        _err_valid = bool(_err_present and (
+                            _cerr is None or type(_cerr) is str))
+                        if _cerr is None:
+                            _err_clean = True
+                        elif type(_cerr) is str and not _cerr:
+                            _err_clean = True
+                        else:
+                            _err_clean = False
+                        _err_clean = bool(_err_clean and _err_valid)
+                    except BaseException as _vce:
+                        _ledger(_vce)
+                        _err_clean = False
+                        _err_valid = False
+                    # Settlement (r77): a completed error-status child is
+                    # legitimately settled (it retires, no wedge); the
+                    # clean-error requirement gates ACCEPTANCE (done only).
+                    # r84 (judge B): settlement requires the child to have
+                    # entered the worker lifecycle — exact instance True.
+                    # A latched event with missing/malformed lifecycle
+                    # evidence is UNRESOLVED (the polling/shutdown readers
+                    # agree), never accepted or retired.
+                    _lc_raw = _MISSING
+                    _lc_unknown = False
+                    try:
+                        _lc_raw = _ci.get("_worker_lifecycle", _MISSING)
+                    except BaseException as _lce:
+                        _lc_unknown = True
+                        _ledger(_lce)
+                    _lc_entered = bool(_lc_raw is True and not _lc_unknown)
+                    _settled = bool(_terminal and _event_set and _inst_ok
+                                    and not _event_unknown and not _indet_unknown
+                                    and _lc_entered
+                                    and (not _pend_unknown)
+                                    and (not _pend or _dur)
+                                    and not _child_indet
+                                    and _err_valid
+                                    and (_err_clean or not _status_done))
+                    _transition_ok = False
+                    try:
+                        with _LOCK:
                             try:
-                                JOBS.pop(cj.id, None)
-                            except BaseException as _rpe:
-                                _ledger(_rpe)
-                                _transition_ok = False
-                        if not _transition_ok and not _settled:
-                            # Unresolved: barrier must read True; if the
-                            # verified value says otherwise, re-establish
-                            # and re-verify, else stay blocked as-is.
-                            if _now is not True:
+                                cj._batch_unresolved = not _settled
+                            except BaseException as _bue:
+                                _ledger(_bue)
+                            # r77 (judge B): VERIFY the exact instance value.
+                            # An ignored assignment leaves the barrier wrong
+                            # and must fail the transition closed.
+                            try:
+                                _now = object.__getattribute__(cj, "__dict__").get(
+                                    "_batch_unresolved")
+                            except BaseException as _ve:
+                                _ledger(_ve)
+                                _now = None
+                            _barrier_now = _now is (not _settled)
+                            _transition_ok = bool(_barrier_now)
+                            if _settled and _transition_ok:
+                                try:
+                                    JOBS.pop(cj.id, None)
+                                except BaseException as _rpe:
+                                    _ledger(_rpe)
+                                    _transition_ok = False
+                            if not _transition_ok and not _settled:
+                                # Unresolved: barrier must read True; if the
+                                # verified value says otherwise, re-establish
+                                # and re-verify, else stay blocked as-is.
+                                if _now is not True:
+                                    try:
+                                        cj.__dict__["_batch_unresolved"] = True
+                                    except BaseException as _bue2:
+                                        _ledger(_bue2)
+                            if not _transition_ok and _settled:
+                                # Settled but transition failed: re-block.
                                 try:
                                     cj.__dict__["_batch_unresolved"] = True
-                                except BaseException as _bue2:
-                                    _ledger(_bue2)
-                        if not _transition_ok and _settled:
-                            # Settled but transition failed: re-block.
+                                except BaseException as _bue3:
+                                    _ledger(_bue3)
+                    except BaseException as _rte:
+                        _ledger(_rte)
+                        _transition_ok = False
+                    # Acceptance is decided AFTER the locked transition
+                    # (r76): a failed barrier clear can never leave a
+                    # successful-looking case entering the manifest.
+                    _case_ok = bool(_settled and _transition_ok
+                                    and _status_done and _err_clean and _err_valid
+                                    and _event_set and not _event_unknown
+                                    and _inst_ok and not _pend_unknown
+                                    and (not _pend or _dur)
+                                    and not _indet_unknown and not _child_indet)
+                    if _case_primary is not None:
+                        # r85 (judge B2): carry a case-specific diagnostic
+                        # into the parent's terminal handler BEFORE the
+                        # termination propagates unchanged — the parent
+                        # error names the case; the manifest flag stays
+                        # clear (child uncertainty only).
+                        if _child_indet:
                             try:
-                                cj.__dict__["_batch_unresolved"] = True
-                            except BaseException as _bue3:
-                                _ledger(_bue3)
-                except BaseException as _rte:
-                    _ledger(_rte)
-                    _transition_ok = False
-                # Acceptance is decided AFTER the locked transition
-                # (r76): a failed barrier clear can never leave a
-                # successful-looking case entering the manifest.
-                _case_ok = bool(_settled and _transition_ok
-                                and _status_done and _err_clean and _err_valid
-                                and _event_set and not _event_unknown
-                                and _inst_ok and not _pend_unknown
-                                and (not _pend or _dur)
-                                and not _indet_unknown and not _child_indet)
-                if _case_primary is not None:
-                    # r85 (judge B2): carry a case-specific diagnostic
-                    # into the parent's terminal handler BEFORE the
-                    # termination propagates unchanged — the parent
-                    # error names the case; the manifest flag stays
-                    # clear (child uncertainty only).
-                    if _child_indet:
-                        try:
-                            _case_diag = (f"case {name} registration "
-                                          "indeterminate; artifacts preserved")
-                            job.log.append(_case_diag)
-                        except BaseException as _cdiag_e:
-                            _ledger(_cdiag_e)
-                        _diag_case_name = name
-                    raise _case_primary
-                if _insp_term is not None:
-                    raise _insp_term
-                _exc = _case_exc
-                if not _case_ok:
-                    try:
-                        job.log.extend(cj.log[-12:])
-                    except BaseException as _lge:
-                        _ledger(_lge)
+                                _case_diag = (f"case {name} registration "
+                                              "indeterminate; artifacts preserved")
+                                job.log.append(_case_diag)
+                            except BaseException as _cdiag_e:
+                                _ledger(_cdiag_e)
+                            _diag_case_name = name
+                        raise _case_primary
                     if _insp_term is not None:
                         raise _insp_term
-                    # r73-r76: never a bare "case ... failed: None".
-                    # r88/r89/r91 (judge B2): the case name and the
-                    # preservation warning are formatted ONCE (the name is
-                    # never repeated) with the warning BEFORE any bounded
-                    # child detail, so the downstream 200-char diagnostic
-                    # truncation can never cut the warning — even for the
-                    # longest supported (90-char) case name.
-                    if _child_indet:
-                        _detail = ""
-                        if isinstance(_cerr, str) and _cerr:
-                            _cd = str.__getitem__(_cerr, slice(0, 40))
-                            _detail = ("; " + _cd + "...") if len(_cerr) > 40 else ("; " + _cd)
-                        raise RuntimeError(
-                            f"case {name} registration indeterminate; "
-                            "artifacts preserved" + _detail)
-                    _why = _cerr
-                    if not isinstance(_why, str) or not _why:
-                        if _indet_unknown or _pend_unknown:
-                            _why = "case registration pending reconciliation"
-                        elif _settled:
-                            _why = "case worker reported an error without diagnostic text"
-                        else:
-                            _why = ("case worker did not complete"
-                                    if not _event_set else
-                                    "case registration pending reconciliation")
-                    raise RuntimeError(f"case {name} failed: {_why}")
-                if _exc is not None:
-                    raise _exc
-                r = cj.result
-                # C-grid reports SICN on the real core triangles; the legacy per-quad value
-                # is meaningless for the ultra-thin layer quads and would look alarming.
-                rows.append({"case": name, "knob": knob, "value": val, "nodes": r["nodes"],
-                             "quads": r["quads"], "triangles": r["triangles"],
-                             "min_sj": r.get("min_sj"),
-                             "min_sicn": r.get("min_core_sicn") if r.get("min_core_sicn") is not None else r["min_sicn"],
-                             "gates_pass": r.get("passed"), "msh": r["msh"],
-                             "boundary_mode": (r.get("_meta") or {}).get("boundary_mode", "free_air"),
-                             "fluent_msh": r.get("fluent_msh")})
-                if want_bundle:
-                    rows[-1]["fluent_journal"] = r["fluent_journal"]
-                    rows[-1]["settings"] = r.get("settings_md")
+                    _exc = _case_exc
+                    if not _case_ok:
+                        try:
+                            job.log.extend(cj.log[-12:])
+                        except BaseException as _lge:
+                            _ledger(_lge)
+                        if _insp_term is not None:
+                            raise _insp_term
+                        # r73-r76: never a bare "case ... failed: None".
+                        # r88/r89/r91 (judge B2): the case name and the
+                        # preservation warning are formatted ONCE (the name is
+                        # never repeated) with the warning BEFORE any bounded
+                        # child detail, so the downstream 200-char diagnostic
+                        # truncation can never cut the warning — even for the
+                        # longest supported (90-char) case name.
+                        if _child_indet:
+                            _detail = ""
+                            if isinstance(_cerr, str) and _cerr:
+                                _cd = str.__getitem__(_cerr, slice(0, 40))
+                                _detail = ("; " + _cd + "...") if len(_cerr) > 40 else ("; " + _cd)
+                            raise RuntimeError(
+                                f"case {name} registration indeterminate; "
+                                "artifacts preserved" + _detail)
+                        _why = _cerr
+                        if not isinstance(_why, str) or not _why:
+                            if _indet_unknown or _pend_unknown:
+                                _why = "case registration pending reconciliation"
+                            elif _settled:
+                                _why = "case worker reported an error without diagnostic text"
+                            else:
+                                _why = ("case worker did not complete"
+                                        if not _event_set else
+                                        "case registration pending reconciliation")
+                        raise RuntimeError(f"case {name} failed: {_why}")
+                    if _exc is not None:
+                        raise _exc
+                    r = cj.result
+                    # C-grid reports SICN on the real core triangles; the legacy per-quad value
+                    # is meaningless for the ultra-thin layer quads and would look alarming.
+                    rows.append({"case": name, "knob": knob, "value": val,
+                                 "nodes": r.get("nodes"),
+                                 "quads": r.get("quads"), "triangles": r.get("triangles"),
+                                 "min_sj": r.get("min_sj"),
+                                 "min_sicn": (r.get("min_core_sicn")
+                                              if r.get("min_core_sicn") is not None
+                                              else r.get("min_sicn")),
+                                 "gates_pass": r.get("passed"), "msh": r.get("msh"),
+                                 "boundary_mode": (r.get("_meta") or {}).get("boundary_mode", "free_air"),
+                                 "fluent_msh": r.get("fluent_msh")})
+                    if want_bundle:
+                        rows[-1]["fluent_journal"] = r.get("fluent_journal")
+                        rows[-1]["settings"] = r.get("settings_md")
+
+            except BaseException as _loop_exc:
+                if not isinstance(_loop_exc, Exception):
+                    raise
+                _batch_error = _loop_exc
+            if _batch_error is not None and not rows:
+                raise _batch_error
 
             # Manifest: write privately in this batch job's stage, publish a
             # job-owned immutable copy (registered), then the shared operator
@@ -4924,7 +5116,6 @@ def _run_batch(job: Job, payload: dict) -> None:
                             # net) must never remove the registered owned
                             # manifest or restore over the shared copy.
                             _manifest_registered = True
-                            _manifest_committed = True
                         except BaseException as _txn_exc:
                             # r62/r65 (judge B): record the PRIMARY before any
                             # rollback or cleanup; each operation is
@@ -5030,7 +5221,6 @@ def _run_batch(job: Job, payload: dict) -> None:
                                     and _manifest_candidate \
                                     and _manifest_matched:
                                 _manifest_registered = True
-                                _manifest_committed = True
                                 _primary_term = _note(job, "note: manifest registration landed before the failure; artifacts preserved", _primary_term)
                                 raise _primary_term if _primary_term is not None else _txn_exc
                             if _manifest_conflict and _manifest_commit_attempted:
@@ -5177,6 +5367,8 @@ def _run_batch(job: Job, payload: dict) -> None:
                     if _primary_term is None:
                         raise
             job.base = base
+            if _batch_error is not None:
+                raise _batch_error
             job.say(f"sweep complete: {len(rows)} cases", 1.0)
             job.complete("done")
         except BaseException as _term_exc:

@@ -7,19 +7,7 @@ import numpy as np
 import pytest
 
 from airmesh import cgrid, hexcore, mesher, placement, quality
-
-
-def sharp_section(angle=0):
-    t = np.linspace(0, np.pi, 91)
-    x = (1 + np.cos(t)) / 2
-    half = 0.6 * (0.2969*np.sqrt(x) - 0.1260*x - 0.3516*x**2
-                  + 0.2843*x**3 - 0.1036*x**4)
-    half[[0, -1]] = 0
-    camber = 0.06 * x * (1 - x)
-    wall = np.vstack([np.column_stack([x, camber + half]),
-                      np.column_stack([x, camber - half])[-2::-1]]) * 100
-    a = np.deg2rad(angle)
-    return wall @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]])
+from helpers import BE_123_125, read_mesh, sharp_section
 
 
 def test_outer_valence_check_rejects_third_quad_on_wall_vertex():
@@ -55,6 +43,7 @@ def test_solve_diagonals_relaxes_infeasible_hard_degree_range():
         points, quads, tris, {}, allowed, forced={0: 0}).tolist() == [0]
 
 
+@pytest.mark.slow
 def test_hexagonal_coarse_wall_falls_back_to_valid_core_algorithm(tmp_path):
     # A 17-station-per-surface wall is the app's default for a 33-point foil.
     # Algorithm 8's hex dual can miss the polygon quality floor here; the core
@@ -79,49 +68,7 @@ def test_hexagonal_coarse_wall_falls_back_to_valid_core_algorithm(tmp_path):
     assert result.metrics['cells'] > 0
 
 
-def read_mesh(path):
-    gmsh.initialize()
-    try:
-        gmsh.option.setNumber('General.Terminal', 0)
-        gmsh.open(str(path))
-        tags, xyz, _ = gmsh.model.mesh.getNodes()
-        order = np.argsort(tags)
-        xy = np.asarray(xyz).reshape(-1, 3)[order, :2]
-        index = {int(t): i for i, t in enumerate(np.asarray(tags)[order])}
-        etypes = list(gmsh.model.mesh.getElements(2)[0])
-        if 2 in etypes:
-            tris = np.array([[index[int(n)] for n in row] for row in
-                             gmsh.model.mesh.getElementsByType(2)[1].reshape(-1, 3)], dtype=int)
-        else:
-            tris = np.zeros((0, 3), dtype=int)
-        if 3 in etypes:
-            quads = np.array([[index[int(n)] for n in row] for row in
-                              gmsh.model.mesh.getElementsByType(3)[1].reshape(-1, 4)], dtype=int)
-        else:
-            quads = np.zeros((0, 4), dtype=int)
-        polys = []
-        if 34 in etypes:
-            _ptags, pnodes, pcounts = gmsh.model.mesh.getPolygons(-1)
-            pnodes = [int(n) for n in np.asarray(pnodes).ravel()]
-            pos = 0
-            for n in np.asarray(pcounts).ravel():
-                n = int(n)
-                polys.append(tuple(index[t] for t in pnodes[pos:pos + n]))
-                pos += n
-        zones = {}
-        for dim, tag in gmsh.model.getPhysicalGroups():
-            name = gmsh.model.getPhysicalName(dim, tag)
-            zones[name] = []
-            if dim == 1:
-                for ent in gmsh.model.getEntitiesForPhysicalGroup(dim, tag):
-                    edges = gmsh.model.mesh.getElementsByType(1, ent)[1]
-                    zones[name].extend(tuple(sorted(int(v) - 1 for v in edge))
-                                       for edge in edges.reshape(-1, 2))
-        return xy, quads, tris, polys, zones
-    finally:
-        gmsh.finalize()
-
-
+@pytest.mark.slow
 @pytest.mark.parametrize('mode', ['triangular', 'quadrilateral'])
 @pytest.mark.parametrize('angle,reverse,columns', [(0, False, 16), (18, True, 28), (-18, False, 20)])
 def test_cgrid_export_is_conforming_with_full_wall_layers(tmp_path, angle, reverse, columns, mode):
@@ -201,6 +148,7 @@ def test_cgrid_rejects_unsupported_geometry_or_parameters(tmp_path, variant, mes
     assert not out.exists()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize('mode', ['triangular', 'quadrilateral'])
 def test_two_elements_have_independent_fans_and_nose_guides(tmp_path, mode):
     walls = [sharp_section(), sharp_section(12) * 0.72 + [70, -18]]
@@ -210,8 +158,8 @@ def test_two_elements_have_independent_fans_and_nose_guides(tmp_path, mode):
     xy, quads, tris, polys, zones = read_mesh(out)
     assert len(zones['airfoil_1_wall']) == len(zones['airfoil_2_wall']) == 180
     assert result.metrics['cgrid_wake_quads'] == 620
-    # the horizontal split line is single-element only: in a stack every upstream
-    # ray meets the element ahead, so no nose guide is placed
+    # nose guides are computed then discarded (no structure lines), so the
+    # reported nose-guide count is 0
     assert result.metrics['cgrid_nose_guides'] == 0
     assert result.metrics['inverted'] == 0
     assert result.passed, result.gates
@@ -232,6 +180,7 @@ def test_two_elements_have_independent_fans_and_nose_guides(tmp_path, mode):
     assert result.metrics['cgrid_guides'] == result.metrics['cgrid_wake_guides']
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize('angle', [0, 12])
 def test_polyhedral_core_writes_convex_polygons_in_msh42(tmp_path, angle):
     wall = sharp_section(angle)
@@ -260,6 +209,7 @@ def test_polyhedral_core_writes_convex_polygons_in_msh42(tmp_path, angle):
         box_area - area(wall), rel=1e-9)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize('angle', [0, 12])
 def test_hexagonal_core_is_hexagon_dominant_and_conforming(tmp_path, angle):
     """The separate hex topology writes a dual polygon core whose majority cells are hexagons."""
@@ -296,6 +246,7 @@ def test_hexagonal_core_is_hexagon_dominant_and_conforming(tmp_path, angle):
         edge for boundary in zones.values() for edge in boundary}
 
 
+@pytest.mark.slow
 def test_hexagonal_two_elements_build_and_pass(tmp_path):
     walls = [sharp_section(), sharp_section(12) * 0.72 + [70, -18]]
     p = mesher.MeshParams(topology='hexagonal', layers=16, cgrid_wake_columns=20)
@@ -325,43 +276,7 @@ def test_metrics_report_the_worst_quad_angle():
     assert m["quads_below_15deg"] == 1
 
 
-BE_123_125 = """Be 123-125 Benzing
-1.00000000 0.00100000
-0.95000000 0.03600000
-0.90000000 0.06360000
-0.80000000 0.10580000
-0.70000000 0.13660000
-0.60000000 0.15910000
-0.50000000 0.17200000
-0.40000000 0.17360000
-0.30000000 0.16500000
-0.20000000 0.14530000
-0.15000000 0.12920000
-0.10000000 0.10670000
-0.07500000 0.09210000
-0.05000000 0.07420000
-0.02500000 0.05120000
-0.01250000 0.03610000
-0.00000000 0.00640000
-0.01250000 -0.00670000
-0.02500000 -0.00720000
-0.05000000 -0.00330000
-0.07500000 0.00240000
-0.10000000 0.00830000
-0.15000000 0.01930000
-0.20000000 0.02860000
-0.30000000 0.04420000
-0.40000000 0.05770000
-0.50000000 0.06790000
-0.60000000 0.07340000
-0.70000000 0.07470000
-0.80000000 0.07000000
-0.90000000 0.05020000
-0.95000000 0.03080000
-1.00000000 0.00000000
-"""
-
-
+@pytest.mark.slow
 def test_hexagonal_core_domain_walls_are_upright_pentagons(tmp_path):
     """Outer wall cells should be uniform house pentagons, not leaning stars."""
     wall = sharp_section()
@@ -399,6 +314,7 @@ def test_hexagonal_core_domain_walls_are_upright_pentagons(tmp_path):
         assert angle.min() >= 75.0 and angle.max() <= 130.0, angle
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize('mode', ['triangular', 'quadrilateral', 'hexagonal', 'polyhedral'])
 def test_shallow_domain_with_oversized_min_size_still_passes(tmp_path, mode):
     """A shallow top clips a tilted wake guide; a 20 mm floor against a 0.09 mm
@@ -463,6 +379,7 @@ BE_123_155 = """Be 123-155 Benzing
 """
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize('mode,n', [
     ('triangular', 80), ('quadrilateral', 100), ('polyhedral', 100), ('hexagonal', 100)])
 def test_high_surface_points_with_default_clustering_pass(tmp_path, mode, n):
@@ -488,6 +405,7 @@ def test_high_surface_points_with_default_clustering_pass(tmp_path, mode, n):
     else:
         assert result.metrics['min_core_sicn'] >= quality.SICN_GATE
 
+@pytest.mark.slow
 def test_hexagonal_inner_layer_cells_follow_inflation_normals(tmp_path):
     """Hex core cells leaving the airfoil inflation strips must be perpendicular
     to the layer lines (uniform upright cells, not leaning sideways)."""

@@ -100,7 +100,10 @@ def cap_aspect(xy: np.ndarray, quads: np.ndarray, free: np.ndarray, cap: float,
     # worse than the input's, and the SJ floor is reported separately so a
     # caller can decide whether the widening is acceptable.
     finite = bool(np.isfinite(moved).all())
-    valid = bool(finite and sj_after > 0.0 and after.max() <= before.max())
+    # The SJ floor is part of validity: a candidate that widens the slivers at
+    # the cost of folding or softening a corner below the mesh floor is rejected
+    # and the original grid returned.
+    valid = bool(finite and sj_after >= sj_floor and after.max() <= before.max())
     out = moved if valid else xy
     after_out = after if valid else before
     sj_out = sj_after if valid else sj_before
@@ -159,4 +162,9 @@ def apply_to_grid(xy, quads, n_core, box, cap, sj_floor=0.2):
     # Keep cap_aspect's ok (it also encodes the SJ floor and the validity of the
     # returned grid); only AND the measured cap status into it.
     info["ok"] = bool(info.get("ok", True) and cap_met)
+    if not info["ok"]:
+        raise ValueError(
+            f"aspect cap {cap:g} could not be met without violating the SJ floor "
+            f"(max aspect {info.get('max_before')} -> {info.get('max_after')}, "
+            f"min sj {info.get('sj_before')} -> {info.get('sj_after')})")
     return returned, info

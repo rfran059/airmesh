@@ -55,14 +55,26 @@ def read_msh(msh: str | Path) -> tuple[np.ndarray, np.ndarray, np.ndarray,
             raise ValueError("no cells in this mesh")
 
         boundary: dict[str, list] = {}
-        for name in [n for n in _physical_names(gmsh) if n]:
+        # A physical name can be shared by several groups (and therefore appear
+        # repeatedly in _physical_names): process each name once, and gather the
+        # 1D elements across ALL node blocks/entities of that name.
+        seen: set[str] = set()
+        for name in _physical_names(gmsh):
+            if not name or name in seen:
+                continue
+            seen.add(name)
             for dim, tag in gmsh.model.getEntitiesForPhysicalName(name):
                 if dim != 1:
                     continue
-                _, _, nodes = gmsh.model.mesh.getElements(dim, tag)
-                edges = np.array([row[int(v)] for v in np.asarray(nodes[0] if nodes else []).ravel()],
-                                 dtype=int).reshape(-1, 2)
-                boundary.setdefault(name, []).extend(map(tuple, edges.tolist()))
+                types, _, node_blocks = gmsh.model.mesh.getElements(dim, tag)
+                for kind, block in zip(types, node_blocks):
+                    if kind != 1:
+                        continue
+                    values = [row[int(v)] for v in np.asarray(block).ravel()]
+                    if not values:
+                        continue
+                    edges = np.array(values, dtype=int).reshape(-1, 2)
+                    boundary.setdefault(name, []).extend(map(tuple, edges.tolist()))
         return (xy, np.vstack(quads) if quads else np.empty((0, 4), int),
                 np.vstack(tris) if tris else np.empty((0, 3), int), boundary, polys)
     finally:
@@ -79,7 +91,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="convert an airmesh .msh to Fluent 2D")
     ap.add_argument("--msh", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--boundary-mode", choices=("free_air", "ground_effect", "wind_tunnel"),
+    from .presets import BOUNDARY_MODES
+
+    ap.add_argument("--boundary-mode", choices=BOUNDARY_MODES,
                     default="free_air",
                     help="top/bottom boundary preset for the Fluent export")
     args = ap.parse_args(argv)

@@ -95,7 +95,10 @@ def _map(elements, max_size_mm, dy1_mm, layers, growth, core_far_mult, wake,
     allp = np.vstack(elements)
     xmin, ymin = allp.min(axis=0)
     xmax, ymax = allp.max(axis=0)
-    chord = float(xmax - xmin) or 1.0
+    # The domain and wake scale with the main element's chord, not with the
+    # combined bounding box of every element (an aft flap far downstream would
+    # otherwise inflate the whole domain and every wake width).
+    chord = float(np.ptp(elements[0][:, 0])) or 1.0
     x0, x1 = xmin - inlet_c * chord, xmax + outlet_c * chord
     y0, y1 = ymin - bottom_c * chord, ymax + top_c * chord
 

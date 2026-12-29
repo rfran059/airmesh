@@ -4,7 +4,12 @@
 import { chromium } from "playwright-core";
 
 const BASE = process.env.AIRMESH_BASE || "http://127.0.0.9:8090/";
-const JOB = process.env.AIRMESH_SMOKE_JOB || "6166d935db7b";
+const JOB = process.env.AIRMESH_SMOKE_JOB;
+if (!JOB) {
+  console.error("usage: AIRMESH_SMOKE_JOB=<completed-job-id> node e2e_overview.mjs");
+  console.error("  optional: AIRMESH_BASE=<url>  AIRMESH_CHROME=<chrome executable>");
+  process.exit(2);
+}
 const CHROME = process.env.AIRMESH_CHROME || undefined;
 
 const job = await (await fetch(`${BASE}api/jobs/${JOB}`)).json();

@@ -13,7 +13,9 @@ Two positioning modes, selected per element:
     The element hangs off the element before it in the list: ``dx_c, dy_c`` are
     gaps measured along that element's chord and normal, anchored either
     leading-edge-to-leading-edge (``anchor="front"``) or tail-to-leading-edge
-    (``anchor="tail"``, the default: spacing measured TE -> LE). ``aoa_deg`` is
+    (``anchor="tail"``, the default: spacing measured TE -> LE).  Both gaps are
+    scaled by the **main** chord (element 0), even when the previous element has
+    a different chord: the stack is referenced to one length.  ``aoa_deg`` is
     added to the previous element's angle, so every incidence change carries
     through the rest of the stack.
 
@@ -73,7 +75,7 @@ def camber_line(foil: Airfoil, stations: int = 201) -> tuple[np.ndarray, np.ndar
     sign on a symmetric section.
     """
     f = foil.normalized()
-    up, lo = f.split()                        # TE->LE and LE->TE
+    up, lo = f.full_split()                   # TE->LE and LE->TE, TE station kept
     te = f.te_mid
     le = f.le
     axis = te - le
@@ -108,7 +110,9 @@ def camber_sign(foil: Airfoil, tol: float = 1e-6) -> float:
     span = float(s[-1] - s[0])
     mean = (float(np.sum(0.5 * (z[1:] + z[:-1]) * np.diff(s))) / span
             if span > 0 else 0.0)
-    return 1.0 if mean > tol else -1.0
+    if abs(mean) <= tol:
+        return 0.0                     # symmetric within tolerance: neither sign
+    return 1.0 if mean > 0 else -1.0
 
 
 def _mirror(foil: Airfoil) -> Airfoil:
@@ -158,94 +162,140 @@ def _smooth_file(path: Path, version: tuple[int, int], density: int,
     return points
 
 
+def _finite(name: str, value) -> float:
+    """Float coercion that turns bad numerics into ValueError (API 400)."""
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite number")
+    try:
+        out = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a finite number") from exc
+    if not np.isfinite(out):
+        raise ValueError(f"{name} must be a finite number")
+    return out
+
+
+def normalise_mirror(value) -> bool | str | None:
+    """Canonical ``mirror`` setting: ``'auto'``, ``True``, ``False`` or ``None``.
+
+    Strings are accepted case-insensitively (``"AUTO"``, ``"True"``, ...); any
+    other value is rejected rather than silently treated as "as drawn".
+    """
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        key = value.strip().lower()
+        if key == "auto":
+            return "auto"
+        if key == "true":
+            return True
+        if key == "false":
+            return False
+    raise ValueError("mirror must be 'auto', True, False or None")
+
+
 def prepare(spec: ElementSpec) -> Airfoil:
     """Parse + resample + normalize to unit chord + scale to ``chord_mm``.
 
     ``te_gap_c`` opens the trailing edge by that fraction of chord (half each
     side), turning the zero-thickness cusp into a short flat face — the usual
     fix for sliver cells at a closed trailing edge.
+
+    The result is returned, never cached on ``spec``: an ``ElementSpec`` is a
+    mutable request (``n_per_surface``, ``chord_mm`` and friends change between
+    retries), so a cached contour goes stale the moment a field is edited.  A
+    caller that wants to keep the outline stores the returned :class:`Airfoil`.
+    A pre-built ``spec.foil`` is still honoured as *input* geometry.
     """
-    if spec.foil is None:
-        foil = load(spec.path, name=spec.name)
-        target_n = spec.n_per_surface
-        if spec.spline:
-            # Smooth outline ON: sample the interpolating spline at 4x the
-            # requested stations per side.  The 4x ceiling is the documented
-            # station cap for the geometry-layer wall; using it as the sample
-            # target makes it independent of how many knots the source file had
-            # (sparse open sections such as Be 183-055 used to plateau at their
-            # knot count until Surface pts exceeded that count).
-            target_n = 4 * max(1, int(spec.n_per_surface))
-            leading_edge = np.asarray(foil.le, dtype=float)
-            path = Path(spec.path).resolve()
-            stat = path.stat()
-            density = max(1, int(spec.spline_density))
-            smooth = _smooth_file(path, (stat.st_mtime_ns, stat.st_size),
-                                  density, 2 * target_n)
-            leading_index = int(np.argmin(np.linalg.norm(
-                smooth - leading_edge, axis=1)))
-            foil = Airfoil(
-                name=foil.name, coords=smooth, chord=foil.chord,
-                closed_te=foil.closed_te, te_gap=foil.te_gap,
-                source=foil.source, points_in=foil.points_in,
-                le_index=leading_index,
-                notes=[*foil.notes,
-                       f"spline outline: {len(smooth)} point arclength cubic "
-                       f"({density}/edge)"])
-        # Classify camber before resampling: the sign is an integral over the
-        # section's own surfaces, so it must not depend on how many stations the
-        # resampler happened to put on each side (and it is evaluated once).
-        auto_flip = spec.mirror == "auto" and camber_sign(foil) > 0
-        foil = resample(foil, n_per_surface=target_n, close_te=spec.close_te,
-                        cluster=spec.nose_cluster)
-        foil = foil.normalized()
-        if auto_flip:                      # drawn as a lifting wing -> invert for downforce
-            foil = _mirror(foil)
-        elif spec.mirror is True:
-            foil = _mirror(foil)
-        foil = foil.scaled_to(spec.chord_mm)
-        if spec.te_gap_c > 0:
-            gap = spec.te_gap_c * foil.chord
-            c = foil.coords.copy()
-            # Open the TE symmetrically about its own mid-point. Using a fixed ±y shift
-            # self-intersected the loop whenever the contour ran lower-surface-first
-            # (the hole went invalid and the fluid surface meshed to nothing). Deriving
-            # the axis from the two TE points — or from the chord normal when they
-            # coincide, as on a sharp cusp — always opens outward by exactly `gap`.
-            te_mid = 0.5 * (c[0] + c[-1])
-            dv = c[0] - c[-1]
-            n = float(np.hypot(dv[0], dv[1]))
-            if n < 1e-9:
-                # Sharp cusp: no TE face exists to widen, so open across the
-                # chord normal through the true TE midpoint.  Using the two
-                # points adjacent to the TE gave a vector that runs *across*
-                # the section, so its perpendicular lay along the chord and the
-                # tips were pushed streamwise instead of apart.
-                le = c[foil._leading_index()]
-                chord_v = te_mid - le
-                m = float(np.hypot(chord_v[0], chord_v[1]))
-                if m < 1e-12:
-                    raise ValueError(
-                        f"{foil.name}: cannot open a blunt TE on a degenerate chord")
-                tangent = chord_v / m
-                normal = np.array([-tangent[1], tangent[0]])
-                # Polarity: keep the c[0] tip on the surface it closes.  c[1] is
-                # the next station of that surface, so its side picks the sign.
-                step = c[1] - le
-                side = tangent[0] * step[1] - tangent[1] * step[0]
-                if side < 0:
-                    normal = -normal
-                dv = normal * gap
-            else:
-                dv = dv / n * gap     # a real TE face: open along its own axis
-            c[0] = te_mid + 0.5 * dv
-            c[-1] = te_mid - 0.5 * dv
-            foil = Airfoil(name=foil.name, coords=c, chord=foil.chord, closed_te=False,
-                           te_gap=gap, source=foil.source, points_in=foil.points_in,
-                           le_index=foil.le_index,
-                           notes=[*foil.notes, f"blunt TE: {gap:.4f} mm"])
-        spec.foil = foil
-    return spec.foil
+    chord_mm = _finite("chord_mm", spec.chord_mm)
+    if chord_mm <= 0:
+        raise ValueError("chord_mm must be a finite positive number")
+    for key in ("dx_c", "dy_c", "pivot_frac"):
+        _finite(key, getattr(spec, key))
+    te_gap_c = _finite("te_gap_c", spec.te_gap_c)
+    if not 0.0 <= te_gap_c <= 0.05:
+        raise ValueError("te_gap_c must be between 0 and 0.05 chords")
+    mirror = normalise_mirror(spec.mirror)
+    if spec.foil is not None:
+        return spec.foil
+
+    foil = load(spec.path, name=spec.name)
+    target_n = spec.n_per_surface
+    if spec.spline:
+        # Smooth outline ON: sample the interpolating spline at 4x the
+        # requested stations per side.  The 4x ceiling is the documented
+        # station cap for the geometry-layer wall; using it as the sample
+        # target makes it independent of how many knots the source file had
+        # (sparse open sections such as Be 183-055 used to plateau at their
+        # knot count until Surface pts exceeded that count).
+        target_n = 4 * max(1, int(spec.n_per_surface))
+        leading_edge = np.asarray(foil.le, dtype=float)
+        path = Path(spec.path).resolve()
+        stat = path.stat()
+        density = max(1, int(spec.spline_density))
+        smooth = _smooth_file(path, (stat.st_mtime_ns, stat.st_size),
+                              density, 2 * target_n)
+        leading_index = int(np.argmin(np.linalg.norm(
+            smooth - leading_edge, axis=1)))
+        foil = Airfoil(
+            name=foil.name, coords=smooth, chord=foil.chord,
+            closed_te=foil.closed_te, te_gap=foil.te_gap,
+            source=foil.source, points_in=foil.points_in,
+            le_index=leading_index,
+            notes=[*foil.notes,
+                   f"spline outline: {len(smooth)} point arclength cubic "
+                   f"({density}/edge)"])
+    # Classify camber before resampling: the sign is an integral over the
+    # section's own surfaces, so it must not depend on how many stations the
+    # resampler happened to put on each side (and it is evaluated once).
+    auto_flip = mirror == "auto" and camber_sign(foil) > 0
+    foil = resample(foil, n_per_surface=target_n, close_te=spec.close_te,
+                    cluster=spec.nose_cluster)
+    foil = foil.normalized()
+    if auto_flip or mirror is True:        # drawn as a lifting wing -> invert for downforce
+        foil = _mirror(foil)
+    foil = foil.scaled_to(chord_mm)
+    if te_gap_c > 0:
+        gap = te_gap_c * foil.chord
+        c = foil.coords.copy()
+        # Open the TE symmetrically about its own mid-point. Using a fixed ±y shift
+        # self-intersected the loop whenever the contour ran lower-surface-first
+        # (the hole went invalid and the fluid surface meshed to nothing). Deriving
+        # the axis from the two TE points — or from the chord normal when they
+        # coincide, as on a sharp cusp — always opens outward by exactly `gap`.
+        te_mid = 0.5 * (c[0] + c[-1])
+        dv = c[0] - c[-1]
+        n = float(np.hypot(dv[0], dv[1]))
+        if n < 1e-9:
+            # Sharp cusp: no TE face exists to widen, so open across the
+            # chord normal through the true TE midpoint.  Using the two
+            # points adjacent to the TE gave a vector that runs *across*
+            # the section, so its perpendicular lay along the chord and the
+            # tips were pushed streamwise instead of apart.
+            le = c[foil._leading_index()]
+            chord_v = te_mid - le
+            m = float(np.hypot(chord_v[0], chord_v[1]))
+            if m < 1e-12:
+                raise ValueError(
+                    f"{foil.name}: cannot open a blunt TE on a degenerate chord")
+            tangent = chord_v / m
+            normal = np.array([-tangent[1], tangent[0]])
+            # Polarity: keep the c[0] tip on the surface it closes.  c[1] is
+            # the next station of that surface, so its side picks the sign.
+            step = c[1] - le
+            side = tangent[0] * step[1] - tangent[1] * step[0]
+            if side < 0:
+                normal = -normal
+            dv = normal * gap
+        else:
+            dv = dv / n * gap     # a real TE face: open along its own axis
+        c[0] = te_mid + 0.5 * dv
+        c[-1] = te_mid - 0.5 * dv
+        foil = Airfoil(name=foil.name, coords=c, chord=foil.chord, closed_te=False,
+                       te_gap=gap, source=foil.source, points_in=foil.points_in,
+                       le_index=foil.le_index,
+                       notes=[*foil.notes, f"blunt TE: {gap:.4f} mm"])
+    return foil
 
 
 def place(specs: list[ElementSpec], stack_aoa_deg: float = 0.0) -> list[np.ndarray]:
@@ -276,6 +326,8 @@ def place(specs: list[ElementSpec], stack_aoa_deg: float = 0.0) -> list[np.ndarr
             angle = prev_angle + spec.aoa_deg
             chord_normal = np.array([-prev_dir[1], prev_dir[0]])
             base = prev_le if spec.anchor == "front" else prev_te
+            # Relative gaps scale by the MAIN chord, not the previous element's:
+            # the stack is referenced to one length even on unequal chords.
             le_target = (base + prev_dir * (spec.dx_c * main_chord)
                          + chord_normal * (spec.dy_c * main_chord))
             rotated = _rotate(foil.coords, angle, pivot)
@@ -293,6 +345,17 @@ def place(specs: list[ElementSpec], stack_aoa_deg: float = 0.0) -> list[np.ndarr
     return [_dedupe(p) for p in out]
 
 
+def _contour_scale(pts: np.ndarray) -> float:
+    """Length scale of a contour: its bounding-box diagonal.
+
+    Using the x extent made the tolerance collapse on a contour that is pitched
+    or chord-vertical, so coincident stations survived and the inflation builder
+    rejected the loop.
+    """
+    p = np.asarray(pts, dtype=float)
+    return float(np.hypot(*np.ptp(p, axis=0))) or 1.0
+
+
 def _dedupe(pts: np.ndarray, rel: float = 1e-7) -> np.ndarray:
     """Drop consecutive points that coincide.
 
@@ -300,11 +363,12 @@ def _dedupe(pts: np.ndarray, rel: float = 1e-7) -> np.ndarray:
     error. The inflation builder rejects a contour that doubles back, so clean it here:
     the C-grid needs one distinct point per surface station.
     """
-    keep = np.r_[True, np.linalg.norm(np.diff(pts, axis=0), axis=1) > rel * chord_of(pts)]
+    tol = rel * _contour_scale(pts)
+    keep = np.r_[True, np.linalg.norm(np.diff(pts, axis=0), axis=1) > tol]
     if keep.sum() < 4:
         return pts
     out = pts[keep]
-    if np.linalg.norm(out[0] - out[-1]) > rel * chord_of(pts):
+    if np.linalg.norm(out[0] - out[-1]) > tol:
         out = np.vstack((out, out[0]))
     else:
         out[-1] = out[0]

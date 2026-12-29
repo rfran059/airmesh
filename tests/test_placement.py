@@ -1,16 +1,11 @@
-import os
-from pathlib import Path
-
 import numpy as np
 import pytest
 
 from airmesh import placement
+from helpers import fixture
 
-DL = Path(os.path.expanduser("~")) / "Downloads"
-MAIN = DL / "naca2405.txt"
-FLAP = DL / "naca2405_xyz.txt"
-
-pytestmark = pytest.mark.skipif(not MAIN.exists(), reason="sample files missing")
+MAIN = fixture("naca2405.txt")
+FLAP = fixture("naca2405_xyz.txt")
 
 
 def _specs():

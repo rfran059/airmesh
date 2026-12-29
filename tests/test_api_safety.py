@@ -1,13 +1,362 @@
 """Security/robustness regressions: artifact paths and job-state snapshots."""
 
 from __future__ import annotations
-
-import tempfile
-from pathlib import Path
-
-import pytest
+from airmesh import api as _ap_e
+from airmesh import api as _api82f
+from airmesh import api as _api83f
+from airmesh import api as _api84c
+from airmesh import api as _api85a
+from airmesh import api as _api85b
+from airmesh import api as _api88b
+from airmesh import api as _api89b
+from airmesh import api as _api9
+from airmesh import api as _api91
+from airmesh import api as _api92b
+from airmesh import api as _api92c
+from airmesh import api as _api97
+from airmesh import api as _api97b
+from airmesh import api as _api97t
+from airmesh import api as _api98
+from airmesh import api as _apim
+from airmesh import api as _apl
+from airmesh import api as _apx
+from airmesh import gmsh_open as _G93
+from airmesh import output as _O91c
+from airmesh import output as _o65c
+from airmesh import output as _o65e
+from airmesh import output as _o66c
+from airmesh import output as _o67b
+from airmesh import output as _o67d
+from airmesh import output as _o67e
+from airmesh import output as _o67g
+from airmesh import output as _o68a
+from airmesh import output as _o69a
+from airmesh import output as _o70a
+from airmesh import output as _o70b
+from airmesh import output as _o71a
+from airmesh import output as _o73a
+from airmesh import output as _o74a
+from airmesh import output as _o75a
+from airmesh import output as _o76a
+from airmesh import output as _o77a
+from airmesh import output as _o77e
+from airmesh import output as _o80a
+from airmesh import output as _o83a
+from airmesh import output as _o83f
+from airmesh import output as _o84c
+from airmesh import output as _o85a
+from airmesh import output as _o85b
+from airmesh import output as _oj2
+from airmesh import output as _opo
+from airmesh import output as _oq9
+from airmesh import output as _outp9
+from airmesh import output as _oz
+from airmesh import runner as R
+from airmesh import runner as _R69a
+from airmesh import runner as _R69b
+from airmesh import runner as _R69c
+from airmesh import runner as _R69d
+from airmesh import runner as _R69e
+from airmesh import runner as _R69f
+from airmesh import runner as _R69fb
+from airmesh import runner as _R69g
+from airmesh import runner as _R70a
+from airmesh import runner as _R70b
+from airmesh import runner as _R70c
+from airmesh import runner as _R70d
+from airmesh import runner as _R70e
+from airmesh import runner as _R70f
+from airmesh import runner as _R71a
+from airmesh import runner as _R72a
+from airmesh import runner as _R72b
+from airmesh import runner as _R73a
+from airmesh import runner as _R73b
+from airmesh import runner as _R74a
+from airmesh import runner as _R74b
+from airmesh import runner as _R75a
+from airmesh import runner as _R75b
+from airmesh import runner as _R75c
+from airmesh import runner as _R76a
+from airmesh import runner as _R76b
+from airmesh import runner as _R76c
+from airmesh import runner as _R76d
+from airmesh import runner as _R76e
+from airmesh import runner as _R76f
+from airmesh import runner as _R77a
+from airmesh import runner as _R77b
+from airmesh import runner as _R77c
+from airmesh import runner as _R77d
+from airmesh import runner as _R77e
+from airmesh import runner as _R78a
+from airmesh import runner as _R78b
+from airmesh import runner as _R78c
+from airmesh import runner as _R78d
+from airmesh import runner as _R78e
+from airmesh import runner as _R79a
+from airmesh import runner as _R79b
+from airmesh import runner as _R79c
+from airmesh import runner as _R79d
+from airmesh import runner as _R79e
+from airmesh import runner as _R80a
+from airmesh import runner as _R80b
+from airmesh import runner as _R80c
+from airmesh import runner as _R80d
+from airmesh import runner as _R81a
+from airmesh import runner as _R81b
+from airmesh import runner as _R82a
+from airmesh import runner as _R82b
+from airmesh import runner as _R82c
+from airmesh import runner as _R82d
+from airmesh import runner as _R82e
+from airmesh import runner as _R83a
+from airmesh import runner as _R83b
+from airmesh import runner as _R83c
+from airmesh import runner as _R84a
+from airmesh import runner as _R84b
+from airmesh import runner as _R85c
+from airmesh import runner as _R86a
+from airmesh import runner as _R86b
+from airmesh import runner as _R87b
+from airmesh import runner as _R88a
+from airmesh import runner as _R88c
+from airmesh import runner as _R89a
+from airmesh import runner as _R89c
+from airmesh import runner as _R91b
+from airmesh import runner as _R91c
+from airmesh import runner as _R92a
+from airmesh import runner as _R92b
+from airmesh import runner as _R93b
+from airmesh import runner as _R94
+from airmesh import runner as _R94b
+from airmesh import runner as _R94c
+from airmesh import runner as _R95
+from airmesh import runner as _r
+from airmesh import runner as _r10
+from airmesh import runner as _r2
+from airmesh import runner as _r65
+from airmesh import runner as _r65b
+from airmesh import runner as _r65c
+from airmesh import runner as _r65d
+from airmesh import runner as _r65e
+from airmesh import runner as _r66
+from airmesh import runner as _r66c
+from airmesh import runner as _r67b
+from airmesh import runner as _r67c
+from airmesh import runner as _r67d
+from airmesh import runner as _r67e
+from airmesh import runner as _r67f
+from airmesh import runner as _r67g
+from airmesh import runner as _r68a
+from airmesh import runner as _r68b
+from airmesh import runner as _r68c
+from airmesh import runner as _r68d
+from airmesh import runner as _r68e
+from airmesh import runner as _r7
+from airmesh import runner as _r8
+from airmesh import runner as _r82f
+from airmesh import runner as _r83f
+from airmesh import runner as _r84c
+from airmesh import runner as _r85a
+from airmesh import runner as _r85b
+from airmesh import runner as _r88b
+from airmesh import runner as _r89b
+from airmesh import runner as _r9
+from airmesh import runner as _r_e
+from airmesh import runner as _rbm
+from airmesh import runner as _rc
+from airmesh import runner as _rf
+from airmesh import runner as _rf3
+from airmesh import runner as _rf4
+from airmesh import runner as _rf5
+from airmesh import runner as _rh
+from airmesh import runner as _rj
+from airmesh import runner as _rj2
+from airmesh import runner as _rk
+from airmesh import runner as _rl
+from airmesh import runner as _rm
+from airmesh import runner as _ro
+from airmesh import runner as _rp9
+from airmesh import runner as _rpo
+from airmesh import runner as _rq9
+from airmesh import runner as _rs
+from airmesh import runner as _rw
+from airmesh import runner as _rx
+from airmesh import runner as _rz
+from airmesh.runner import _safe_term_text
+from collections import OrderedDict as _OD96c
+from collections import OrderedDict as _OD97
+from collections import OrderedDict as _OD98
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from pathlib import Path
+from pathlib import Path as _P
+from pathlib import Path as _P10
+from pathlib import Path as _P2
+from pathlib import Path as _P3
+from pathlib import Path as _Pc
+from pathlib import Path as _Ph
+from pathlib import Path as _Pk
+from pathlib import Path as _Pm
+from pathlib import Path as _Po
+from types import SimpleNamespace
+import asyncio
+import asyncio as _aio
+import asyncio as _aio68
+import asyncio as _aio_r56
+import builtins as _builtins
+import contextlib as _contextlib_r56
+import csv as _csv65
+import csv as _csvm
+import functools as _ft_r56
+import gc as _gc
+import hashlib as _hl
+import hmac as _hmac
+import hmac as _hmac68
+import hmac as _hmac68b
+import hmac as _hmac69
+import hmac as _hmac69b
+import hmac as _hmac81
+import hmac as _hmac89
+import hmac as _hmac93
+import hmac as _hmac96b
+import hmac as _hmac97
+import hmac as _hmac97b
+import importlib
+import importlib.metadata as _md
+import importlib.util as _ilu91
+import importlib.util as _ilu92b
+import importlib.util as _ilu96c
+import json as _j
+import json as _j69
+import json as _j77
+import json as _j79
+import json as _json
+import json as _json3
+import json as _json65
+import json as _json66
+import json as _json67
+import json as _json67b
+import json as _json67c
+import math as _m
+import math as _math
+import os
+import os as _os
+import os as _os4
+import os as _os91
+import os as _os92b
+import os as _os93g
+import pytest
+from helpers import _Terminator, persist_spy
+import pytest as _pt
+import pytest as _pt10
+import pytest as _pt65
+import pytest as _pt65b
+import pytest as _pt65c
+import pytest as _pt65e
+import pytest as _pt66
+import pytest as _pt66c
+import pytest as _pt67c
+import pytest as _pt67d
+import pytest as _pt67e
+import pytest as _pt67f
+import pytest as _pt68
+import pytest as _pt69
+import pytest as _pt7
+import pytest as _pt8
+import pytest as _pt81
+import pytest as _pt82
+import pytest as _pt82f
+import pytest as _pt83a
+import pytest as _pt83f
+import pytest as _pt84c
+import pytest as _pt85a
+import pytest as _pt85b
+import pytest as _pt85c
+import pytest as _pt86a
+import pytest as _pt86b
+import pytest as _pt87b
+import pytest as _pt88a
+import pytest as _pt88b
+import pytest as _pt89a
+import pytest as _pt89b
+import pytest as _pt9
+import pytest as _pt91b
+import pytest as _pt92
+import pytest as _pt92b
+import pytest as _pt93
+import pytest as _pt93b
+import pytest as _pt94
+import pytest as _pt94b
+import pytest as _pt94c
+import pytest as _pt95
+import pytest as _ptb
+import pytest as _ptc
+import pytest as _ptf
+import pytest as _ptf2
+import pytest as _ptf3
+import pytest as _pth
+import pytest as _ptj
+import pytest as _ptk
+import pytest as _ptl
+import pytest as _ptm
+import pytest as _pto
+import pytest as _ptp
+import pytest as _ptpo
+import pytest as _ptq
+import pytest as _pts
+import pytest as _ptw
+import pytest as _ptx
+import pytest as _ptz
+import pytest as _pytest_r53
+import shutil as _shb
+import shutil as _shutil91c
+import shutil as _shw
+import subprocess
+import sys
+import sys as _sys91
+import sys as _sys92b
+import sys as _sys96c
+import tempfile
+import tempfile as _tf84c
+import tempfile as _tf85a
+import tempfile as _tf85b
+import tempfile as _tf88b
+import tempfile as _tf89b
+import tempfile as _tmp91c
+import threading as _thr
+import threading as _thr68
+import threading as _thr68b
+import threading as _thr69
+import threading as _thr69b
+import threading as _thr80
+import threading as _thr81
+import threading as _thr88
+import threading as _thr89
+import threading as _thr91b
+import threading as _thr92
+import threading as _thr92b
+import threading as _thr92c
+import threading as _thr93
+import threading as _thr93b
+import threading as _thr94
+import threading as _thr94b
+import threading as _thr95
+import threading as _thr96b
+import threading as _thr97
+import threading as _thr97b
+import threading as _thr_e
+import threading as _thr_r56
+import threading as _threading
+import time as _t94
+import time as _time
+import time as _time2
+import time as _time91b
+import time as _time92b
+import types as _types96c
+import weakref as _weakref
+
+
+
 
 from airmesh import api, runner
 
@@ -43,30 +392,26 @@ def client(tmp_path: Path):
 
 
 
-import pytest as _pytest_r53
 
 
 @_pytest_r53.fixture()
 def exit_worker_guard(monkeypatch):
-    """r56 (judge A): fixture form of exit_worker_guard_cm — one
+    """fixture form of exit_worker_guard_cm — one
     shared lifecycle, so fixture and CM regressions exercise the
     identical binding/teardown path."""
     with exit_worker_guard_cm(monkeypatch) as guard:
         yield guard
 
 
-import contextlib as _contextlib_r56
 
 
 @_contextlib_r56.contextmanager
 def exit_worker_guard_cm(monkeypatch):
-    """r56 (judge A): the guard lifecycle as a shared context manager
+    """the guard lifecycle as a shared context manager
     used by BOTH the fixture and the early-failure regression.
     Binds a recording signal callable per worker (signal_fn partial)
     at thread creation; on exit releases registered gates, joins
     every captured worker, and restores the thread factory."""
-    import functools as _ft_r56
-    import threading as _thr_r56
     captured = []
     signals = []
     gates = []
@@ -88,7 +433,7 @@ def exit_worker_guard_cm(monkeypatch):
             bound = _ft_r56.partial(api._exit_process,
                                     signal_fn=_record_signal)
             k2 = dict(k)
-            # r68: the shutdown path binds signal_fn at SCHEDULING time
+            # the shutdown path binds signal_fn at SCHEDULING time
             # via thread kwargs. The guard owns the signal seam, so the
             # scheduled callable is dropped and the recorder is used —
             # otherwise a real os.kill could reach the test process.
@@ -120,12 +465,12 @@ def exit_worker_guard_cm(monkeypatch):
         captured.append(th)
         return th
 
-    # Scoped to THIS context (r57, judge B): factory restored on
+    # Scoped to THIS context factory restored on
     # exit even for nested/multiple guards — a closed guard can
     # never keep capturing later workers.
     _factory_ctx = monkeypatch.context()
     _scoped_patch = _factory_ctx.__enter__()
-    # r90 (judge B3): production constructs the exit thread via
+    # production constructs the exit thread via
     # runner._WorkerThread; capture there AND keep the threading
     # patch for any other Thread( construction in the process.
     _scoped_patch.setattr(runner, "_WorkerThread", _cap_thread)
@@ -217,9 +562,6 @@ def test_import_isolation_sentinel_history(tmp_path):
     """Fresh-subprocess proof: importing airmesh.api with a sentinel
     AIRMESH_HISTORY neither loads production jobs nor touches the
     production history file (collection-time behavior, not fixture time)."""
-    import os
-    import subprocess
-    import sys
 
     sentinel_dir = tmp_path
     sentinel = sentinel_dir / "jobs.json"
@@ -265,7 +607,7 @@ def test_directory_as_outline_path_is_400_not_500(client, tmp_path):
 
 def test_fs_default_base_and_output_root(client):
     """The initial browsing location and the output root are independent."""
-    r = client.get("/api/fs")
+    r = client.get("/api/fs", headers={"host": "127.0.0.1:8090"})
     assert r.status_code == 200
     # If the workspace does not exist, browsing starts at the home directory.
     _want = Path.home() / "hermes workspace"
@@ -279,23 +621,25 @@ def test_fs_default_base_and_output_root(client):
     assert Path(r.json()["default_output"]).is_dir()
 
 
-def test_fs_default_output_created_under_isolated_root(client, tmp_path, monkeypatch):
+def test_fs_default_output_read_only_get_never_creates_under_isolated_root(
+        client, tmp_path, monkeypatch):
+    """GET /api/fs is read-only: a missing output root is reported available
+    (its parent exists) but NOT created by browsing."""
     monkeypatch.setattr(api, "ROOT", tmp_path)
-    r = client.get("/api/fs")
+    r = client.get("/api/fs", headers={"host": "127.0.0.1:8090"})
     assert r.status_code == 200
     body = r.json()
     want = tmp_path / "output"
     assert body["default_output"] == str(want)
     assert body["default_output_available"] is True and body["default_output_error"] is None
-    assert want.is_dir()
-    assert list(want.iterdir()) == []  # no legacy or case folders on browse
+    assert not want.exists()
 
 
 def test_fs_default_output_failure_is_reported_without_breaking_browse(client, tmp_path, monkeypatch):
     monkeypatch.setattr(api, "ROOT", tmp_path)
     blocker = tmp_path / "output"
     blocker.write_text("file blocks the output directory")
-    r = client.get("/api/fs")
+    r = client.get("/api/fs", headers={"host": "127.0.0.1:8090"})
     assert r.status_code == 200          # folder browsing still works
     body = r.json()
     assert body["default_output_available"] is False
@@ -309,7 +653,7 @@ def test_fs_symlink_loop_default_reports_unavailable_not_500(client, tmp_path, m
     def loop(_root):
         raise RuntimeError("Symlink loop from 'output'")
     monkeypatch.setattr(api._output, "_resolved_base", loop)
-    r = client.get("/api/fs")
+    r = client.get("/api/fs", headers={"host": "127.0.0.1:8090"})
     assert r.status_code == 200          # browsing still works
     body = r.json()
     assert body["default_output_available"] is False
@@ -317,31 +661,36 @@ def test_fs_symlink_loop_default_reports_unavailable_not_500(client, tmp_path, m
     assert body["path"] and isinstance(body["dirs"], list)
 
 
-def test_fs_existing_but_unwritable_output_root_reported(client, tmp_path, monkeypatch):
+def test_fs_get_never_probes_writability_with_a_throwaway_file(client, tmp_path, monkeypatch):
+    """Read-only GET: neither the default output root nor the browsed folder
+    is touched (no mkstemp probe, no directory creation)."""
     monkeypatch.setattr(api, "ROOT", tmp_path)
     root = tmp_path / "output"
     root.mkdir()
     seen = []
     def deny(directory):
         seen.append(Path(directory))
-        raise PermissionError("read-only output root")
+        raise PermissionError("probe not allowed on GET")
     monkeypatch.setattr(api._output, "_probe_writable", deny)
-    r = client.get("/api/fs")
-    assert r.status_code == 200          # browsing still works
+    def no_mkstemp(*a, **k):
+        raise AssertionError("GET /api/fs must not probe with mkstemp")
+    monkeypatch.setattr(api.tempfile, "mkstemp", no_mkstemp)
+    r = client.get("/api/fs", headers={"host": "127.0.0.1:8090"})
+    assert r.status_code == 200
     body = r.json()
-    assert body["default_output_available"] is False
-    assert "default output folder unavailable" in body["default_output_error"]
-    assert body["path"] and isinstance(body["dirs"], list)
-    assert seen == [root.resolve()]
+    assert body["default_output_available"] is True
+    assert body["default_output_error"] is None
+    assert seen == []
     assert list(root.iterdir()) == []
 
 
 def test_fs_missing_typed_path_is_400(client, tmp_path):
-    """HEAD contract (r38): an explicitly supplied nonexistent folder is
+    """HEAD contract an explicitly supplied nonexistent folder is
     HTTP 400 — the endpoint never silently substitutes another directory
     in this slice. Ancestor fallback ships with the UI slice."""
     missing = tmp_path / "nope" / "deeper"
-    r = client.get("/api/fs", params={"path": str(missing)})
+    r = client.get("/api/fs", params={"path": str(missing)},
+                   headers={"host": "127.0.0.1:8090"})
     assert r.status_code == 400
 
 
@@ -366,13 +715,11 @@ def test_shutdown_requires_proof_and_refuses_while_busy(client, monkeypatch):
     proof over a FRESH nonce does — unless work is in flight (running job,
     held publication lock, or a held ADMISSION reservation), which
     refuses 409. Admission reservations are atomic with registration."""
-    import hmac as _hmac
-    import threading as _threading
 
     monkeypatch.setattr(api, "_UVICORN_SERVER", _Ctl97())
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
     monkeypatch.setattr(api, "_exit_process", lambda **k: None)
-    # Isolate BOTH shutdown state events (r43): this test drives a real
+    # Isolate BOTH shutdown state events this test drives a real
     # successful shutdown, which now also sets _EXIT_SCHEDULED; leaving
     # it set would short-circuit every later shutdown test to 200.
     monkeypatch.setattr(api, "_DRAINING", _threading.Event())
@@ -389,7 +736,7 @@ def test_shutdown_requires_proof_and_refuses_while_busy(client, monkeypatch):
     # no proof at all (and the old bearer header) -> 403
     r = client.post("/api/shutdown", headers={**loopback, "x-airmesh-instance-token": "sekrit"})
     assert r.status_code == 403
-    # wrong (well-formed) proof over a fresh nonce -> 403; r93 (judge B):
+    # wrong (well-formed) proof over a fresh nonce -> 403; 
     # the nonce is NOT burned by a wrong proof (MAC is checked first).
     nonce = fresh_nonce()
     r = client.post("/api/shutdown", headers={**loopback,
@@ -457,7 +804,6 @@ def test_shutdown_requires_proof_and_refuses_while_busy(client, monkeypatch):
     r = client.post("/api/shutdown", headers={**loopback,
                         "x-airmesh-challenge": nonce, "x-airmesh-proof": proof_for(nonce)})
     assert r.status_code == 200 and r.json().get("stopping") is True
-    import time as _time
     for _ in range(50):
         if calls:
             break
@@ -488,7 +834,8 @@ def _preview_job(client_fixture_tmp: Path):
     job.result = {"msh": str(meshdir / "case.msh"),
                   "_meta": {"chord_mm": 100.0, "le": [0.0, 0.0],
                             "sizing": {"total_mm": 1.0}}}
-    job.artifacts = {}
+    job.outdir = meshdir
+    job.artifacts = {"msh": str(meshdir / "case.msh")}
     runner.JOBS["prevjob"] = job
     return job
 
@@ -536,7 +883,6 @@ def test_preview_overlapping_renders_do_not_clobber(client, tmp_path, monkeypatc
     """Hold the FIRST response open (streaming paused) while a second
     render completes: both unique temps coexist with their own bytes, and
     each response owns only its own cleanup."""
-    import asyncio
 
     job = _preview_job(tmp_path)
     seen = {}
@@ -588,7 +934,6 @@ def test_preview_overlapping_renders_do_not_clobber(client, tmp_path, monkeypatc
 def test_preview_cancelled_stream_still_removes_temp(client, tmp_path, monkeypatch):
     """True cancellation of the streaming task: the finally in __call__
     removes the temp."""
-    import asyncio
 
     job = _preview_job(tmp_path)
 
@@ -635,7 +980,6 @@ def test_preview_interrupted_stream_still_removes_temp(client, tmp_path, monkeyp
     """Client disconnect mid-stream: the response __call__ finally removes
     the temp whether the send raises or the framework ends the stream
     cleanly on the disconnect signal."""
-    import asyncio
 
     job = _preview_job(tmp_path)
 
@@ -704,13 +1048,12 @@ def _job_ids(client):
 
 
 def test_malformed_nested_blocks_are_400_not_500(client, tmp_path):
-    """r23 (judge B): known-valid geometry; successful CONTROLS for all
+    """known-valid geometry; successful CONTROLS for all
     four entries first; registry snapshotted BEFORE every rejected
     work submission (mesh AND batch admission both proven absent);
     real batch contract (knob/start/stop/step); null blocks exercised
     through both work entries with defaults verified by admission +
     successful completion of the read-only entries."""
-    import json as _json
     outline = tmp_path / "foil.txt"
     outline.write_text("\n".join(
         f"{x * 100} {5 * (1 - x)}" for x in
@@ -723,7 +1066,6 @@ def test_malformed_nested_blocks_are_400_not_500(client, tmp_path):
     # AND are drained to terminal state before teardown (their output
     # goes to this test's tmp_path, never the repo tree; no worker may
     # outlive the test into another test's history).
-    import time as _time2
     _ctl_out = tmp_path / "ctl-out"
     _ctl_out.mkdir(parents=True, exist_ok=True)
     _ctl = dict(base)
@@ -733,7 +1075,6 @@ def test_malformed_nested_blocks_are_400_not_500(client, tmp_path):
         """Terminal status AND persisted: the job must appear in the
         runner history file with a terminal status before returning
         (status flip alone can precede the persistence write)."""
-        import json as _json3
         _dl = _time2.time() + timeout_s
         while _time2.time() < _dl:
             _s = client.get(f"/api/jobs/{jid}").json().get("status")
@@ -827,14 +1168,12 @@ def test_malformed_nested_blocks_are_400_not_500(client, tmp_path):
 
 
 def test_null_block_work_entries_complete_with_defaults(client, tmp_path):
-    """r24 (judge B): admission is not completion. With a KNOWN-VALID
+    """admission is not completion. With a KNOWN-VALID
     closed airfoil (cosine-clustered NACA 2405 loop, finite thickness)
     and an isolated tmp output directory, mesh and batch submissions
     with EXPLICIT NULL mesh/sizing/flow blocks run to terminal
     SUCCESS with defaults in effect; explicit-default controls match.
     All workers are awaited before teardown."""
-    import math as _math
-    import time as _time
     foil = tmp_path / "naca2405.txt"
 
     # Known-valid closed loop (same construction the browser suite's
@@ -896,7 +1235,7 @@ def test_null_block_work_entries_complete_with_defaults(client, tmp_path):
 
 
 def test_shutdown_refused_while_terminal_worker_persisting(client, tmp_path, monkeypatch):
-    """r35 (judge B): real worker lifecycles end to end.
+    """real worker lifecycles end to end.
     (1) Queued race: a job outstanding from creation blocks shutdown
         (409, draining unset) before any worker thread runs.
     (2) Persistence pause: a REAL mesh worker blocked inside its final
@@ -905,11 +1244,6 @@ def test_shutdown_refused_while_terminal_worker_persisting(client, tmp_path, mon
         shutdown is accepted.
     (3) Persistence exception: _persist raising in the finally still
         signals completion (worker never wedges busy forever)."""
-    import hmac as _hmac
-    import math as _math
-    import threading as _thr
-    import time as _time
-    from airmesh import runner as _r
 
     monkeypatch.setattr(api, "_UVICORN_SERVER", _Ctl97())
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
@@ -982,7 +1316,7 @@ def test_shutdown_refused_while_terminal_worker_persisting(client, tmp_path, mon
     assert r.status_code == 200 and r.json().get("job"), r.text[:300]
     jid = r.json()["job"]
     # wait until the worker is terminal-status AND inside persistence.
-    # r81: the PUBLIC snapshot masks an unfinished done as "running", so
+    # the PUBLIC snapshot masks an unfinished done as "running", so
     # observe the internal status for the synchronization point and
     # assert the mask itself while blocked.
     _dl = _time.time() + 120
@@ -1028,7 +1362,7 @@ def test_shutdown_refused_while_terminal_worker_persisting(client, tmp_path, mon
 
 
 def test_thread_start_failure_rollbacks(client, tmp_path, monkeypatch):
-    """r36/r41 (judge A/B): two-phase start handshake through the real
+    """two-phase start handshake through the real
     API entry points, injected ONLY via runner._make_worker_thread.
     CONSTRUCTION failures (RuntimeError+TypeError) are confirmed
     non-starts: registry removed, completion signalled, admission
@@ -1037,10 +1371,6 @@ def test_thread_start_failure_rollbacks(client, tmp_path, monkeypatch):
     registered+outstanding, shutdown stays 409, and only the worker's
     own finalizer completes it. Then successful mesh+batch admission
     completes status done inside tmp_path."""
-    import math as _m
-    import threading as _thr
-    import time as _time
-    from airmesh import runner as _r
 
     foil = tmp_path / "naca2405.txt"
 
@@ -1142,7 +1472,6 @@ def test_thread_start_failure_rollbacks(client, tmp_path, monkeypatch):
     monkeypatch.setattr(api, "_DRAINING", _thr.Event())
     monkeypatch.setattr(api, "_EXIT_SCHEDULED", _thr.Event())
     monkeypatch.setattr(api, "_exit_process", lambda **k: None)
-    import hmac as _hmac
     loopback = {"host": "127.0.0.9:8090"}
 
     def proof_for(nonce):
@@ -1212,7 +1541,6 @@ def test_thread_start_failure_rollbacks(client, tmp_path, monkeypatch):
         if path == "/api/batch":
             assert job.result.get("cases"), job.result
         assert api._ADMITTED == 0
-    from pathlib import Path as _P
     _root = str(tmp_path.resolve())
     _hist = _P(_r.HISTORY).resolve()
     assert str(_hist).startswith(_root), _hist
@@ -1238,16 +1566,14 @@ def test_thread_start_failure_rollbacks(client, tmp_path, monkeypatch):
             assert str(_P(str(_root_name)).resolve()).startswith(_root), _root_name
     assert _checked > 0, "no registered artifacts checked for containment"
     # Persisted history rows (ordinary jobs) reference tmp_path outputs.
-    import json as _json
     _rows = _json.loads(_hist.read_text(encoding="utf-8") or "[]")
     for _row in _rows:
         if isinstance(_row, dict) and _row.get("outdir"):
             assert str(_P(str(_row["outdir"])).resolve()).startswith(_root), _row
 
 def test_batch_finalizer_persistence_failure_signals(client, monkeypatch):
-    """r36 (judge B): a REAL batch finalizer whose persistence raises
+    """a REAL batch finalizer whose persistence raises
     still signals worker completion, so the instance stays admissible."""
-    from airmesh import runner as _r
 
     def _exploding(job, strict=False, state=None):
         raise OSError("injected batch persistence failure")
@@ -1262,15 +1588,10 @@ def test_batch_finalizer_persistence_failure_signals(client, monkeypatch):
 
 
 def test_interrupted_start_keeps_worker_outstanding(client, tmp_path, monkeypatch):
-    """r40 (judge B): a thread seam that STARTS a real blocked worker
+    """a thread seam that STARTS a real blocked worker
     and then raises KeyboardInterrupt simulates an interrupted start.
     The job must stay registered and outstanding (shutdown refused)
     until the worker's own finalizer signals completion."""
-    import hmac as _hmac
-    import math as _m
-    import threading as _thr
-    import time as _time
-    from airmesh import runner as _r
 
     foil = tmp_path / "naca2405.txt"
 
@@ -1375,13 +1696,10 @@ def test_interrupted_start_keeps_worker_outstanding(client, tmp_path, monkeypatc
 
 
 def test_shutdown_ambiguous_start_stays_draining(client, monkeypatch):
-    """r41 (judge A): if the exit thread is CONSTRUCTED but start() is
+    """if the exit thread is CONSTRUCTED but start() is
     ambiguous (real thread started, then raises), draining stays SET —
     no new work is admitted while termination remains possible.
     Construction failure (separate phase) rolls draining back (503)."""
-    import hmac as _hmac
-    import threading as _thr
-    from airmesh import runner as _r
 
     monkeypatch.setattr(api, "_UVICORN_SERVER", _Ctl97())
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
@@ -1401,7 +1719,7 @@ def test_shutdown_ambiguous_start_stays_draining(client, monkeypatch):
                         "x-airmesh-challenge": nonce,
                         "x-airmesh-proof": proof_for(nonce)})
 
-    # r90 (judge B3): production exit-thread class is runner._WorkerThread.
+    # production exit-thread class is runner._WorkerThread.
     _real_thread = runner._WorkerThread
 
     # Phase 1: construction failure -> confirmed non-start -> rollback.
@@ -1435,7 +1753,6 @@ def test_shutdown_ambiguous_start_stays_draining(client, monkeypatch):
     r = client.post("/api/mesh", json={"elements": []})
     assert r.status_code == 409, r.text[:200]
     # The exit thread really runs; wait for its stub to fire.
-    import time as _time
     _dl = _time.time() + 10
     while _time.time() < _dl and not exits:
         _time.sleep(0.05)
@@ -1443,13 +1760,11 @@ def test_shutdown_ambiguous_start_stays_draining(client, monkeypatch):
 
 
 def test_shutdown_unscheduled_exit_never_acks(client, monkeypatch):
-    """r43 (judge A): when the exit thread start() raises BEFORE
+    """when the exit thread start() raises BEFORE
     scheduling (nothing running), a second authenticated shutdown
     must NOT return a successful stopping ack — admission is closed
     (draining) but no ack exists to confirm. The instance refuses
     honestly with 503."""
-    import hmac as _hmac
-    import threading as _thr
     monkeypatch.setattr(api, "_UVICORN_SERVER", _Ctl97())
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
     monkeypatch.setattr(api, "_DRAINING", _thr.Event())
@@ -1467,7 +1782,7 @@ def test_shutdown_unscheduled_exit_never_acks(client, monkeypatch):
                         "x-airmesh-challenge": nonce,
                         "x-airmesh-proof": proof_for(nonce)})
 
-    # r90 (judge B3): production exit-thread class is runner._WorkerThread.
+    # production exit-thread class is runner._WorkerThread.
     _real_thread = runner._WorkerThread
 
     class _NeverStart:
@@ -1495,14 +1810,10 @@ def test_shutdown_unscheduled_exit_never_acks(client, monkeypatch):
 
 
 def test_export_fluent_admission_wrapper(client, tmp_path, monkeypatch):
-    """r43 (judge B): the post_export_fluent wrapper itself — an export
+    """the post_export_fluent wrapper itself — an export
     paused mid-transaction blocks authenticated shutdown (409); an
     export exception restores the reservation; while draining, mesh,
     batch AND export all refuse admission."""
-    import hmac as _hmac
-    import threading as _thr
-    import time as _time
-    from airmesh import runner as _r
 
     monkeypatch.setattr(api, "_UVICORN_SERVER", _Ctl97())
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
@@ -1593,12 +1904,10 @@ def test_export_fluent_admission_wrapper(client, tmp_path, monkeypatch):
 
 
 def test_signed_ack_values_and_repeat(client, monkeypatch):
-    """r45 (judge B): ack_proof is independently verified — first
+    """ack_proof is independently verified — first
     shutdown and the already-scheduled repeat (fresh nonce) carry
     DISTINCT correct HMACs, the repeat reports already=true with
     exactly one exit scheduling, and refusals carry NO ack_proof."""
-    import hmac as _hmac
-    import threading as _thr
     monkeypatch.setattr(api, "_UVICORN_SERVER", _Ctl97())
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
     monkeypatch.setattr(api, "_DRAINING", _thr.Event())
@@ -1632,7 +1941,6 @@ def test_signed_ack_values_and_repeat(client, monkeypatch):
                         "sha256").hexdigest()
     assert b2.get("ack_proof") == expect2
     assert n1 != n2 and b1["ack_proof"] != b2["ack_proof"]
-    import time as _time
     _dl = _time.time() + 10
     while _time.time() < _dl and not exits:
         _time.sleep(0.05)
@@ -1651,16 +1959,12 @@ def test_signed_ack_values_and_repeat(client, monkeypatch):
 
 
 def test_health_draining_readiness_contract(client, monkeypatch):
-    """r45 (judge B): health readiness separates possession from
+    """health readiness separates possession from
     usability — ok=true normally; while draining (confirmed AND
     ambiguous) ok=false with draining=true, while instance,
     challenge_echo, proof, and a fresh shutdown nonce are retained
     so authenticated retirement stays possible. gmsh metadata is
     stubbed deterministically."""
-    import hashlib as _hl
-    import hmac as _hmac
-    import importlib.metadata as _md
-    import threading as _thr
     tok = "sekrit"
     monkeypatch.setattr(api, "INSTANCE_TOKEN", tok)
     monkeypatch.setattr(api, "INSTANCE_FINGERPRINT",
@@ -1711,17 +2015,15 @@ def test_health_draining_readiness_contract(client, monkeypatch):
 
 
 def test_nonce_expiry_monotonic_under_wall_rollback(monkeypatch):
-    """r47/r97 (judge B): INDEPENDENT wall/monotonic clocks. Nonces are
+    """INDEPENDENT wall/monotonic clocks. Nonces are
     STATELESS: the issue time is embedded in the nonce (milliseconds,
     monotonic). Moving wall-clock BACKWARD changes nothing; advancing
     monotonic beyond TTL makes consumption fail (a time.time()-based impl
     would resurrect it). Within-TTL control + replay rejection."""
-    import time as _time
     _wall = {"now": _time.time()}
     _mono = {"now": 5000.0}
     monkeypatch.setattr(_time, "time", lambda: _wall["now"])
     monkeypatch.setattr(_time, "monotonic", lambda: _mono["now"])
-    from airmesh import api as _api97t
     n1 = _api97t._make_nonce()
     _wall["now"] -= 3600
     _mono["now"] += _api97t.NONCE_TTL_S + 1.0
@@ -1730,12 +2032,11 @@ def test_nonce_expiry_monotonic_under_wall_rollback(monkeypatch):
     assert _api97t._consume_nonce(n2) is True
     assert _api97t._consume_nonce(n2) is False   # replay
 def test_writable_resolved_root_refusal(tmp_path, monkeypatch):
-    """r49 (judge C): deterministic traversal alias built from the
+    """deterministic traversal alias built from the
     RESOLVED tmp dir itself (ancestor chain to the filesystem root —
     no host-directory guessing, no symlink surprises). The spy
     rejects resolved-root destinations before any real mkstemp;
     _root_writable dispatch is spied; real probes stay in tmp_path."""
-    from pathlib import Path as _P
     probed = []
     root_seen = []
     _real_mkstemp = api.tempfile.mkstemp
@@ -1745,7 +2046,7 @@ def test_writable_resolved_root_refusal(tmp_path, monkeypatch):
         dest = _P(str(raw)).resolve()
         if dest == dest.parent:
             raise AssertionError(f"root probe attempted: {dest}")
-        probed.append(raw)   # RAW argument, unnormalized (r48)
+        probed.append(raw)   # RAW argument, unnormalized 
         return _real_mkstemp(*a, **k)
 
     monkeypatch.setattr(api.tempfile, "mkstemp", _spy_mkstemp)
@@ -1774,19 +2075,16 @@ def test_writable_resolved_root_refusal(tmp_path, monkeypatch):
     assert probed and str(probed[-1]) == str(resolved_tmp), probed
 
 def test_exit_fallback_never_forces_while_busy(client, monkeypatch, exit_worker_guard):
-    """r45/r54 (judge A/B): the no-server-handle fallback waits for
+    """the no-server-handle fallback waits for
     confirmed idleness before signalling and never force-exits while
     work is outstanding. Termination goes through the _signal_self
     seam recorded by the fixture — no real signal can escape, even
     if this test fails early (the busy gate is fixture-released)."""
-    import threading as _thr
-    import time as _time
     busy = {"clear": False}
     monkeypatch.setattr(api.BUSY, "is_clear",
                         lambda: busy["clear"])
     monkeypatch.setattr(api, "_UVICORN_SERVER", None)
     exits = []
-    import os as _os
     monkeypatch.setattr(_os, "_exit", lambda code: exits.append(code))
     exit_worker_guard.add_gate(lambda: busy.__setitem__("clear", True))
     done = _thr.Event()
@@ -1808,7 +2106,7 @@ def test_exit_fallback_never_forces_while_busy(client, monkeypatch, exit_worker_
 
 
 def test_exit_worker_guard_early_failure_releases_safely(client, monkeypatch):
-    """r56 (judge A/B): PASSING regression exercising the REAL guard
+    """PASSING regression exercising the REAL guard
     lifecycle (shared context manager) and the ACTUAL
     api._exit_process thread target (no explicit signal_fn, no
     wrapper): entry into the blocked idle check is synchronized by
@@ -1819,7 +2117,6 @@ def test_exit_worker_guard_early_failure_releases_safely(client, monkeypatch):
     monkeypatched to a recorder for the whole regression, so even a
     binding defect cannot terminate pytest — and the guard's own
     recording is what gets asserted."""
-    import threading as _thr
     real_signal = api._signal_self
     fallback = []
 
@@ -1868,13 +2165,10 @@ def test_exit_worker_guard_early_failure_releases_safely(client, monkeypatch):
     assert api._signal_self is real_signal
 
 def test_preview_holds_admission_until_streamed(client, tmp_path, monkeypatch):
-    """r46 (judge B): preview work is admission-tracked through render
+    """preview work is admission-tracked through render
     AND response streaming — shutdown refuses (409) while a preview
     render is blocked, and the reservation releases only after the
     response completes/cleans up. Cleanup finally still runs."""
-    import threading as _thr
-    import time as _time
-    from airmesh import runner as _r
 
     monkeypatch.setattr(api, "_UVICORN_SERVER", _Ctl97())
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
@@ -1882,7 +2176,6 @@ def test_preview_holds_admission_until_streamed(client, tmp_path, monkeypatch):
     monkeypatch.setattr(api, "_EXIT_SCHEDULED", _thr.Event())
     monkeypatch.setattr(api, "_exit_process", lambda **k: None)
     loopback = {"host": "127.0.0.9:8090"}
-    import hmac as _hmac
 
     def proof_for(nonce):
         return _hmac.new(b"sekrit", f"shutdown:{nonce}".encode(), "sha256").hexdigest()
@@ -1903,6 +2196,8 @@ def test_preview_holds_admission_until_streamed(client, tmp_path, monkeypatch):
                   "_meta": {"chord_mm": 100.0, "le": [0.0, 0.0],
                             "sizing": {"total_mm": 1.0, "dy1_mm": 0.1}},
                   "element_le_x": [], "element_chord": []}
+    job.outdir = outdir
+    job.artifacts = {"msh": str(msh)}
     _r.JOBS[job.id] = job
     try:
         entered = _thr.Event()
@@ -1952,20 +2247,13 @@ def test_preview_holds_admission_until_streamed(client, tmp_path, monkeypatch):
 
 
 def test_exit_controller_failure_families_never_ack_again(client, monkeypatch, exit_worker_guard):
-    """r56/r97 (judge B): each injected lifecycle-controller (should_exit)
+    """each injected lifecycle-controller (should_exit)
     failure family — OSError, RuntimeError plus non-Exception
     process-control terminations (GeneratorExit, CancelledError) — is a
     definitive pre-dispatch initiation failure: recorded atomically
     (EXIT_FAILED set, EXIT_SCHEDULED cleared, draining stays closed), and
     the next authenticated shutdown is refused 503 without an ack."""
-    import asyncio as _aio_r56
-    import hmac as _hmac
-    import threading as _thr
-    import time as _time
     loopback = {"host": "127.0.0.9:8090"}
-
-    class _Terminator(BaseException):
-        pass
 
     cases = [OSError, RuntimeError, _Terminator, _aio_r56.CancelledError]
     for exc_type in cases:
@@ -2013,14 +2301,10 @@ def test_exit_controller_failure_families_never_ack_again(client, monkeypatch, e
             th.join(timeout=10)
             assert not th.is_alive(), exc_type
 def test_preview_streaming_holds_reservation(client, tmp_path, monkeypatch):
-    """r47 (judge B): admission is held DURING response streaming —
+    """admission is held DURING response streaming —
     block the ASGI body send after rendering, assert _ADMITTED==1 and
     shutdown 409, then complete/cancel and assert restoration plus
     temp removal; draining refuses a NEW preview before rendering."""
-    import asyncio as _aio
-    import threading as _thr
-    import time as _time
-    from airmesh import runner as _r
 
     monkeypatch.setattr(api, "_UVICORN_SERVER", _Ctl97())
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
@@ -2028,7 +2312,6 @@ def test_preview_streaming_holds_reservation(client, tmp_path, monkeypatch):
     monkeypatch.setattr(api, "_EXIT_SCHEDULED", _thr.Event())
     monkeypatch.setattr(api, "_exit_process", lambda **k: None)
     loopback = {"host": "127.0.0.9:8090"}
-    import hmac as _hmac
 
     def proof_for(nonce):
         return _hmac.new(b"sekrit", f"shutdown:{nonce}".encode(), "sha256").hexdigest()
@@ -2049,6 +2332,8 @@ def test_preview_streaming_holds_reservation(client, tmp_path, monkeypatch):
                   "_meta": {"chord_mm": 100.0, "le": [0.0, 0.0],
                             "sizing": {"total_mm": 1.0, "dy1_mm": 0.1}},
                   "element_le_x": [], "element_chord": []}
+    job.outdir = outdir
+    job.artifacts = {"msh": str(msh)}
     _r.JOBS[job.id] = job
     try:
         import subprocess as _sp
@@ -2129,12 +2414,9 @@ def test_preview_streaming_holds_reservation(client, tmp_path, monkeypatch):
 
 
 def test_preview_never_invoked_response_releases(client, tmp_path, monkeypatch):
-    """r47 (judge B): the cancellation backstop — a constructed
+    """the cancellation backstop — a constructed
     response that is never invoked (ASGI task cancelled during the
     threadpool render) releases temp + reservation via __del__."""
-    import gc as _gc
-    import threading as _thr
-    from airmesh import runner as _r
 
     monkeypatch.setattr(api, "_DRAINING", _thr.Event())
     monkeypatch.setattr(api, "_EXIT_SCHEDULED", _thr.Event())
@@ -2148,6 +2430,7 @@ def test_preview_never_invoked_response_releases(client, tmp_path, monkeypatch):
                   "_meta": {"chord_mm": 100.0, "le": [0.0, 0.0],
                             "sizing": {"total_mm": 1.0, "dy1_mm": 0.1}},
                   "element_le_x": [], "element_chord": []}
+    job.artifacts = {"msh": str(msh)}
     _r.JOBS[job.id] = job
     try:
         import subprocess as _sp
@@ -2177,20 +2460,12 @@ def test_preview_never_invoked_response_releases(client, tmp_path, monkeypatch):
 
 
 def test_response_constructor_failure_no_double_release(client, tmp_path, monkeypatch):
-    """r50 (judge A): FileResponse.__init__ failure driven THROUGH the
+    """FileResponse.__init__ failure driven THROUGH the
     real preview and sizemap handlers. The partially-constructed
     response is retained across the handler's own cleanup; assert
     (a) the handler removed the recorded temp/dir itself and restored
     the count, (b) dropping the retained object + GC attempts no
     further cleanup/release (keeper survives, shutdown stays 409)."""
-    import gc as _gc
-    import weakref as _weakref
-    import hmac as _hmac
-    import threading as _thr
-    import time as _time
-    import pytest as _pt
-    from pathlib import Path as _P
-    from airmesh import runner as _r
 
     monkeypatch.setattr(api, "_UVICORN_SERVER", _Ctl97())
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
@@ -2218,6 +2493,8 @@ def test_response_constructor_failure_no_double_release(client, tmp_path, monkey
                   "_meta": {"chord_mm": 100.0, "le": [0.0, 0.0],
                             "sizing": {"total_mm": 1.0, "dy1_mm": 0.1}},
                   "element_le_x": [], "element_chord": []}
+    job.outdir = outdir
+    job.artifacts = {"msh": str(msh)}
     _r.JOBS[job.id] = job
     try:
         import subprocess as _sp
@@ -2291,11 +2568,8 @@ def test_response_constructor_failure_no_double_release(client, tmp_path, monkey
         _r.JOBS.pop(job.id, None)
 
 def test_exit_dispatch_failure_server_path(client, monkeypatch, exit_worker_guard):
-    """r48 (judge B): should_exit assignment raising records the
+    """should_exit assignment raising records the
     failure; the next authenticated shutdown gets 503, no ack_proof."""
-    import hmac as _hmac
-    import threading as _thr
-    import time as _time
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
     monkeypatch.setattr(api, "_DRAINING", _thr.Event())
     monkeypatch.setattr(api, "_EXIT_SCHEDULED", _thr.Event())
@@ -2353,12 +2627,10 @@ def test_sizemap_endpoint_retired_without_admission(client, tmp_path):
 
 
 def test_dispose_cleanup_exception_releases_reservation(tmp_path, monkeypatch):
-    """r49 (judge B): an unexpected exception from filesystem cleanup
+    """an unexpected exception from filesystem cleanup
     must not strand the transferred reservation. _remove_quietly is
     made to raise; dispose still releases exactly once, the keeper
     reservation survives, and a second dispose is a no-op."""
-    import threading as _thr
-    import pytest as _pt
     monkeypatch.setattr(api, "_DRAINING", _thr.Event())
     monkeypatch.setattr(api, "_EXIT_SCHEDULED", _thr.Event())
     keeper = api._admit_work().__enter__()
@@ -2384,12 +2656,10 @@ def test_dispose_cleanup_exception_releases_reservation(tmp_path, monkeypatch):
 
 
 def test_admission_state_machine_direct(monkeypatch):
-    """r50 (judge B): the exactly-once invariant tested DIRECTLY —
+    """the exactly-once invariant tested DIRECTLY —
     duplicate release, release-before-entry, failed entry (draining),
     and repeated entry are all no-ops/errors that never consume the
     keeper reservation."""
-    import threading as _thr
-    import pytest as _pt
     monkeypatch.setattr(api, "_DRAINING", _thr.Event())
     keeper = api._admit_work().__enter__()
     assert api._ADMITTED == 1
@@ -2436,13 +2706,10 @@ def test_admission_state_machine_direct(monkeypatch):
 
 
 def test_exit_initial_sleep_failure_never_acks(client, monkeypatch, exit_worker_guard):
-    """r50/r97 (judge B): a failure in the pre-dispatch initial wait
+    """a failure in the pre-dispatch initial wait
     (time.sleep) with a lifecycle controller installed is a definitive
     initiation failure — recorded atomically (failed sets, scheduled
     clears, draining stays closed); next authenticated shutdown 503 no ack."""
-    import hmac as _hmac
-    import threading as _thr
-    import time as _time
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
     monkeypatch.setattr(api, "_DRAINING", _thr.Event())
     monkeypatch.setattr(api, "_EXIT_SCHEDULED", _thr.Event())
@@ -2477,12 +2744,9 @@ def test_exit_initial_sleep_failure_never_acks(client, monkeypatch, exit_worker_
     r2 = attempt()
     assert r2.status_code == 503 and "ack_proof" not in r2.text
 def test_preview_exists_check_failure_cleans_temp(client, tmp_path, monkeypatch):
-    """r50 (judge B): an exception from the post-render exists() check
+    """an exception from the post-render exists() check
     is inside the handler-owned cleanup scope — the rendered temp is
     removed and the reservation restored."""
-    import threading as _thr
-    from pathlib import Path as _P
-    from airmesh import runner as _r
 
     monkeypatch.setattr(api, "_DRAINING", _thr.Event())
     monkeypatch.setattr(api, "_EXIT_SCHEDULED", _thr.Event())
@@ -2495,6 +2759,8 @@ def test_preview_exists_check_failure_cleans_temp(client, tmp_path, monkeypatch)
                   "_meta": {"chord_mm": 100.0, "le": [0.0, 0.0],
                             "sizing": {"total_mm": 1.0, "dy1_mm": 0.1}},
                   "element_le_x": [], "element_chord": []}
+    job.outdir = outdir
+    job.artifacts = {"msh": str(msh)}
     _r.JOBS[job.id] = job
     try:
         import subprocess as _sp
@@ -2541,14 +2807,11 @@ def test_preview_exists_check_failure_cleans_temp(client, tmp_path, monkeypatch)
 
 
 def test_exit_process_control_exceptions_record_failure(client, monkeypatch):
-    """r53/r97 (judge B): a process-control exception (SystemExit or
+    """a process-control exception (SystemExit or
     KeyboardInterrupt) raised by the lifecycle controller's should_exit
     setter is a definitive initiation failure recorded atomically BEFORE
     it propagates out of the worker: scheduled cleared, failed set,
     draining stays closed, next authenticated shutdown 503 without ack."""
-    import hmac as _hmac
-    import threading as _thr
-    import time as _time
     loopback = {"host": "127.0.0.9:8090"}
 
     for exc_type in (SystemExit, KeyboardInterrupt):
@@ -2592,13 +2855,9 @@ def test_exit_process_control_exceptions_record_failure(client, monkeypatch):
         r2 = attempt()
         assert r2.status_code == 503 and "ack_proof" not in r2.text, (exc_type, r2.status_code)
 def test_dispose_no_second_attempt_after_construction_failure(client, tmp_path, monkeypatch):
-    """r52 (judge A): destroying a partially-constructed response
+    """destroying a partially-constructed response
     attempts NO second cleanup or release — instrumented counters on
     _remove_quietly and _Admission.release prove exactly-once."""
-    import gc as _gc
-    import threading as _thr
-    from pathlib import Path as _P2
-    from airmesh import runner as _r2
 
     monkeypatch.setattr(api, "_DRAINING", _thr.Event())
     monkeypatch.setattr(api, "_EXIT_SCHEDULED", _thr.Event())
@@ -2611,6 +2870,8 @@ def test_dispose_no_second_attempt_after_construction_failure(client, tmp_path, 
                   "_meta": {"chord_mm": 100.0, "le": [0.0, 0.0],
                             "sizing": {"total_mm": 1.0, "dy1_mm": 0.1}},
                   "element_le_x": [], "element_chord": []}
+    job.outdir = outdir
+    job.artifacts = {"msh": str(msh)}
     _r2.JOBS[job.id] = job
     try:
         import subprocess as _sp2
@@ -2674,9 +2935,8 @@ def test_dispose_no_second_attempt_after_construction_failure(client, tmp_path, 
 
 
 def test_writable_strict_resolution_failure(client, tmp_path, monkeypatch):
-    """r52 (judge B): resolution failure refuses BEFORE any probe —
+    """resolution failure refuses BEFORE any probe —
     mkstemp is never called for an unresolvable destination."""
-    from pathlib import Path as _P3
     probes = []
     _real_mk = api.tempfile.mkstemp
 
@@ -2694,13 +2954,10 @@ def test_writable_strict_resolution_failure(client, tmp_path, monkeypatch):
 
 
 def test_shutdown_auth_negatives(client, monkeypatch):
-    """r52 (judge B): tokenless instance, non-loopback Host, malformed
+    """tokenless instance, non-loopback Host, malformed
     proof formatting (nonce NOT consumed), well-formed wrong proof
     (nonce consumed), and invalid health challenges — each refused
     with no ack_proof and unchanged admission/exit state."""
-    import hmac as _hmac
-    import os as _os4
-    import threading as _thr
     monkeypatch.setattr(api, "_exit_process", lambda **k: None)
     loopback = {"host": "127.0.0.9:8090"}
 
@@ -2824,7 +3081,7 @@ def test_shutdown_auth_negatives(client, monkeypatch):
                     "x-airmesh-proof": good_proof(nonce)})
     assert r.status_code == 200 and "ack_proof" in r.text, r.text[:160]
 
-    # r93 (judge B): a well-formed WRONG proof does NOT consume its nonce
+    # a well-formed WRONG proof does NOT consume its nonce
     # (MAC verified before consume). The same nonce still works with the
     # correct proof; a replay of the CONSUMED nonce is then refused.
     monkeypatch.setattr(api, "_DRAINING", _thr.Event())
@@ -2856,7 +3113,7 @@ def test_shutdown_auth_negatives(client, monkeypatch):
 
 
 def test_initial_ack_race_with_immediate_worker_failure(client, monkeypatch):
-    """r55 (judge B): DETERMINISTIC contention handshake — no sleeps.
+    """DETERMINISTIC contention handshake — no sleeps.
     (1) The prober signals it has made a REAL nonblocking acquisition
     attempt while signing is blocked, and the attempt must FAIL.
     (2) The recorder signals ENTRY inside the spy (record-enter)
@@ -2865,8 +3122,6 @@ def test_initial_ack_race_with_immediate_worker_failure(client, monkeypatch):
     sign-exit < record-exit, with sign-exit recorded AFTER the real
     HMAC. All helpers released and joined in a finally; termination
     of every helper is asserted."""
-    import hmac as _hmac
-    import threading as _thr
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
     monkeypatch.setattr(api, "_DRAINING", _thr.Event())
     monkeypatch.setattr(api, "_EXIT_SCHEDULED", _thr.Event())
@@ -2976,12 +3231,10 @@ def test_initial_ack_race_with_immediate_worker_failure(client, monkeypatch):
 
 
 def test_worker_setup_failures_still_signal_completion(monkeypatch):
-    """r55 (judge B): failures in worker SETUP (batch csv import /
+    """failures in worker SETUP (batch csv import /
     _note_worker_started bookkeeping) cannot strand an outstanding
     registry entry — the completion guarantee now covers the whole
     worker body, and the real completion helper signals."""
-    import pytest as _pt8
-    from airmesh import runner as _r8
 
     for exc_type in (RuntimeError, KeyboardInterrupt):
         injected = exc_type("injected setup failure")
@@ -3030,16 +3283,10 @@ def test_worker_setup_failures_still_signal_completion(monkeypatch):
 
 
 def test_runner_finalizers_propagate_non_exception_terminations(monkeypatch):
-    """r55 (judge B/C): GeneratorExit and asyncio.CancelledError
+    """GeneratorExit and asyncio.CancelledError
     raised during finalization propagate unchanged from run_job and
     _run_batch (parameterized, plus a custom BaseException), while
     the REAL completion helper signals worker completion."""
-    import asyncio as _aio
-    import pytest as _pt7
-    from airmesh import runner as _r7
-
-    class _Terminator(BaseException):
-        pass
 
     for exc_type in (_Terminator, GeneratorExit, _aio.CancelledError):
         # GeneratorExit takes no message argument in CPython.
@@ -3076,7 +3323,7 @@ def test_runner_finalizers_propagate_non_exception_terminations(monkeypatch):
 
 
 def test_starter_bookkeeping_failures_roll_back(client, tmp_path, monkeypatch):
-    """r58 (judge A): each PUBLIC handler exercised individually
+    """each PUBLIC handler exercised individually
     with a known-valid payload while an UNRELATED admission
     reservation (keeper) is held: ordinary failures produce exactly
     HTTPException(503) <- WorkerStartError <- injected (cause
@@ -3084,9 +3331,6 @@ def test_starter_bookkeeping_failures_roll_back(client, tmp_path, monkeypatch):
     registry returns EXACTLY to baseline, and the keeper
     reservation is untouched. Process-control failures propagate
     with identity after the identical rollback."""
-    import pytest as _pt9
-    from airmesh import api as _api9
-    from airmesh import runner as _r9
 
     outline = tmp_path / "foil.txt"
     outline.write_text("\n".join(
@@ -3146,16 +3390,11 @@ def test_starter_bookkeeping_failures_roll_back(client, tmp_path, monkeypatch):
         assert _keeper._state == _api9._Admission._HELD
 
 def test_batch_csv_import_failure_persists_and_signals(monkeypatch):
-    """r57 (judge B): the original _persist is captured ONCE before
+    """the original _persist is captured ONCE before
     the case loop (no self-recursion); each case asserts EXACTLY ONE
     persistence invocation delegating to the original, the durable
     row status is terminal, completion signalled, and (ImportError
     case) the job error names the injected csv failure."""
-    import builtins as _builtins
-    import json as _json
-    import pytest as _pt10
-    from pathlib import Path as _P10
-    from airmesh import runner as _r10
 
     real_import = _builtins.__import__
     real_persist = _r10._persist   # captured ONCE, before any spying
@@ -3200,13 +3439,11 @@ def test_batch_csv_import_failure_persists_and_signals(monkeypatch):
 
 
 def test_exit_default_signal_resolution_failure_records(client, monkeypatch):
-    """r61 (judge B): synchronous missing-binding drive (no thread),
+    """synchronous missing-binding drive (no thread),
     seeded draining/scheduled SET; then endpoint legs INSIDE the
     guard CM with a permanently harmless exit target substituted —
     any unexpectedly scheduled worker is guard-bound and joined
     before restoration, and no signal dispatch is asserted."""
-    import hmac as _hmac
-    import threading as _thr
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
     _draining = _thr.Event(); _draining.set()
     _sched = _thr.Event(); _sched.set()
@@ -3241,22 +3478,13 @@ def test_exit_default_signal_resolution_failure_records(client, monkeypatch):
     assert sent == [], sent
 
 def test_worker_termination_matrix_live_and_durable(monkeypatch, tmp_path):
-    """r59 (judge A/B): FRESH outstanding jobs (runner.new_job) for
+    """FRESH outstanding jobs (runner.new_job) for
     every family x worker: pre-assert worker_is_complete is False
     and the job blocks _busy_jobs (shutdown would refuse), inject
     the termination at setup (real _note_worker_started replaced to
     raise the injected instance AFTER the job is outstanding), then
     assert identity, live terminal error + text, completion,
     unblocking, and the newly written terminal HISTORY row."""
-    import asyncio as _aio
-    import json as _json
-    import pytest as _ptm
-    from pathlib import Path as _Pm
-    from airmesh import api as _apim
-    from airmesh import runner as _rm
-
-    class _Terminator(BaseException):
-        pass
 
     class _EvilRepr(BaseException):
         def __repr__(self):
@@ -3305,7 +3533,7 @@ def test_worker_termination_matrix_live_and_durable(monkeypatch, tmp_path):
 
 
 def test_handler_interruption_and_primary_preservation(monkeypatch):
-    """r62 (judge B): every scenario asserts its injection FIRED
+    """every scenario asserts its injection FIRED
     (hit counters) and reaches the intended operation:
     (1) pre-transition: Job.complete spy raises KeyboardInterrupt
         BEFORE delegating on the handler's transition call — the
@@ -3319,10 +3547,6 @@ def test_handler_interruption_and_primary_preservation(monkeypatch):
         non-Exception secondary from say AFTER the transition):
         body primary wins.
     Each scenario: identity, terminal live+durable, completion."""
-    import json as _json
-    import pytest as _pth
-    from pathlib import Path as _Ph
-    from airmesh import runner as _rh
 
     history_path = _Ph(_rh.HISTORY)
 
@@ -3332,9 +3556,6 @@ def test_handler_interruption_and_primary_preservation(monkeypatch):
         rows = {r_["id"]: r_ for r_ in _json.loads(
             history_path.read_text(encoding="utf-8"))}
         return rows.get(job_id)
-
-    class _Terminator(BaseException):
-        pass
 
     real_complete = _rh.Job.complete
     # (1) pre-transition interruption via complete spy (fires once).
@@ -3466,16 +3687,13 @@ def test_handler_interruption_and_primary_preservation(monkeypatch):
             _rh.JOBS.pop(job.id, None)
 
 def test_starter_evil_repr_failures_still_503(client, tmp_path, monkeypatch):
-    """r59 (judge B): construction/ambiguous-start exceptions whose
+    """construction/ambiguous-start exceptions whose
     __repr__ raises must still satisfy the WorkerStartError contract:
     HTTP 503, cause identity, admission restored, and the
     registry/completion state appropriate to the phase (construction:
     rolled back + signalled; ambiguous: still registered/outstanding
     until its own finalizer — here the fake thread never runs, so
     assert the job remains outstanding, never stranded-silent)."""
-    import threading as _thr_e
-    from airmesh import api as _ap_e
-    from airmesh import runner as _r_e
 
     class _EvilStart(RuntimeError):
         def __repr__(self):
@@ -3556,20 +3774,13 @@ def test_starter_evil_repr_failures_still_503(client, tmp_path, monkeypatch):
 
 
 def test_complete_spy_ordering_and_single_completion(monkeypatch):
-    """r60 (judge A/B): Job.complete spies raising BEFORE/AFTER
+    """Job.complete spies raising BEFORE/AFTER
     delegating, for both workers, interleaved with _persist and
     _note_worker_finished spies recording a global order list.
     Asserts: injection fired; terminal transition precedes the
     single persistence; completion signalled EXACTLY ONCE and LAST
     (no persistence after it); persisted row status terminal;
     primary identity against a distinct secondary termination."""
-    import json as _json
-    import pytest as _pto
-    from pathlib import Path as _Po
-    from airmesh import runner as _ro
-
-    class _Terminator(BaseException):
-        pass
 
     history_path = _Po(_ro.HISTORY)
 
@@ -3655,8 +3866,7 @@ def test_complete_spy_ordering_and_single_completion(monkeypatch):
 
 
 def test_safe_term_text_bounded():
-    """r60 (judge B): bounded, meaningful, stable diagnostics."""
-    from airmesh.runner import _safe_term_text
+    """bounded, meaningful, stable diagnostics."""
 
     class _EvilStr(Exception):
         def __str__(self):
@@ -3674,10 +3884,8 @@ def test_safe_term_text_bounded():
 
 
 def test_evil_str_ordinary_handler_terminalizes(monkeypatch):
-    """r60 (judge B): ordinary exception with throwing __str__/__repr__
+    """ordinary exception with throwing __str__/__repr__
     still terminalizes both workers (safe formatter everywhere)."""
-    import pytest as _pts
-    from airmesh import runner as _rs
 
     class _EvilStr(Exception):
         def __str__(self):
@@ -3706,17 +3914,10 @@ def test_evil_str_ordinary_handler_terminalizes(monkeypatch):
 
 
 def test_consecutive_complete_failures_terminalize_at_boundary(monkeypatch):
-    """r61 (judge A): Job.complete raises BEFORE delegating on the
+    """Job.complete raises BEFORE delegating on the
     first TWO calls (handler + inner-fallback positions), then works.
     The enclosing boundary must _force_terminal and persist the
     terminal row exactly once, signal once and last."""
-    import json as _json
-    import pytest as _ptc
-    from pathlib import Path as _Pc
-    from airmesh import runner as _rc
-
-    class _Terminator(BaseException):
-        pass
 
     history_path = _Pc(_rc.HISTORY)
     real_complete = _rc.Job.complete
@@ -3773,10 +3974,9 @@ def test_consecutive_complete_failures_terminalize_at_boundary(monkeypatch):
 
 
 def test_safe_term_text_hostile_str_subclass():
-    """r61 (judge B): a str subclass with hostile __getitem__/__len__
+    """a str subclass with hostile __getitem__/__len__
     must be rejected whole-operation; WorkerStartError construction
     through the formatter stays bounded and non-throwing."""
-    from airmesh.runner import _safe_term_text
 
     class _EvilStr(str):
         def __getitem__(self, k):
@@ -3804,7 +4004,6 @@ def _drive_to_fluent_txn(monkeypatch, tmp_path, commit_public_spy=None,
     _publish_artifacts REAL, _to_fluent replaced by an identity-
     preserving stub writing a real staged fluent file. Returns
     (job, hits) where hits records commit_public/_to_fluent calls."""
-    from airmesh import runner as _rf
 
     mesh_dir = tmp_path / "mesh"; mesh_dir.mkdir(parents=True, exist_ok=True)
     fluent_dir = tmp_path / "fluent"; fluent_dir.mkdir(parents=True, exist_ok=True)
@@ -3866,13 +4065,10 @@ def _drive_to_fluent_txn(monkeypatch, tmp_path, commit_public_spy=None,
 
 
 def test_fluent_commit_ordinary_failure_durable(monkeypatch, tmp_path):
-    """r62 (judge A/B): ordinary commit_public failure AFTER strict
+    """ordinary commit_public failure AFTER strict
     durable persistence: DurableCommittedError path — error status
     naming durable commit, artifacts preserved, history references
     the candidate fluent file, pending flag... completion signalled."""
-    import json as _json
-    import pytest as _ptf
-    from airmesh import runner as _rf3
 
     def _spy(self, result, artifacts, outdir, plan_roots, real):
         # Only the FLUENT transaction commit fails: its fluent_msh
@@ -3903,18 +4099,12 @@ def test_fluent_commit_ordinary_failure_durable(monkeypatch, tmp_path):
 
 
 def test_fluent_commit_termination_primary_preserved(monkeypatch, tmp_path):
-    """r62 (judge A): commit_public raises termination P (after
+    """commit_public raises termination P (after
     durable persist); a DISTINCT secondary termination from
     job.complete must not replace/suppress P (previously the A
     defect). Assert identity, durable candidate in history,
     artifacts preserved, pending suppressed finalizer persist,
     exactly one completion signal."""
-    import json as _json
-    import pytest as _ptf2
-    from airmesh import runner as _rf4
-
-    class _Terminator(BaseException):
-        pass
 
     primary = _Terminator("commit point primary")
     secondary = _Terminator("complete secondary")
@@ -3944,12 +4134,8 @@ def test_fluent_commit_termination_primary_preserved(monkeypatch, tmp_path):
     monkeypatch.setattr(_rf4.Job, "complete", _complete_spy)
     persists = []
     real_persist = _rf4._persist
-
-    def _persist_spy(j, strict=False, state=None):
-        persists.append((j.id, strict))
-        return real_persist(j, strict, state) if strict else real_persist(j)
-
-    monkeypatch.setattr(_rf4, "_persist", _persist_spy)
+    monkeypatch.setattr(_rf4, "_persist",
+                        persist_spy(real_persist, calls=persists))
     with _ptf2.raises(_Terminator) as _ei:
         _rf4.run_job(job, payload)
     assert _ei.value is primary, _ei.value
@@ -3974,14 +4160,9 @@ def test_fluent_commit_termination_primary_preserved(monkeypatch, tmp_path):
 
 
 def test_fluent_precommit_termination_rolls_back(monkeypatch, tmp_path):
-    """r62 (judge B): termination BEFORE the durable commit point
+    """termination BEFORE the durable commit point
     (inside _to_fluent stub) propagates as primary and leaves no
     shared fluent artifact registered."""
-    import pytest as _ptf3
-    from airmesh import runner as _rf5
-
-    class _Terminator(BaseException):
-        pass
 
     primary = _Terminator("pre-commit termination")
 
@@ -3999,16 +4180,10 @@ def test_fluent_precommit_termination_rolls_back(monkeypatch, tmp_path):
 
 
 def test_lock_entry_exit_failures_still_signal(monkeypatch):
-    """r62 (judge B): _fluent_lock contexts raising on __enter__ and
+    """_fluent_lock contexts raising on __enter__ and
     on __exit__, for both workers, on the ordinary-completion and
     termination final-persist paths: completion signalled exactly
     once, job terminal, shutdown unblocked."""
-    import pytest as _ptl
-    from airmesh import api as _apl
-    from airmesh import runner as _rl
-
-    class _Terminator(BaseException):
-        pass
 
     class _BadLock:
         """RLock-shaped surface (acquire/release/locked/_is_owned)
@@ -4065,16 +4240,9 @@ def test_lock_entry_exit_failures_still_signal(monkeypatch):
 
 
 def test_complete_failures_with_clock_failure_terminalize(monkeypatch):
-    """r62 (judge B): consecutive pre-delegation complete failures
+    """consecutive pre-delegation complete failures
     + time.time() raising: _force_terminal still terminalizes
     (clock-independent), durable row terminal, completion once."""
-    import json as _json
-    import pytest as _ptk
-    from pathlib import Path as _Pk
-    from airmesh import runner as _rk
-
-    class _Terminator(BaseException):
-        pass
 
     real_complete = _rk.Job.complete
     real_time = _rk.time.time
@@ -4114,19 +4282,12 @@ def test_complete_failures_with_clock_failure_terminalize(monkeypatch):
 
 
 def test_batch_manifest_primary_survives_secondary(monkeypatch, tmp_path):
-    """r62 (judge B): a termination P raised inside the batch manifest
+    """a termination P raised inside the batch manifest
     transaction (commit_public) with a DISTINCT secondary termination
     injected into manifest rollback (restore_shared) and staging
     cleanup (rmtree): P's identity wins, the secondary injections are
     asserted fired, job terminal + completed, live+durable checked."""
-    import json as _json
     _rbm_path_hack = _json
-    import shutil as _shb
-    import pytest as _ptb
-    from airmesh import runner as _rbm
-
-    class _Terminator(BaseException):
-        pass
 
     primary = _Terminator("manifest commit primary")
     secondary_rb = _Terminator("manifest rollback secondary")
@@ -4217,17 +4378,11 @@ def test_batch_manifest_primary_survives_secondary(monkeypatch, tmp_path):
 
 
 def test_fluent_prepersist_termination_restores_prior(monkeypatch, tmp_path):
-    """r63 (judge B): termination AFTER both Fluent installations but
+    """termination AFTER both Fluent installations but
     BEFORE strict persistence (injected via the strict-persist spy):
     prior shared artifact restored byte-exact, new owned copy
     removed, primary identity, secondary rollback failure recorded
     (not replacing primary), terminal durable state, one signal."""
-    import json as _json
-    import pytest as _ptp
-    from airmesh import runner as _rp9
-
-    class _Terminator(BaseException):
-        pass
 
     primary = _Terminator("pre-persist primary")
     secondary = _Terminator("rollback secondary")
@@ -4240,7 +4395,6 @@ def test_fluent_prepersist_termination_restores_prior(monkeypatch, tmp_path):
     _prior_content = b"PRIOR-FLUENT"
     # fluent_name(base): base "tcase" -> discover after run via plan;
     # instead seed via output helper name:
-    from airmesh import output as _outp9
     _shared_path = fluent_dir / _outp9.fluent_name("tcase")
     _shared_path.parent.mkdir(parents=True, exist_ok=True)
     _shared_path.write_bytes(_prior_content)
@@ -4288,15 +4442,9 @@ def test_fluent_prepersist_termination_restores_prior(monkeypatch, tmp_path):
 
 
 def test_batch_lock_exit_after_registration_keeps_artifacts(monkeypatch, tmp_path):
-    """r63 (judge B): shared_dest_lock __exit__ raises AFTER
+    """shared_dest_lock __exit__ raises AFTER
     commit_public succeeded (registration flag set): the registered
     owned manifest + shared copy must REMAIN (no outer rollback)."""
-    import pytest as _ptq
-    from airmesh import runner as _rq9
-    from airmesh import output as _oq9
-
-    class _Terminator(BaseException):
-        pass
 
     lock_term = _Terminator("shared lock exit after registration")
     real_lock = _oq9.shared_dest_lock
@@ -4385,16 +4533,9 @@ def test_batch_lock_exit_after_registration_keeps_artifacts(monkeypatch, tmp_pat
 
 
 def test_manifest_write_termination_vs_staging_cleanup(monkeypatch, tmp_path):
-    """r63 (judge A): termination during manifest CSV writing (the
+    """termination during manifest CSV writing (the
     staging body) vs a distinct rmtree secondary in the staging
     finally: the WRITE termination (first escape) wins."""
-    import csv as _csvm
-    import shutil as _shw
-    import pytest as _ptw
-    from airmesh import runner as _rw
-
-    class _Terminator(BaseException):
-        pass
 
     primary = _Terminator("manifest write primary")
     secondary = _Terminator("staging cleanup secondary")
@@ -4468,10 +4609,9 @@ def test_manifest_write_termination_vs_staging_cleanup(monkeypatch, tmp_path):
 
 
 def test_journal_inspection_failure_cannot_skip_restore(monkeypatch, tmp_path):
-    """r63 (judge A): InstallJournal.active() raising must not skip
+    """InstallJournal.active() raising must not skip
     unrelated restoration: guarded inspection treats it inactive
     for rollback branching while the OTHER journal still restores."""
-    from airmesh import runner as _rj
 
     class _BadJournal:
         def active(self):
@@ -4495,17 +4635,11 @@ def test_journal_inspection_failure_cannot_skip_restore(monkeypatch, tmp_path):
 
 
 def test_lock_failures_exactly_once_instrumented(monkeypatch):
-    """r63 (judge B): lock entry AND exit failures for both workers
+    """lock entry AND exit failures for both workers
     on ordinary AND primary-termination paths, with ordered
     counters on _note_worker_finished/_persist: injection fired,
     correct instance propagates, persistence matched eligibility,
     completion exactly once and LAST."""
-    import pytest as _ptx
-    from airmesh import api as _apx
-    from airmesh import runner as _rx
-
-    class _Terminator(BaseException):
-        pass
 
     class _BadLock2:
         def __init__(self, mode):
@@ -4583,16 +4717,10 @@ def test_lock_failures_exactly_once_instrumented(monkeypatch):
 
 
 def test_publish_owned_failures_keep_primary_and_rollback(monkeypatch, tmp_path):
-    """r64 (judge A): publish_owned failures (ordinary + termination,
+    """publish_owned failures (ordinary + termination,
     before install and after journal activation) in the batch
     manifest path: original identity preserved (no UnboundLocalError
     masking), owned rollback attempted, terminal + completed."""
-    import pytest as _ptpo
-    from airmesh import runner as _rpo
-    from airmesh import output as _opo
-
-    class _Terminator(BaseException):
-        pass
 
     for mode in ("ordinary", "termination"):
         for after_install in (False, True):
@@ -4675,17 +4803,10 @@ def test_publish_owned_failures_keep_primary_and_rollback(monkeypatch, tmp_path)
 
 
 def test_fluent_lock_exit_with_primary_still_persists(monkeypatch, tmp_path):
-    """r64 (judge A): strict-persist primary P captured, then an
+    """strict-persist primary P captured, then an
     ordinary shared-lock __exit__ failure during unwinding: P must
     still route through the boundary with exactly one non-strict
     final persistence, durable terminal row, completion last."""
-    import json as _json
-    import pytest as _ptz
-    from airmesh import runner as _rz
-    from airmesh import output as _oz
-
-    class _Terminator(BaseException):
-        pass
 
     primary = _Terminator("strict primary")
     lock_exc = RuntimeError("shared lock exit ordinary")
@@ -4746,16 +4867,10 @@ def test_fluent_lock_exit_with_primary_still_persists(monkeypatch, tmp_path):
 
 
 def test_journal_active_failure_transaction_legs(monkeypatch, tmp_path):
-    """r64 (judge B): one journal's active() raising during real
+    """one journal's active() raising during real
     Fluent rollback + diagnostic say() raising: the OTHER journal's
     rollback still executes (prior bytes restored / owned removed),
     primary identity preserved."""
-    import pytest as _ptj
-    from airmesh import runner as _rj2
-    from airmesh import output as _oj2
-
-    class _Terminator(BaseException):
-        pass
 
     primary = _Terminator("txn primary")
     hits = {"restore": 0, "remove": 0, "active": 0}
@@ -4824,7 +4939,7 @@ def test_journal_active_failure_transaction_legs(monkeypatch, tmp_path):
     assert _ei.value is primary, _ei.value
     assert hits["active"] >= 1, hits
     assert hits["restore"] >= 1, hits
-    # r65: prove the guarded diagnostic itself fired and was absorbed.
+    # prove the guarded diagnostic itself fired and was absorbed.
     # (The spy intentionally makes that say() fail, so the diagnostic
     # cannot appear in job.log; the counter is the evidence.)
     assert hits.get("say_fail", 0) >= 1, hits
@@ -4870,15 +4985,9 @@ def _install_batch_case_stubs(monkeypatch, runner):
 
 
 def test_manifest_close_failure_blocks_publication(monkeypatch, tmp_path):
-    """r65 (judge A): an ordinary flush/close OSError after otherwise-
+    """an ordinary flush/close OSError after otherwise-
     successful CSV writes blocks publication; a write termination
     followed by a distinct close termination preserves write primary."""
-    import csv as _csv65
-    import pytest as _pt65
-    from airmesh import runner as _r65
-
-    class _Terminator(BaseException):
-        pass
 
     real_open = _r65.Path.open
 
@@ -4970,16 +5079,10 @@ def test_manifest_close_failure_blocks_publication(monkeypatch, tmp_path):
 
 def test_manifest_post_delegation_commit_failure_preserves_registration(
         monkeypatch, tmp_path):
-    """r65 (judge A): commit_public installs the live registration
+    """commit_public installs the live registration
     then raises (ordinary + termination): owned and shared artifacts
     remain, live registration still names the owned manifest, and
     history is terminal. Pre-delegation controls roll back."""
-    import json as _json65
-    import pytest as _pt65b
-    from airmesh import runner as _r65b
-
-    class _Terminator(BaseException):
-        pass
 
     real_cp = _r65b.Job.commit_public
     for mode in ("ordinary-after", "termination-after", "ordinary-before"):
@@ -5070,17 +5173,11 @@ def test_manifest_post_delegation_commit_failure_preserves_registration(
 
 def test_fluent_distinct_lock_exit_termination_preserves_primary_text(
         monkeypatch, tmp_path):
-    """r65/r66 (judge B): strict persist records P; a DISTINCT
+    """strict persist records P; a DISTINCT
     termination S from the exact Fluent shared-lock exit during
     unwinding must not make the live job/text describe S. P
     propagates, shared lock exited exactly once, one final persist,
     completion last."""
-    import pytest as _pt65c
-    from airmesh import runner as _r65c
-    from airmesh import output as _o65c
-
-    class _Terminator(BaseException):
-        pass
 
     primary = _Terminator("strict primary P")
     secondary = _Terminator("lock exit secondary S")
@@ -5161,13 +5258,9 @@ def test_fluent_distinct_lock_exit_termination_preserves_primary_text(
     assert job.status == "error" and job._worker_done.is_set()
 
 def test_mixed_complete_failures_capture_outer_termination(monkeypatch):
-    """r65 (judge B): first complete() fails ordinarily, the outer
+    """first complete() fails ordinarily, the outer
     retry fails with a distinct termination: that termination is
     captured before _force_terminal and propagates."""
-    from airmesh import runner as _r65d
-
-    class _Terminator(BaseException):
-        pass
 
     ordinary = RuntimeError("complete ordinary first")
     termination = _Terminator("complete termination second")
@@ -5221,17 +5314,11 @@ def test_mixed_complete_failures_capture_outer_termination(monkeypatch):
 
 def test_fluent_lock_entry_termination_beats_outer_exit_secondary(
         monkeypatch, tmp_path):
-    """r65/r66 (judge B): a termination from the FLUENT shared-lock
+    """a termination from the FLUENT shared-lock
     ENTRY (exact destination, armed only after conversion) is
     captured at the entry boundary; an ordinary outer-lock exit
     failure during cleanup cannot replace it. Each entered lock is
     exited exactly once."""
-    import pytest as _pt65e
-    from airmesh import runner as _r65e
-    from airmesh import output as _o65e
-
-    class _Terminator(BaseException):
-        pass
 
     primary = _Terminator("shared lock entry primary")
     ordinary_exit = RuntimeError("outer lock exit ordinary")
@@ -5330,16 +5417,10 @@ def test_fluent_lock_entry_termination_beats_outer_exit_secondary(
 
 def test_manifest_snapshot_and_publish_failures_roll_back(
         monkeypatch, tmp_path):
-    """r66 (judge A): snapshot_shared failure and publish_shared
+    """snapshot_shared failure and publish_shared
     raising AFTER installation (before any commit attempt) must NOT
     reconcile as registration: seeded prior shared bytes restored,
     owned candidate removed, no live/durable registration."""
-    import json as _json66
-    import pytest as _pt66
-    from airmesh import runner as _r66
-
-    class _Terminator(BaseException):
-        pass
 
     for mode in ("snapshot-ordinary", "publish-after-ordinary",
                  "publish-after-termination"):
@@ -5451,14 +5532,11 @@ def test_manifest_snapshot_and_publish_failures_roll_back(
 
 
 def test_fluent_ordinary_lock_exit_failure_propagates(monkeypatch, tmp_path):
-    """r66/r67 (judge A/B): the injected ordinary failure fires ONLY
+    """the injected ordinary failure fires ONLY
     on the Fluent transaction lock's exit AFTER strict persistence
     and live candidate registration succeeded: terminal error is
     persisted, committed owned+shared bytes and live registration
     remain intact, exactly one targeted exit fails."""
-    import json as _json67b
-    from airmesh import runner as _r67b
-    from airmesh import output as _o67b
 
     ordinary = RuntimeError("shared lock exit ordinary")
     counters = {"to_fluent": 0, "strict_ok": 0, "registered": 0,
@@ -5543,16 +5621,10 @@ def test_fluent_ordinary_lock_exit_failure_propagates(monkeypatch, tmp_path):
     assert (_row.get("artifacts") or {}).get("fluent_msh") == str(_owned_f), _row
 
 def test_ordinary_txn_termination_rollback_captured(monkeypatch, tmp_path):
-    """r66 (judge B): ordinary Fluent transaction failure followed
+    """ordinary Fluent transaction failure followed
     by a termination from remove_owned rollback: the termination is
     captured (not lost), remaining recovery runs, primary-derived
     terminal state, exactly-once completion."""
-    import pytest as _pt66c
-    from airmesh import runner as _r66c
-    from airmesh import output as _o66c
-
-    class _Terminator(BaseException):
-        pass
 
     rollback_primary = _Terminator("rollback termination")
     counters = {"to_fluent": 0, "remove": 0, "restore": 0}
@@ -5603,16 +5675,11 @@ def test_ordinary_txn_termination_rollback_captured(monkeypatch, tmp_path):
 
 
 def test_finalizer_completion_failure_preserves_primary(monkeypatch):
-    """r66/r67 (judge A/B): a GENUINE worker-body primary P must
+    """a GENUINE worker-body primary P must
     survive distinct completion-helper failures (ordinary and
     termination, before and after delegation, repeated). Real
     eligible persistence happens once; completion succeeds once;
     helper counts distinguish the cases."""
-    import json as _json67
-    from airmesh import runner as _r67f
-
-    class _Terminator(BaseException):
-        pass
 
     body_primary = _Terminator("body primary")
     for kind in ("mesh", "batch"):
@@ -5666,7 +5733,7 @@ def test_finalizer_completion_failure_preserves_primary(monkeypatch):
                     assert "body primary" in (job.error or "") or \
                         "_Terminator" in (job.error or ""), (kind, timing, job.error)
                     if timing == "repeated-before":
-                        # r68 (judge A): a helper that NEVER completes
+                        # a helper that NEVER completes
                         # must leave the job OUTSTANDING rather than
                         # report a completion that never happened.
                         from airmesh import api as _api68
@@ -5692,16 +5759,10 @@ def test_finalizer_completion_failure_preserves_primary(monkeypatch):
 
 def test_manifest_indeterminate_inspection_preserves_registration(
         monkeypatch, tmp_path):
-    """r67 (judge A): commit_public delegates (registration lands)
+    """commit_public delegates (registration lands)
     then raises; the live inspection then FAILS: artifacts must be
     preserved (never deleted), persistence suppressed, diagnostic
     recorded."""
-    import json as _json67c
-    import pytest as _pt67c
-    from airmesh import runner as _r67c
-
-    class _Terminator(BaseException):
-        pass
 
     injected = _Terminator("post-commit primary")
     hits = {"commit": 0, "restore": 0, "remove": 0}
@@ -5768,16 +5829,10 @@ def test_manifest_indeterminate_inspection_preserves_registration(
 
 def test_fluent_ordinary_entry_then_outer_exit_termination(
         monkeypatch, tmp_path):
-    """r67 (judge B): ordinary shared-lock ENTRY failure, then the
+    """ordinary shared-lock ENTRY failure, then the
     entered outer lock raises a TERMINATION on exit during entry-
     failure cleanup: the termination is captured (not discarded),
     each entry exited exactly once."""
-    import pytest as _pt67d
-    from airmesh import runner as _r67d
-    from airmesh import output as _o67d
-
-    class _Terminator(BaseException):
-        pass
 
     entry_ordinary = RuntimeError("shared entry ordinary")
     exit_primary = _Terminator("outer exit termination")
@@ -5852,16 +5907,10 @@ def test_fluent_ordinary_entry_then_outer_exit_termination(
 
 
 def test_journal_inspect_termination_captured_fluent(monkeypatch, tmp_path):
-    """r67 (judge B): ordinary strict failure, then the OWNED
+    """ordinary strict failure, then the OWNED
     journal's active() raises a TERMINATION during rollback
     inspection: captured as primary (not swallowed), shared
     restoration still executes."""
-    import pytest as _pt67e
-    from airmesh import runner as _r67e
-    from airmesh import output as _o67e
-
-    class _Terminator(BaseException):
-        pass
 
     inspect_primary = _Terminator("inspect termination")
     hits = {"restore": 0, "active_term": 0, "to_fluent": 0}
@@ -5916,16 +5965,10 @@ def test_journal_inspect_termination_captured_fluent(monkeypatch, tmp_path):
 
 def test_manifest_outer_net_rollback_termination_captured(
         monkeypatch, tmp_path):
-    """r67 (judge B): ordinary publish_owned-after-install failure,
+    """ordinary publish_owned-after-install failure,
     then the outer safety net's remove_owned raises a distinct
     TERMINATION: captured as primary (not lost), terminal state,
     completion signalled."""
-    import pytest as _pt67f
-    from airmesh import runner as _r67g
-    from airmesh import output as _o67g
-
-    class _Terminator(BaseException):
-        pass
 
     rollback_primary = _Terminator("outer net rollback termination")
     hits = {"pub": 0, "remove": 0}
@@ -5965,16 +6008,10 @@ def test_manifest_outer_net_rollback_termination_captured(
 # ---------------------------------------------------------------- r68
 def test_diagnostic_say_termination_recorded_before_close_termination(
         monkeypatch, tmp_path):
-    """r68 (judge A): an ordinary Fluent publication failure whose
+    """an ordinary Fluent publication failure whose
     diagnostic say() raises a TERMINATION must record that instance as
     the primary — a later, DISTINCT termination from journal close
     cannot replace it. Completion is signalled last, persistence once."""
-    import pytest as _pt68
-    from airmesh import runner as _r68a
-    from airmesh import output as _o68a
-
-    class _Terminator(BaseException):
-        pass
 
     say_primary = SystemExit("say primary")
     close_secondary = _Terminator("close secondary")
@@ -6025,12 +6062,9 @@ def test_diagnostic_say_termination_recorded_before_close_termination(
 
 def test_completion_event_blocked_keeps_job_outstanding(
         client, monkeypatch):
-    """r68 (judge A): a completion event whose set() never latches
+    """a completion event whose set() never latches
     leaves the job OUTSTANDING — worker_is_complete() False, listed as
     busy, and an authenticated shutdown is refused 409."""
-    import hmac as _hmac68
-    import threading as _thr68
-    from airmesh import runner as _r68b
 
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
     monkeypatch.setattr(api, "_exit_process", lambda **k: None)
@@ -6084,13 +6118,9 @@ def test_completion_event_blocked_keeps_job_outstanding(
 
 
 def test_verification_termination_escapes_unchanged(monkeypatch):
-    """r68 (judge B): a FIRST termination raised while the finalizer
+    """a FIRST termination raised while the finalizer
     verifies the completion event is recorded as the primary and
     escapes unchanged after bookkeeping; completion still lands."""
-    from airmesh import runner as _r68c
-
-    class _Terminator(BaseException):
-        pass
 
     for kind in ("mesh", "batch"):
         with monkeypatch.context() as mp:
@@ -6128,7 +6158,7 @@ def test_verification_termination_escapes_unchanged(monkeypatch):
                 assert calls["is_set"] >= 3, (kind, calls)
                 assert job.status == "error", (kind, job.status)
                 assert job._worker_done.is_set(), (kind, "completion must land")
-                # r69 (judge C): the confirmed completion also clears the
+                # the confirmed completion also clears the
                 # started flag even though the first helper attempt failed.
                 assert job._worker_started is False, (kind, job._worker_started)
             finally:
@@ -6136,11 +6166,10 @@ def test_verification_termination_escapes_unchanged(monkeypatch):
 
 
 def test_final_persist_lock_entry_failure_surfaces(monkeypatch, tmp_path):
-    """r68 (judge B): an ordinary final-persistence lock ENTRY failure
+    """an ordinary final-persistence lock ENTRY failure
     on an otherwise successful mesh job is never silent — nothing is
     persisted, the job becomes a visible error, and a diagnostic is
     recorded; completion still lands."""
-    from airmesh import runner as _r68d
 
     class _NoEntryLock:
         def __enter__(self):
@@ -6176,10 +6205,9 @@ def test_final_persist_lock_entry_failure_surfaces(monkeypatch, tmp_path):
 
 
 def test_final_persist_lock_release_failure_surfaces(monkeypatch, tmp_path):
-    """r68 (judge B): an ordinary final-persistence lock EXIT failure
+    """an ordinary final-persistence lock EXIT failure
     after a successful write keeps the job done (it WAS persisted) but
     is surfaced as a diagnostic instead of being silently lost."""
-    from airmesh import runner as _r68e
 
     class _BadExitLock:
         def __enter__(self):
@@ -6220,11 +6248,9 @@ def test_final_persist_lock_release_failure_surfaces(monkeypatch, tmp_path):
 
 
 def test_shutdown_binds_signal_callable_at_scheduling(client, monkeypatch):
-    """r68 (judge B): the exit worker's signal callable is captured
+    """the exit worker's signal callable is captured
     when the worker is SCHEDULED. Replacing the module-global seam
     afterwards must not change what the running worker delivers."""
-    import hmac as _hmac68b
-    import threading as _thr68b
 
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
     monkeypatch.setattr(api, "_DRAINING", _thr68b.Event())
@@ -6259,7 +6285,7 @@ def test_shutdown_binds_signal_callable_at_scheduling(client, monkeypatch):
         released.set()
         gate.wait(5)
 
-    # r90 (judge B3): production now constructs the exit thread with
+    # production now constructs the exit thread with
     # runner._WorkerThread, so capture there as well as threading.Thread.
     monkeypatch.setattr(runner, "_WorkerThread", _capturing_thread)
     monkeypatch.setattr(_thr68b, "Thread", _capturing_thread)
@@ -6293,11 +6319,10 @@ def test_shutdown_binds_signal_callable_at_scheduling(client, monkeypatch):
         gate.set()
 
 def test_request_disposals_cancel_before_invocation(monkeypatch, tmp_path):
-    """r68 (judge B): cancellation between rendering and response
+    """cancellation between rendering and response
     invocation cleans up DETERMINISTICALLY through the request
     lifecycle — no reliance on __del__, even with a strong reference
     retained to the never-called response."""
-    import asyncio as _aio68
 
     tmp = tmp_path / "preview.png"
     tmp.write_bytes(b"PNG")
@@ -6313,19 +6338,16 @@ def test_request_disposals_cancel_before_invocation(monkeypatch, tmp_path):
         def release(self):
             self.released += 1
 
-    for kind in ("temp", "dir"):
+    # The retired sizemap _OwnedDirResponse is gone; the temp-file owner keeps
+    # the same deterministic disposal contract.
+    for kind in ("temp",):
         res = _Res()
         kept = {}
 
         async def _app(scope, receive, send, _kind=kind, _res=res):
             _d = scope["state"]["_request_disposals"]
-            if _kind == "temp":
-                kept["resp"] = api._OwnedTempResponse(
-                    tmp, reservation=_res, disposals=_d)
-            else:
-                kept["resp"] = api._OwnedDirResponse(
-                    dir_file, owned_dir=owned_dir, reservation=_res,
-                    disposals=_d)
+            kept["resp"] = api._OwnedTempResponse(
+                tmp, reservation=_res, disposals=_d)
             raise _aio68.CancelledError()
 
         middleware = api._OwnedResourceMiddleware(_app)
@@ -6336,27 +6358,15 @@ def test_request_disposals_cancel_before_invocation(monkeypatch, tmp_path):
         # Strong reference retained: cleanup cannot be __del__-driven.
         assert kept.get("resp") is not None
         assert res.released == 1, (kind, res.released)
-        if kind == "temp":
-            assert not tmp.exists(), "temp stranded by cancellation"
-        else:
-            assert not owned_dir.exists(), "owned dir stranded by cancellation"
-            (owned_dir / "sizemap.png").parent.mkdir(parents=True, exist_ok=True)
-            (owned_dir / "sizemap.png").write_bytes(b"PNG")
+        assert not tmp.exists(), "temp stranded by cancellation"
 
 
 # ---------------------------------------------------------------- r69
 def test_durable_landing_then_escape_preserves_candidate(monkeypatch, tmp_path):
-    """r69 (judge A): the strict write LANDS and then a termination
+    """the strict write LANDS and then a termination
     escapes before commit status is recorded. The candidate must be
     preserved — no rollback, no stale final persistence — and the
     original termination must escape unchanged."""
-    import json as _j69
-    import pytest as _pt69
-    from airmesh import runner as _R69a
-    from airmesh import output as _o69a
-
-    class _Terminator(BaseException):
-        pass
 
     escaped = _Terminator("escape after durable write")
     hits = {"persist": 0, "restore": 0, "remove": 0, "final": 0}
@@ -6394,7 +6404,7 @@ def test_durable_landing_then_escape_preserves_candidate(monkeypatch, tmp_path):
     row = next(r for r in rows if r.get("id") == job.id)
     cand = row["artifacts"]["fluent_msh"]
     assert Path(cand).exists(), cand
-    # r83: read-back visibility is not durability — the durable flag
+    # read-back visibility is not durability — the durable flag
     # must stay unset even though the interrupted row is readable.
     assert job._durable_registration is False, "durability claimed from read-back"
     assert job.status == "error", (job.status, job.error)
@@ -6402,10 +6412,9 @@ def test_durable_landing_then_escape_preserves_candidate(monkeypatch, tmp_path):
 
 
 def test_final_persist_unsuccessful_write_surfaces(monkeypatch, tmp_path):
-    """r69 (judge B): a final write that returns False — not just one
+    """a final write that returns False — not just one
     that raises — must not leave an otherwise successful job silently
     unpersisted."""
-    from airmesh import runner as _R69b
 
     _install_batch_case_stubs(monkeypatch, _R69b)
     monkeypatch.setattr(_R69b, "_persist", lambda *a, **k: False)
@@ -6423,9 +6432,8 @@ def test_final_persist_unsuccessful_write_surfaces(monkeypatch, tmp_path):
 
 
 def test_final_persist_ordinary_raise_surfaces(monkeypatch, tmp_path):
-    """r69 (judge B): an ordinary exception from the final write is
+    """an ordinary exception from the final write is
     surfaced on an otherwise successful job instead of being swallowed."""
-    from airmesh import runner as _R69c
 
     _install_batch_case_stubs(monkeypatch, _R69c)
 
@@ -6446,9 +6454,8 @@ def test_final_persist_ordinary_raise_surfaces(monkeypatch, tmp_path):
 
 
 def test_redundant_final_write_failure_keeps_durable_job_done(monkeypatch):
-    """r69 (judge B): a job already durably registered is NOT downgraded
+    """a job already durably registered is NOT downgraded
     when a later, redundant final write cannot be performed."""
-    from airmesh import runner as _R69d
 
     class _NoEntryLock:
         def __enter__(self):
@@ -6490,12 +6497,8 @@ def test_redundant_final_write_failure_keeps_durable_job_done(monkeypatch):
 
 
 def test_force_terminal_returns_clock_termination(monkeypatch):
-    """r69 (judge B): the first termination raised by the fallback clock
+    """the first termination raised by the fallback clock
     read is returned for primary capture, not swallowed."""
-    from airmesh import runner as _R69e
-
-    class _Terminator(BaseException):
-        pass
 
     boom = _Terminator("clock terminated")
 
@@ -6520,12 +6523,9 @@ def test_force_terminal_returns_clock_termination(monkeypatch):
 
 def test_unconfirmed_terminal_state_never_signals_completion(
         client, monkeypatch):
-    """r69 (judge B): completion is never signalled while the job has NOT
+    """completion is never signalled while the job has NOT
     reached a terminal state — the job stays outstanding and an
     authenticated shutdown is refused."""
-    import hmac as _hmac69
-    import threading as _thr69
-    from airmesh import runner as _R69f
 
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
     monkeypatch.setattr(api, "_exit_process", lambda **k: None)
@@ -6561,9 +6561,8 @@ def test_unconfirmed_terminal_state_never_signals_completion(
 
 
 def test_completion_signal_failure_keeps_job_outstanding(monkeypatch):
-    """r69 (judge B): a terminal job whose completion event never latches
+    """a terminal job whose completion event never latches
     is reported as NOT completed and stays outstanding."""
-    from airmesh import runner as _R69fb
 
     class _DeadEvent:
         def __init__(self):
@@ -6602,11 +6601,8 @@ def test_completion_signal_failure_keeps_job_outstanding(monkeypatch):
 
 
 def test_worker_is_complete_guards_attribute_retrieval(client, monkeypatch):
-    """r69 (judge B): an attribute that raises on ACCESS must produce the
+    """an attribute that raises on ACCESS must produce the
     fail-closed answer, not a 500 out of _busy_jobs/shutdown."""
-    import hmac as _hmac69b
-    import threading as _thr69b
-    from airmesh import runner as _R69g
 
     class _AttrBoom(_R69g.Job):
         def __getattribute__(self, name):
@@ -6656,11 +6652,9 @@ def _drop_job(R, job):
 
 
 def test_history_probe_is_tri_state(monkeypatch, tmp_path):
-    """r70 (judge A): only a readable history with at most one row for the
+    """only a readable history with at most one row for the
     job can confirm absence. Empty, malformed and duplicated rows are
     indeterminate — they never licence rollback."""
-    import json as _j
-    from airmesh import runner as R
 
     hist = tmp_path / "jobs.json"
     monkeypatch.setattr(R, "HISTORY", hist)
@@ -6699,7 +6693,7 @@ def test_history_probe_is_tri_state(monkeypatch, tmp_path):
         hist.write_text(_j.dumps([{"id": "someone-else"}]), encoding="utf-8")
         assert R._candidate_landed_in_history(job, cand)[0] is False
 
-        # r72: structurally unreadable histories are indeterminate —
+        # structurally unreadable histories are indeterminate —
         # silently treating them as absent would authorize rollback.
         hist.write_text(_j.dumps(["not-a-row"]), encoding="utf-8")
         assert R._candidate_landed_in_history(job, cand)[0] is None
@@ -6719,7 +6713,7 @@ def test_history_probe_is_tri_state(monkeypatch, tmp_path):
              "result": {"fluent_msh": "other.msh"}}]), encoding="utf-8")
         assert R._candidate_landed_in_history(job, cand)[0] is None
 
-        # r73: explicit null is not the same as an absent key
+        # explicit null is not the same as an absent key
         hist.write_text(_j.dumps([{"id": job.id, "artifacts": None}]),
                         encoding="utf-8")
         assert R._candidate_landed_in_history(job, cand)[0] is None
@@ -6734,19 +6728,19 @@ def test_history_probe_is_tri_state(monkeypatch, tmp_path):
              "result": {"fluent_msh": None}}]), encoding="utf-8")
         assert R._candidate_landed_in_history(job, cand)[0] is None
 
-        # r73: a row that cannot be attributed may still reference the candidate
+        # a row that cannot be attributed may still reference the candidate
         hist.write_text(_j.dumps([{"artifacts": {"fluent_msh": cand}}]),
                         encoding="utf-8")
         assert R._candidate_landed_in_history(job, cand)[0] is None
 
-        # r74: two distinct NON-candidate values are still a disagreement
+        # two distinct NON-candidate values are still a disagreement
         hist.write_text(_j.dumps([
             {"id": job.id,
              "artifacts": {"fluent_msh": "a.msh"},
              "result": {"fluent_msh": "b.msh"}}]), encoding="utf-8")
         assert R._candidate_landed_in_history(job, cand)[0] is None
 
-        # r74: duplicate JSON object keys silently collapse in json.loads
+        # duplicate JSON object keys silently collapse in json.loads
         hist.write_text(
             '{"id": "' + job.id + '", "id": "' + job.id
             + '", "artifacts": {"fluent_msh": "' + cand + '"}}',
@@ -6758,15 +6752,9 @@ def test_history_probe_is_tri_state(monkeypatch, tmp_path):
 
 def test_indeterminate_registration_never_claims_durability(
         monkeypatch, tmp_path):
-    """r70 (judge A): with history unreadable, an escape from strict
+    """with history unreadable, an escape from strict
     persistence preserves the artifacts and keeps registration pending
     WITHOUT recording a durable registration."""
-    import pytest as _pt
-    from airmesh import runner as _R70a
-    from airmesh import output as _o70a
-
-    class _Terminator(BaseException):
-        pass
 
     escaped = _Terminator("escape with unreadable history")
     hits = {"restore": 0, "remove": 0, "final": 0}
@@ -6807,14 +6795,8 @@ def test_indeterminate_registration_never_claims_durability(
 
 
 def test_escape_captured_before_reconciliation_diagnostic(monkeypatch, tmp_path):
-    """r70 (judge B): a termination raised by the reconciliation diagnostic
+    """a termination raised by the reconciliation diagnostic
     cannot replace the original escaping termination."""
-    import pytest as _pt
-    from airmesh import runner as _R70b
-    from airmesh import output as _o70b
-
-    class _Terminator(BaseException):
-        pass
 
     original = _Terminator("original escape")
     diagnostic = KeyboardInterrupt("diagnostic raised")
@@ -6845,12 +6827,8 @@ def test_escape_captured_before_reconciliation_diagnostic(monkeypatch, tmp_path)
 
 def test_final_persist_keeps_lock_exit_termination_over_ordinary_error(
         monkeypatch):
-    """r70 (judge B): an OSError from the write followed by a termination
+    """an OSError from the write followed by a termination
     from the lock exit must not lose the termination."""
-    from airmesh import runner as _R70c
-
-    class _Terminator(BaseException):
-        pass
 
     lost_candidate = _Terminator("lock exit terminated")
 
@@ -6879,12 +6857,8 @@ def test_final_persist_keeps_lock_exit_termination_over_ordinary_error(
 
 
 def test_undurable_done_job_error_transition_survives_termination(monkeypatch):
-    """r70 (judge B): the visible non-persistence transition happens even
+    """the visible non-persistence transition happens even
     when a termination must also propagate."""
-    from airmesh import runner as _R70d
-
-    class _Terminator(BaseException):
-        pass
 
     term_exc = _Terminator("lock exit terminated")
 
@@ -6916,11 +6890,9 @@ def test_undurable_done_job_error_transition_survives_termination(monkeypatch):
 
 
 def test_worker_is_complete_fails_closed_without_lifecycle(monkeypatch):
-    """r70/r71 (judge B): only an EXPLICIT instance lifecycle of False means
+    """only an EXPLICIT instance lifecycle of False means
     complete. A missing instance field, a class-default fallback, or a
     non-boolean value means OUTSTANDING."""
-    from airmesh import runner as _R70e
-    from types import SimpleNamespace
 
     class _Truthy:
         def __bool__(self):
@@ -6942,9 +6914,8 @@ def test_worker_is_complete_fails_closed_without_lifecycle(monkeypatch):
 
 
 def test_export_fluent_refuses_unfinished_worker(client, monkeypatch, tmp_path):
-    """r70 (judge B): status 'done' published before finalization is not
+    """status 'done' published before finalization is not
     enough — an export must wait for genuine worker completion."""
-    from airmesh import runner as _R70f
 
     job = _R70f.new_job("mesh")
     try:
@@ -6963,12 +6934,10 @@ def test_export_fluent_refuses_unfinished_worker(client, monkeypatch, tmp_path):
 
 def test_indeterminate_ordinary_failure_never_claims_durability(
         monkeypatch, tmp_path):
-    """r71 (judge A): an ORDINARY escape from strict persistence with an
+    """an ORDINARY escape from strict persistence with an
     unreadable history preserves artifacts, keeps registration pending,
     suppresses the final write — and the terminal text must say
     INDETERMINATE, never that the registration is durably committed."""
-    from airmesh import runner as _R71a
-    from airmesh import output as _o71a
 
     hits = {"restore": 0, "remove": 0, "final": 0}
     job, payload, _hits, mesh_dir, fluent_dir = _drive_to_fluent_txn(
@@ -7008,9 +6977,8 @@ def test_indeterminate_ordinary_failure_never_claims_durability(
 
 # ---------------------------------------------------------------- r72
 def test_indeterminate_barrier_failure_withholds_completion(monkeypatch):
-    """r72 (judge B): when the reconciliation barrier cannot be latched,
+    """when the reconciliation barrier cannot be latched,
     completion is withheld and the job stays outstanding."""
-    from airmesh import runner as _R72a
 
     class _NoPending:
         """Rejects assignment of the pending flag."""
@@ -7035,9 +7003,8 @@ def test_indeterminate_barrier_failure_withholds_completion(monkeypatch):
 
 
 def test_batch_rejects_unsettled_case(monkeypatch, tmp_path):
-    """r72 (judge B): a case that is 'done' but never became complete must
+    """a case that is 'done' but never became complete must
     fail the batch instead of entering the manifest."""
-    from airmesh import runner as _R72b
 
     _install_batch_case_stubs(monkeypatch, _R72b)
 
@@ -7071,15 +7038,9 @@ def test_batch_rejects_unsettled_case(monkeypatch, tmp_path):
 # ---------------------------------------------------------------- r73
 def test_indeterminate_strict_escape_suppresses_persistence_locally(
         monkeypatch, tmp_path):
-    """r73 (judge A): when strict persistence escapes and history is
+    """when strict persistence escapes and history is
     indeterminate, no later persistence may run even if the pending flag
     cannot be latched, and completion must be withheld."""
-    import pytest as _pt
-    from airmesh import runner as _R73a
-    from airmesh import output as _o73a
-
-    class _Terminator(BaseException):
-        pass
 
     class _IgnoredPendingJob(_R73a.Job):
         """Silently IGNORES writes to the pending flag (never latches)."""
@@ -7127,9 +7088,8 @@ def test_indeterminate_strict_escape_suppresses_persistence_locally(
 
 
 def test_batch_keeps_unsettled_child_visible_to_shutdown(monkeypatch, tmp_path):
-    """r73 (judge B): an unresolved case stays registered, so the shutdown
+    """an unresolved case stays registered, so the shutdown
     barrier keeps seeing a busy worker after the parent finishes."""
-    from airmesh import runner as _R73b
 
     _install_batch_case_stubs(monkeypatch, _R73b)
     seen = {}
@@ -7164,13 +7124,11 @@ def test_batch_keeps_unsettled_child_visible_to_shutdown(monkeypatch, tmp_path):
 # ---------------------------------------------------------------- r74
 def test_confirmed_commit_with_failed_live_sync_never_writes_again(
         monkeypatch, tmp_path):
-    """r74/r76 (judge A/B): the strict write LANDS, live sync fails, and the
+    """the strict write LANDS, live sync fails, and the
     job's pending flag silently ignores assignment. No later persistence
     may overwrite the confirmed candidate row. Because durability is
     CONFIRMED (not indeterminate), completion is legitimately signalled
     and NO indeterminate marker is published."""
-    from airmesh import runner as _R74a
-    from airmesh import output as _o74a
 
     class _IgnoredPendingJob(_R74a.Job):
         def __setattr__(self, name, value):
@@ -7228,10 +7186,9 @@ def test_confirmed_commit_with_failed_live_sync_never_writes_again(
 
 
 def test_suppressed_outcome_without_lock_keeps_job_outstanding(monkeypatch):
-    """r74 (judge B): the invocation-local prohibition is authoritative even
+    """the invocation-local prohibition is authoritative even
     when the finalizer cannot acquire the lock — completion is withheld
     until the barrier is verified."""
-    from airmesh import runner as _R74b
 
     class _NoEntryLock:
         def __enter__(self):
@@ -7261,12 +7218,10 @@ def test_suppressed_outcome_without_lock_keeps_job_outstanding(monkeypatch):
 # ---------------------------------------------------------------- r75
 def test_confirmed_absence_rollback_survives_pending_clear_failure(
         monkeypatch, tmp_path):
-    """r75 (judge A): strict persistence fails BEFORE landing (confirmed
+    """strict persistence fails BEFORE landing (confirmed
     absence), and the pending-CLEAR assignment in the reconciliation
     branch raises. Rollback must still restore the prior shared bytes
     and remove the candidate."""
-    from airmesh import runner as _R75a
-    from airmesh import output as _o75a
 
     hits = {"restore": 0, "remove": 0}
     job, payload, _hits, mesh_dir, fluent_dir = _drive_to_fluent_txn(
@@ -7302,10 +7257,9 @@ def test_confirmed_absence_rollback_survives_pending_clear_failure(
 
 
 def test_barrier_verification_reads_instance_state_not_lookup(monkeypatch):
-    """r75 (judge A): a descriptor/class lookup reporting pending True is
+    """a descriptor/class lookup reporting pending True is
     NOT a latched barrier. The instance dict has no such field, so
     completion must be withheld."""
-    from airmesh import runner as _R75b
 
     class _FakePending:
         """__getattribute__ lies: pending always True, instance dict empty."""
@@ -7338,9 +7292,8 @@ def test_barrier_verification_reads_instance_state_not_lookup(monkeypatch):
 
 
 def test_batch_child_termination_identity_survives_inspection(monkeypatch, tmp_path):
-    """r75 (judge B): the child's own termination stays primary when a
+    """the child's own termination stays primary when a
     SECOND termination fires during parent inspection."""
-    from airmesh import runner as _R75c
 
     class _ChildTerm(BaseException):
         pass
@@ -7399,7 +7352,7 @@ def test_batch_child_termination_identity_survives_inspection(monkeypatch, tmp_p
             assert _ei is child_primary, (
                 f"inspection termination replaced child primary: {_ei!r}")
     finally:
-        # The unsettled child stays registered by design (r73/r74); retire
+        # The unsettled child stays registered by design ; retire
         # it here so the completion barrier does not wait on it.
         for _jid in [j for j in list(_R75c.JOBS)
                      if j.startswith(job.id + "-")]:
@@ -7410,11 +7363,9 @@ def test_batch_child_termination_identity_survives_inspection(monkeypatch, tmp_p
 # ---------------------------------------------------------------- r76
 def test_manifest_null_evidence_never_authorizes_rollback(
         monkeypatch, tmp_path):
-    """r76 (judge A): commit_public partially installs artifacts with an
+    """commit_public partially installs artifacts with an
     explicit null manifest and raises. Explicit null is malformed
     evidence (indeterminate), never absence — no removal, no restore."""
-    from airmesh import runner as _R76a
-    from airmesh import output as _o76a
 
     _install_batch_case_stubs(monkeypatch, _R76a)
     hits = {"restore": 0, "remove": 0, "manifest_commit": 0}
@@ -7474,9 +7425,8 @@ def test_manifest_null_evidence_never_authorizes_rollback(
 
 
 def test_skipped_requires_latched_instance_barrier(monkeypatch):
-    """r76 (judge A): a lookup reporting pending True with NO instance
+    """a lookup reporting pending True with NO instance
     field must not take the skipped path. The write runs instead."""
-    from airmesh import runner as _R76b
 
     class _LyingPending:
         def __getattribute__(self, name):
@@ -7520,9 +7470,8 @@ def test_skipped_requires_latched_instance_barrier(monkeypatch):
 
 def test_batch_rejects_child_with_error_and_missing_pending(
         monkeypatch, tmp_path):
-    """r76 (judge B): a 'done' child carrying a nonempty error, and a
+    """a 'done' child carrying a nonempty error, and a
     child whose pending field is missing, must never enter the manifest."""
-    from airmesh import runner as _R76c
 
     _install_batch_case_stubs(monkeypatch, _R76c)
     seen = {}
@@ -7555,9 +7504,8 @@ def test_batch_rejects_child_with_error_and_missing_pending(
 
 
 def test_batch_barrier_clear_failure_blocks_manifest(monkeypatch, tmp_path):
-    """r76 (judge B): a successful child whose _batch_unresolved clear
+    """a successful child whose _batch_unresolved clear
     raises during the locked transition must not enter the manifest."""
-    from airmesh import runner as _R76d
 
     _install_batch_case_stubs(monkeypatch, _R76d)
     seen = {}
@@ -7618,9 +7566,8 @@ def test_batch_barrier_clear_failure_blocks_manifest(monkeypatch, tmp_path):
 
 def test_nonfluent_post_done_failure_downgrades_and_persists(
         monkeypatch, tmp_path):
-    """r76 (judge B): a non-Fluent mesh whose complete('done') delegates
+    """a non-Fluent mesh whose complete('done') delegates
     and then raises must surface + persist as error, never false done."""
-    from airmesh import runner as _R76e
 
     _install_batch_case_stubs(monkeypatch, _R76e)
     real_complete = _R76e.Job.complete
@@ -7655,10 +7602,9 @@ def test_nonfluent_post_done_failure_downgrades_and_persists(
 
 
 def test_confirmed_durable_child_settles_in_batch(monkeypatch, tmp_path):
-    """r76 (judge B): a child with a confirmed durable registration and
+    """a child with a confirmed durable registration and
     pending latched (live-sync failure) is SETTLED: it must not wedge
     shutdown forever, and no indeterminate marker is published."""
-    from airmesh import runner as _R76f
 
     _install_batch_case_stubs(monkeypatch, _R76f)
     seen = {}
@@ -7695,11 +7641,9 @@ def test_confirmed_durable_child_settles_in_batch(monkeypatch, tmp_path):
 # ---------------------------------------------------------------- r77
 def test_manifest_normalization_failure_preserves_registration(
         monkeypatch, tmp_path):
-    """r77 (judge A): commit_public installs the candidate then raises;
+    """commit_public installs the candidate then raises;
     candidate normalization then FAILS. The comparison happens inside
     the guarded inspection: zero removal, zero restore, no stale write."""
-    from airmesh import runner as _R77a
-    from airmesh import output as _o77a
 
     _install_batch_case_stubs(monkeypatch, _R77a)
     hits = {"restore": 0, "remove": 0, "manifest_commit": 0}
@@ -7754,10 +7698,8 @@ def test_manifest_normalization_failure_preserves_registration(
 
 def test_history_probe_equivalent_spelling_confirms_candidate(
         monkeypatch, tmp_path):
-    """r77 (judge A): history spells the candidate with '/' separators
+    """history spells the candidate with '/' separators
     while the candidate uses '\\'. Same lexical identity -> landed."""
-    import json as _j77
-    from airmesh import runner as _R77b
 
     hist = tmp_path / "jobs.json"
     monkeypatch.setattr(_R77b, "HISTORY", hist)
@@ -7786,10 +7728,9 @@ def test_history_probe_equivalent_spelling_confirms_candidate(
 
 def test_batch_done_plus_error_child_stays_unresolved(
         monkeypatch, tmp_path):
-    """r77 (judge B): status done + nonempty error is contradictory
+    """status done + nonempty error is contradictory
     evidence: the child stays registered and blocked, manifest excluded;
     a genuine completed error-status child still retires."""
-    from airmesh import runner as _R77c
 
     _install_batch_case_stubs(monkeypatch, _R77c)
     seen = {}
@@ -7848,9 +7789,8 @@ def test_batch_done_plus_error_child_stays_unresolved(
 
 def test_batch_child_primary_survives_hostile_status_compare(
         monkeypatch, tmp_path):
-    """r77 (judge B): child SystemExit + a status value whose equality
+    """child SystemExit + a status value whose equality
     raises during settlement: the CHILD instance still propagates."""
-    from airmesh import runner as _R77d
 
     _install_batch_case_stubs(monkeypatch, _R77d)
 
@@ -7897,11 +7837,9 @@ def test_batch_child_primary_survives_hostile_status_compare(
 
 def test_durable_flag_assignment_failure_keeps_confirmed_outcome(
         monkeypatch, tmp_path):
-    """r77 (judge B): the strict write lands; the durable-FLAG assignment
+    """the strict write lands; the durable-FLAG assignment
     itself raises. Confirmed durability was latched first, so the
     finalizer still suppresses without a false indeterminate marker."""
-    from airmesh import runner as _R77e
-    from airmesh import output as _o77e
 
     class _DurableBoomJob(_R77e.Job):
         def __setattr__(self, name, value):
@@ -7947,10 +7885,9 @@ def test_durable_flag_assignment_failure_keeps_confirmed_outcome(
 # ---------------------------------------------------------------- r78
 def test_post_done_downgrade_failure_never_persists_false_done(
         monkeypatch, tmp_path):
-    """r78 (judge A): complete('done') delegates then raises; the
+    """complete('done') delegates then raises; the
     downgrade complete('error') ALSO raises and the forced transition
     fails to establish error. No false done row, completion withheld."""
-    from airmesh import runner as _R78a
 
     _install_batch_case_stubs(monkeypatch, _R78a)
     real_complete = _R78a.Job.complete
@@ -7993,10 +7930,9 @@ def test_post_done_downgrade_failure_never_persists_false_done(
 
 
 def test_publish_failure_withholds_completion(monkeypatch):
-    """r78 (judge B): the indeterminate marker assignment is silently
+    """the indeterminate marker assignment is silently
     ignored. Even with a latched pending barrier, completion is withheld
     because verified publication failed."""
-    from airmesh import runner as _R78b
 
     class _IgnoreMarker:
         def __setattr__(self, name, value):
@@ -8032,9 +7968,8 @@ def test_publish_failure_withholds_completion(monkeypatch):
 
 def test_batch_malformed_error_evidence_stays_unresolved(
         monkeypatch, tmp_path):
-    """r78 (judge B): malformed (non-string) error evidence on an
+    """malformed (non-string) error evidence on an
     error-status child is unresolved — registered, blocked, excluded."""
-    from airmesh import runner as _R78c
 
     _install_batch_case_stubs(monkeypatch, _R78c)
     seen = {}
@@ -8065,9 +8000,8 @@ def test_batch_malformed_error_evidence_stays_unresolved(
 
 
 def test_batch_child_primary_survives_hostile_bool(monkeypatch, tmp_path):
-    """r78 (judge B): equality returns an object whose __bool__ raises a
+    """equality returns an object whose __bool__ raises a
     distinct termination. The child's own termination still propagates."""
-    from airmesh import runner as _R78d
 
     _install_batch_case_stubs(monkeypatch, _R78d)
 
@@ -8117,9 +8051,8 @@ def test_batch_child_primary_survives_hostile_bool(monkeypatch, tmp_path):
 
 
 def test_malformed_durable_evidence_never_authorizes_done(monkeypatch):
-    """r78 (judge B): _durable_registration='false' (malformed truthy)
+    """_durable_registration='false' (malformed truthy)
     with a failed write must NOT leave the job done/completable."""
-    from airmesh import runner as _R78e
 
     job = _R78e.new_job("mesh")
     try:
@@ -8144,10 +8077,9 @@ def test_malformed_durable_evidence_never_authorizes_done(monkeypatch):
 # ---------------------------------------------------------------- r79
 def test_raising_downgrade_fallback_never_persists_false_done(
         monkeypatch, tmp_path):
-    """r79 (judge A): post-done failure; downgrade complete blocked
+    """post-done failure; downgrade complete blocked
     BEFORE delegating; the forced fallback itself RAISES. The latch
     holds: no done row persisted, completion withheld."""
-    from airmesh import runner as _R79a
 
     _install_batch_case_stubs(monkeypatch, _R79a)
     real_complete = _R79a.Job.complete
@@ -8188,11 +8120,9 @@ def test_raising_downgrade_fallback_never_persists_false_done(
 
 
 def test_noop_live_sync_never_reopens_confirmed_row(monkeypatch, tmp_path):
-    """r79 (judge A): commit_public silently does NOTHING for the fluent
+    """commit_public silently does NOTHING for the fluent
     candidate (no-op adoption). The strict row must survive finalization
     untouched and the job must surface the sync failure, not success."""
-    import json as _j79
-    from airmesh import runner as _R79b
 
     hits = {"final": 0}
     job, payload, _hits, mesh_dir, fluent_dir = _drive_to_fluent_txn(
@@ -8228,9 +8158,8 @@ def test_noop_live_sync_never_reopens_confirmed_row(monkeypatch, tmp_path):
 
 def test_batch_falsey_str_subclass_error_stays_unresolved(
         monkeypatch, tmp_path):
-    """r79 (judge B): a nonempty str subclass whose __bool__ lies False
+    """a nonempty str subclass whose __bool__ lies False
     is malformed error evidence: child blocked, never in the manifest."""
-    from airmesh import runner as _R79c
 
     _install_batch_case_stubs(monkeypatch, _R79c)
     seen = {}
@@ -8266,9 +8195,8 @@ def test_batch_falsey_str_subclass_error_stays_unresolved(
 
 
 def test_publish_termination_recorded_not_consumed(monkeypatch):
-    """r79 (judge B): a non-Exception termination during marker
+    """a non-Exception termination during marker
     publication is returned with the result tuple, never silently swallowed."""
-    from airmesh import runner as _R79d
 
     class _Term(BaseException):
         pass
@@ -8289,10 +8217,9 @@ def test_publish_termination_recorded_not_consumed(monkeypatch):
 
 
 def test_confirmed_channel_protects_redundant_write_failure(monkeypatch):
-    """r79 (judge B): confirmed=True (invocation-local) protects the job
+    """confirmed=True (invocation-local) protects the job
     when the redundant final write fails and the instance durable flag
     was never published."""
-    from airmesh import runner as _R79e
 
     job = _R79e.new_job("mesh")
     try:
@@ -8317,11 +8244,9 @@ def test_confirmed_channel_protects_redundant_write_failure(monkeypatch):
 # ---------------------------------------------------------------- r80
 def test_noop_manifest_adoption_never_declares_success(
         monkeypatch, tmp_path):
-    """r80 (judge A): commit_public silently does nothing for the batch
+    """commit_public silently does nothing for the batch
     manifest. Adoption is unverified -> indeterminate, artifacts
     preserved, batch error, never a successful manifest."""
-    from airmesh import runner as _R80a
-    from airmesh import output as _o80a
 
     _install_batch_case_stubs(monkeypatch, _R80a)
     hits = {"restore": 0, "remove": 0, "manifest_commit": 0}
@@ -8364,11 +8289,10 @@ def test_noop_manifest_adoption_never_declares_success(
 
 def test_batch_first_history_write_failure_not_confirmed(
         monkeypatch, tmp_path):
-    """r80 (judge A): manifest live registration succeeds and adoption
+    """manifest live registration succeeds and adoption
     verifies, but the parent's ONLY history write fails. Live
     registration is not durability: the parent must error, not complete
     as a durable success."""
-    from airmesh import runner as _R80b
 
     _install_batch_case_stubs(monkeypatch, _R80b)
     real_persist = _R80b._persist
@@ -8391,10 +8315,8 @@ def test_batch_first_history_write_failure_not_confirmed(
 
 
 def test_publish_terms_are_invocation_local(monkeypatch):
-    """r80 (judge B): two workers publishing concurrently each keep
+    """two workers publishing concurrently each keep
     their OWN termination — no shared slot to steal or misattribute."""
-    import threading as _thr80
-    from airmesh import runner as _R80c
 
     class _TermA(BaseException):
         pass
@@ -8439,10 +8361,9 @@ def test_publish_terms_are_invocation_local(monkeypatch):
 
 
 def test_not_written_raising_fallback_keeps_primary(monkeypatch):
-    """r80 (judge A): failed final persistence on a done job; the error
+    """failed final persistence on a done job; the error
     transition is blocked at complete AND the fallback raises. The
     original persistence termination stays primary, no false done."""
-    from airmesh import runner as _R80d
 
     class _WriteTerm(BaseException):
         pass
@@ -8474,7 +8395,7 @@ def test_not_written_raising_fallback_keeps_primary(monkeypatch):
         primary, attempted, established = _R80d._apply_persist_outcome(
             job, None, False, outcome, term, diag, acquired)
         assert primary is write_term, primary
-        # r81: the indeterminate branch now downgrades via the verified
+        # the indeterminate branch now downgrades via the verified
         # routine — complete blocked + fallback raising -> unestablished.
         assert established is False, established
         assert job.status == "done", (job.status, job.error)
@@ -8504,10 +8425,9 @@ def test_not_written_raising_fallback_keeps_primary(monkeypatch):
 
 # ---------------------------------------------------------------- r81
 def test_indeterminate_first_write_downgrades_done_job(monkeypatch):
-    """r81 (judge A): the only history write escapes with a termination
+    """the only history write escapes with a termination
     (indeterminate). A done, unconfirmed job must become a visible
     error — completion requires the transition AND the barriers."""
-    from airmesh import runner as _R81a
 
     class _WriteTerm(BaseException):
         pass
@@ -8541,9 +8461,8 @@ def test_indeterminate_first_write_downgrades_done_job(monkeypatch):
 
 
 def test_snapshot_masks_unfinished_done(client):
-    """r81 (judge B): status done published before final persistence is
+    """status done published before final persistence is
     externally 'running' until the completion event latches."""
-    from airmesh import runner as _R81b
 
     job = _R81b.new_job("mesh")
     try:
@@ -8561,12 +8480,9 @@ def test_snapshot_masks_unfinished_done(client):
 
 
 def test_shutdown_terminations_keep_identity(client, monkeypatch):
-    """r81 (judge B): process-control terminations from exit-thread
+    """process-control terminations from exit-thread
     construction/start propagate unchanged (draining state preserved);
     only ordinary failures map to 503."""
-    import hmac as _hmac81
-    import threading as _thr81
-    import pytest as _pt81
 
     class _CtrlTerm(BaseException):
         pass
@@ -8591,7 +8507,7 @@ def test_shutdown_terminations_keep_identity(client, monkeypatch):
                         "x-airmesh-challenge": nonce,
                         "x-airmesh-proof": proof_for(nonce)})
 
-    # r90 (judge B3): the exit thread is built by runner._WorkerThread
+    # the exit thread is built by runner._WorkerThread
     # in production, so the seam patched here is that class.
     _real_thread = runner._WorkerThread
 
@@ -8629,10 +8545,9 @@ def test_shutdown_terminations_keep_identity(client, monkeypatch):
 # ---------------------------------------------------------------- r82
 def test_indeterminate_transient_status_failure_never_authorizes(
         monkeypatch):
-    """r82 (judge A): a one-shot status-read failure during the
+    """a one-shot status-read failure during the
     indeterminate downgrade verification must withhold completion —
     unknown state is never silently treated as a verified error."""
-    from airmesh import runner as _R82a
 
     class _WriteTerm(BaseException):
         pass
@@ -8689,10 +8604,9 @@ def test_indeterminate_transient_status_failure_never_authorizes(
 
 
 def test_lifecycle_predicate_matrix(monkeypatch):
-    """r82 (judge B): one fail-closed predicate everywhere — missing,
+    """one fail-closed predicate everywhere — missing,
     null and truthy non-Boolean lifecycle evidence is outstanding in
     snapshot, worker_is_complete and busy_snapshot alike."""
-    from airmesh import runner as _R82b
 
     for value in ("deleted", None, 1, "yes"):
         job = _R82b.new_job("mesh")
@@ -8711,11 +8625,9 @@ def test_lifecycle_predicate_matrix(monkeypatch):
 
 
 def test_start_terminations_keep_identity(monkeypatch):
-    """r82 (judge B): construction/start process-control failures
+    """construction/start process-control failures
     propagate unchanged for BOTH worker types; only ordinary
     exceptions become WorkerStartError."""
-    import pytest as _pt82
-    from airmesh import runner as _R82c
 
     class _CtrlTerm(BaseException):
         pass
@@ -8769,9 +8681,8 @@ def test_start_terminations_keep_identity(monkeypatch):
 
 
 def test_terminal_diag_text_batch_never_promises_restart_recovery():
-    """r82 (judge B): an unpersisted batch parent has no durable row;
+    """an unpersisted batch parent has no durable row;
     the diagnostic must not promise restart reconciliation."""
-    from airmesh import runner as _R82d
 
     class _Term(BaseException):
         pass
@@ -8784,9 +8695,8 @@ def test_terminal_diag_text_batch_never_promises_restart_recovery():
 
 
 def test_batch_settled_empty_error_fallback(monkeypatch, tmp_path):
-    """r82 (judge C): a settled error child with empty/None error text
+    """a settled error child with empty/None error text
     must not produce 'case ... failed: None'."""
-    from airmesh import runner as _R82e
 
     _install_batch_case_stubs(monkeypatch, _R82e)
 
@@ -8814,13 +8724,10 @@ def test_batch_settled_empty_error_fallback(monkeypatch, tmp_path):
 
 def test_export_flag_termination_propagates_unchanged(
         client, monkeypatch, tmp_path):
-    """r82 (judge A): a termination raised at the durable-flag
+    """a termination raised at the durable-flag
     publication (success-only else block) escapes with identity intact
     — no HTTP conversion, no rollback of the durable publish, both
     artifacts remain."""
-    import pytest as _pt82f
-    from airmesh import api as _api82f
-    from airmesh import runner as _r82f
 
     class _FlagTerm(BaseException):
         pass
@@ -8879,15 +8786,9 @@ def test_export_flag_termination_propagates_unchanged(
 
 # ---------------------------------------------------------------- r83
 def test_interrupted_fluent_write_diag_end_to_end(monkeypatch, tmp_path):
-    """r83 (judge A/B): a strict write that lands then escapes — the
+    """a strict write that lands then escapes — the
     published error carries the FLUENT restart wording (not batch),
     durability is never claimed, artifacts preserved."""
-    import pytest as _pt83a
-    from airmesh import runner as _R83a
-    from airmesh import output as _o83a
-
-    class _Terminator(BaseException):
-        pass
 
     escaped = _Terminator("escape after visible write")
     hits = {"restore": 0, "remove": 0, "final": 0}
@@ -8927,9 +8828,8 @@ def test_interrupted_fluent_write_diag_end_to_end(monkeypatch, tmp_path):
 
 
 def test_batch_indeterminate_diag_end_to_end(monkeypatch, tmp_path):
-    """r83 (judge B): the ordinary batch handler publishes the BATCH
+    """the ordinary batch handler publishes the BATCH
     wording — no restart-recovery promise for an unpersisted parent."""
-    from airmesh import runner as _R83b
 
     _install_batch_case_stubs(monkeypatch, _R83b)
     real_cp = _R83b.Job.commit_public
@@ -8953,9 +8853,8 @@ def test_batch_indeterminate_diag_end_to_end(monkeypatch, tmp_path):
 
 
 def test_lifecycle_matrix_latched_event(monkeypatch):
-    """r83 (judge B): malformed/missing lifecycle evidence stays
+    """malformed/missing lifecycle evidence stays
     outstanding in ALL readers even with the event latched."""
-    from airmesh import runner as _R83c
 
     for value in ("deleted", None, 1, "yes"):
         job = _R83c.new_job("mesh")
@@ -8985,12 +8884,9 @@ def test_lifecycle_matrix_latched_event(monkeypatch):
 
 def test_export_flag_term_survives_journal_close_failure(
         client, monkeypatch, tmp_path):
-    """r83 (judge B): flag-assignment termination + journal-close
+    """flag-assignment termination + journal-close
     failure in the finally — the flag termination keeps identity,
     remaining cleanup is attempted, artifacts preserved, no rollback."""
-    import pytest as _pt83f
-    from airmesh import api as _api83f
-    from airmesh import runner as _r83f
 
     class _FlagTerm(BaseException):
         pass
@@ -9023,7 +8919,6 @@ def test_export_flag_term_survives_journal_close_failure(
     _r83f.JOBS[job.id] = job
 
     # Arm journal close to fail once (shared journal is second).
-    from airmesh import output as _o83f
     _real_ij = _o83f.InstallJournal
 
     class _BoomJournal(_real_ij):
@@ -9061,10 +8956,9 @@ def test_export_flag_term_survives_journal_close_failure(
 # ---------------------------------------------------------------- r84
 def test_batch_child_missing_lifecycle_stays_registered(
         monkeypatch, tmp_path):
-    """r84 (judge B1): a latched-event child with missing lifecycle
+    """a latched-event child with missing lifecycle
     evidence is UNRESOLVED — stays registered, shutdown still sees it,
     no successful manifest."""
-    from airmesh import runner as _R84a
 
     _install_batch_case_stubs(monkeypatch, _R84a)
     _real_run_job = _R84a.run_job
@@ -9096,10 +8990,9 @@ def test_batch_child_missing_lifecycle_stays_registered(
 
 def test_batch_child_indeterminate_wording_separated(
         monkeypatch, tmp_path):
-    """r84 (judge B2): a child with indeterminate registration names
+    """a child with indeterminate registration names
     the case in the parent error; the parent manifest wording (no
     durable row) does NOT fire for a child-only failure."""
-    from airmesh import runner as _R84b
 
     _install_batch_case_stubs(monkeypatch, _R84b)
     _real_run_job = _R84b.run_job
@@ -9129,13 +9022,9 @@ def test_batch_child_indeterminate_wording_separated(
 
 def test_export_journal_construction_failure_cleans_stage(
         client, monkeypatch, tmp_path):
-    """r84 (judge B3): InstallJournal construction failure after the
+    """InstallJournal construction failure after the
     staging dir exists still removes staging (cleanup scope starts at
     allocation)."""
-    import pytest as _pt84c
-    from airmesh import api as _api84c
-    from airmesh import output as _o84c
-    from airmesh import runner as _r84c
 
     root = tmp_path / "plan"
     owned_dir = root / ".jobs" / "expjc"
@@ -9153,7 +9042,6 @@ def test_export_journal_construction_failure_cleans_stage(
     _r84c.JOBS[job.id] = job
 
     # Capture stage dirs created during the call.
-    import tempfile as _tf84c
     _created = []
     _real_mkdtemp = _tf84c.mkdtemp
 
@@ -9186,12 +9074,8 @@ def test_export_journal_construction_failure_cleans_stage(
 # ---------------------------------------------------------------- r85
 def test_export_first_journal_failure_cleans_stage(
         client, monkeypatch, tmp_path):
-    """r85 (judge B1): failure of the FIRST journal constructor (shared)
+    """failure of the FIRST journal constructor (shared)
     after staging allocation still removes the stage dir."""
-    import pytest as _pt85a
-    from airmesh import api as _api85a
-    from airmesh import output as _o85a
-    from airmesh import runner as _r85a
 
     root = tmp_path / "plan"
     owned_dir = root / ".jobs" / "expj1"
@@ -9207,7 +9091,6 @@ def test_export_first_journal_failure_cleans_stage(
     job.__dict__["_worker_lifecycle"] = False
     _r85a.JOBS[job.id] = job
 
-    import tempfile as _tf85a
     _created = []
     _real_mkd = _tf85a.mkdtemp
 
@@ -9239,12 +9122,8 @@ def test_export_first_journal_failure_cleans_stage(
 
 def test_export_snapshot_failure_closes_shared_journal(
         client, monkeypatch, tmp_path):
-    """r85 (judge B1): destination snapshot failure after shared-journal
+    """destination snapshot failure after shared-journal
     construction closes the constructed journal and removes staging."""
-    import pytest as _pt85b
-    from airmesh import api as _api85b
-    from airmesh import output as _o85b
-    from airmesh import runner as _r85b
 
     root = tmp_path / "plan"
     owned_dir = root / ".jobs" / "expsnap"
@@ -9268,7 +9147,6 @@ def test_export_snapshot_failure_closes_shared_journal(
             closed["n"] += 1
             return super().close()
 
-    import tempfile as _tf85b
     _created = []
     _real_mkd = _tf85b.mkdtemp
 
@@ -9294,11 +9172,9 @@ def test_export_snapshot_failure_closes_shared_journal(
 
 def test_batch_child_termination_keeps_case_diagnostic(
         monkeypatch, tmp_path):
-    """r85 (judge B2): an indeterminate child propagating a termination
+    """an indeterminate child propagating a termination
     keeps identity AND the parent error names the case; child stays
     registered for shutdown; no manifest publication."""
-    import pytest as _pt85c
-    from airmesh import runner as _R85c
 
     class _ChildTerm(BaseException):
         pass
@@ -9343,12 +9219,10 @@ def test_batch_child_termination_keeps_case_diagnostic(
 
 # ---------------------------------------------------------------- r86
 def test_thread_start_failure_always_ambiguous(monkeypatch):
-    """r92 (judge A): EVERY start-boundary exception is ambiguous — even
+    """EVERY start-boundary exception is ambiguous — even
     a fake carrying a _confirmed_not_started marker and is_alive False /
     ident None is NOT proof of non-start (markers/text are untrusted).
     Both starters keep the job registered/outstanding."""
-    import pytest as _pt86a
-    from airmesh import runner as _R86a
 
     payload = {"elements": [{"label": "m", "path": __file__, "chord_mm": 1}]}
 
@@ -9405,11 +9279,9 @@ def test_thread_start_failure_always_ambiguous(monkeypatch):
 
 def test_batch_child_diag_survives_complete_failure(
         monkeypatch, tmp_path):
-    """r86 (judge B2): child-indeterminate diagnostic survives a parent
+    """child-indeterminate diagnostic survives a parent
     complete() that raises before changing state — the fallback carries
     the same case-aware text; termination identity unchanged."""
-    import pytest as _pt86b
-    from airmesh import runner as _R86b
 
     class _ChildTerm(BaseException):
         pass
@@ -9460,12 +9332,10 @@ def test_batch_child_diag_survives_complete_failure(
 
 def test_batch_returned_child_diag_survives_complete_failure(
         monkeypatch, tmp_path):
-    """r87 (judge B2): a NORMALLY RETURNING indeterminate child still
+    """a NORMALLY RETURNING indeterminate child still
     records the case diagnostic at observation, so a parent complete()
     failure before state change keeps the case name + preservation
     warning in the parent error."""
-    import pytest as _pt87b
-    from airmesh import runner as _R87b
 
     _install_batch_case_stubs(monkeypatch, _R87b)
     _real_run_job = _R87b.run_job
@@ -9516,14 +9386,11 @@ def test_batch_returned_child_diag_survives_complete_failure(
 
 # ---------------------------------------------------------------- r88
 def test_native_thread_creation_failure_keeps_job_registered(monkeypatch):
-    """r92 (judge A): an exception with the exact native creation-failure
+    """an exception with the exact native creation-failure
     text at threading._start_new_thread is STILL ambiguous (post-launch
     failures can surface at the same boundary): the job stays registered
     and outstanding, never rolled back. Same for the bootstrapping
     window."""
-    import threading as _thr88
-    import pytest as _pt88a
-    from airmesh import runner as _R88a
 
     payload = {"elements": [{"label": "m", "path": __file__, "chord_mm": 1}]}
     _real_snt = getattr(_thr88, "_start_new_thread")
@@ -9576,12 +9443,9 @@ def test_native_thread_creation_failure_keeps_job_registered(monkeypatch):
 
 def test_export_post_allocation_failure_cleans_stage(
         client, monkeypatch, tmp_path):
-    """r88 (judge A2): failure immediately AFTER stage allocation but
+    """failure immediately AFTER stage allocation but
     BEFORE journal construction (snapshot drift raises first) still
     removes the stage dir; the original exception propagates."""
-    import pytest as _pt88b
-    from airmesh import api as _api88b
-    from airmesh import runner as _r88b
 
     root = tmp_path / "plan"
     owned_dir = root / ".jobs" / "exppost"
@@ -9597,7 +9461,6 @@ def test_export_post_allocation_failure_cleans_stage(
     job.__dict__["_worker_lifecycle"] = False
     _r88b.JOBS[job.id] = job
 
-    import tempfile as _tf88b
     _created = []
     _real_mkd = _tf88b.mkdtemp
 
@@ -9631,11 +9494,10 @@ def test_export_post_allocation_failure_cleans_stage(
 
 def test_batch_returned_child_nonempty_error_keeps_warning(
         monkeypatch, tmp_path):
-    """r88 (judge B2): a returned indeterminate child with NONEMPTY
+    """a returned indeterminate child with NONEMPTY
     error text — the ordinary handler still names the case and warns
     that artifacts were preserved; parent manifest flag stays clear;
     child remains visible to shutdown."""
-    from airmesh import runner as _R88c
 
     _install_batch_case_stubs(monkeypatch, _R88c)
     _real_run_job = _R88c.run_job
@@ -9676,12 +9538,10 @@ def test_batch_returned_child_nonempty_error_keeps_warning(
 
 # ---------------------------------------------------------------- r89
 def test_post_launch_matching_error_never_marks_nonstart(monkeypatch):
-    """r89 (judge A1): a matching-text RuntimeError raised AFTER native
+    """a matching-text RuntimeError raised AFTER native
     launch (bootstrap phase, injected at the seam above the native
     call) must NOT mint non-start evidence — both starters keep the
     job registered/ambiguous."""
-    import pytest as _pt89a
-    from airmesh import runner as _R89a
 
     payload = {"elements": [{"label": "m", "path": __file__, "chord_mm": 1}]}
 
@@ -9708,12 +9568,9 @@ def test_post_launch_matching_error_never_marks_nonstart(monkeypatch):
 
 def test_export_path_conversion_failure_removes_stage(
         client, monkeypatch, tmp_path):
-    """r89 (judge B1): Path conversion fails AFTER mkdtemp returns —
+    """Path conversion fails AFTER mkdtemp returns —
     the raw directory name was recorded first, so cleanup still
     removes the allocated stage and the original exception propagates."""
-    import pytest as _pt89b
-    from airmesh import api as _api89b
-    from airmesh import runner as _r89b
 
     root = tmp_path / "plan"
     owned_dir = root / ".jobs" / "expcvt"
@@ -9729,7 +9586,6 @@ def test_export_path_conversion_failure_removes_stage(
     job.__dict__["_worker_lifecycle"] = False
     _r89b.JOBS[job.id] = job
 
-    import tempfile as _tf89b
     _created = []
     _real_mkd = _tf89b.mkdtemp
 
@@ -9763,10 +9619,9 @@ def test_export_path_conversion_failure_removes_stage(
 
 
 def test_batch_long_child_error_keeps_warning(monkeypatch, tmp_path):
-    """r89 (judge B2): a LONG child error text is bounded separately so
+    """a LONG child error text is bounded separately so
     the case name + preservation warning survive the 200-char
     diagnostic truncation in the parent's terminal error."""
-    from airmesh import runner as _R89c
 
     _install_batch_case_stubs(monkeypatch, _R89c)
     _real_run_job = _R89c.run_job
@@ -9804,12 +9659,10 @@ def test_batch_long_child_error_keeps_warning(monkeypatch, tmp_path):
 
 
 def test_shutdown_start_boundary_failure_stays_draining(client, monkeypatch):
-    """r92 (judge A): an exception at the exit-thread launch boundary is
+    """an exception at the exit-thread launch boundary is
     NOT proof the thread failed to start (post-launch failures surface
     there too). Shutdown therefore keeps _DRAINING set, never acks, and
     an authenticated retry gets the same honest 503."""
-    import hmac as _hmac89
-    import threading as _thr89
 
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
     monkeypatch.setattr(api, "_DRAINING", _thr89.Event())
@@ -9855,13 +9708,10 @@ def test_shutdown_start_boundary_failure_stays_draining(client, monkeypatch):
                     _thr89._limbo.pop(_k, None)
 
 def test_worker_thread_has_no_nonstart_marker(monkeypatch):
-    """r92 (judge A): the production worker thread carries NO non-start
+    """the production worker thread carries NO non-start
     marker at all — boundary exceptions (matching text after dispatch,
     MemoryError, KeyboardInterrupt) propagate unchanged and leave no
     state that could authorize a rollback."""
-    import threading as _thr92
-    import pytest as _pt92
-    from airmesh import runner as _R92a
 
     _real = getattr(_thr92, "_start_new_thread")
 
@@ -9911,13 +9761,9 @@ def test_worker_thread_has_no_nonstart_marker(monkeypatch):
         _t92b.sleep(0.2)
 
 def test_post_launch_noncreation_error_keeps_job_registered(monkeypatch):
-    """r91 (judge A): through the starter, a non-creation error at the
+    """through the starter, a non-creation error at the
     native boundary is AMBIGUOUS — the job stays registered (never rolled
     back), so shutdown keeps seeing work that may exist."""
-    import threading as _thr91b
-    import time as _time91b
-    import pytest as _pt91b
-    from airmesh import runner as _R91b
 
     _real = getattr(_thr91b, "_start_new_thread")
 
@@ -9949,12 +9795,10 @@ def test_post_launch_noncreation_error_keeps_job_registered(monkeypatch):
 
 
 def test_batch_longest_case_name_keeps_warning(monkeypatch, tmp_path):
-    """r91 (judge B): the case name + preservation warning are formatted
+    """the case name + preservation warning are formatted
     once (name never repeated) and survive the 200-char diagnostic
     truncation even for the longest supported (90-char) case name; the
     parent manifest flag stays clear and the child stays visible."""
-    from airmesh import runner as _R91c
-    from airmesh import output as _O91c
 
     _install_batch_case_stubs(monkeypatch, _R91c)
     _real_run_job = _R91c.run_job
@@ -9972,8 +9816,6 @@ def test_batch_longest_case_name_keeps_warning(monkeypatch, tmp_path):
         cj.__dict__["_batch_unresolved"] = True
 
     monkeypatch.setattr(_R91c, "run_job", _fake_run_job)
-    import tempfile as _tmp91c
-    import shutil as _shutil91c
     _root91 = Path(_tmp91c.mkdtemp(prefix="a91"))
     payload, _md = _batch_payload(_root91, "longname")
     payload["output"]["base_name"] = _base90
@@ -10001,15 +9843,10 @@ def test_batch_longest_case_name_keeps_warning(monkeypatch, tmp_path):
 
 
 def test_local_gmsh_folder_selected_and_reported(monkeypatch, tmp_path):
-    """r91 (judge B): the documented local gmsh/gmsh.py layout is put on
+    """the documented local gmsh/gmsh.py layout is put on
     the running interpreter's sys.path (foreground start), exported to
     child environments (detached start), and health reports the SELECTED
     module's version without initializing Gmsh."""
-    import importlib
-    import importlib.util as _ilu91
-    import os as _os91
-    import sys as _sys91
-    from airmesh import api as _api91
 
     root = tmp_path / "airmesh-root"
     (root / "gmsh").mkdir(parents=True)
@@ -10038,14 +9875,10 @@ def test_local_gmsh_folder_selected_and_reported(monkeypatch, tmp_path):
 
 # ---------------------------------------------------------------- r92
 def test_matching_text_after_dispatch_keeps_job_and_blocks_shutdown(monkeypatch):
-    """r92 (judge A): the exact 'can't start new thread' text raised at
+    """the exact 'can't start new thread' text raised at
     the launch boundary AFTER successful dispatch is ambiguous: the job
     stays registered, blocks shutdown while the worker runs, and settles
     only when the worker finishes."""
-    import threading as _thr92b
-    import time as _time92b
-    import pytest as _pt92b
-    from airmesh import runner as _R92b
 
     _entered = _thr92b.Event()
     _release = _thr92b.Event()
@@ -10097,14 +9930,9 @@ def test_matching_text_after_dispatch_keeps_job_and_blocks_shutdown(monkeypatch)
 
 
 def test_local_gmsh_moves_to_front_over_conflicting_module(monkeypatch, tmp_path):
-    """r92 (judge B): the project-local gmsh folder is MOVED to
+    """the project-local gmsh folder is MOVED to
     sys.path[0] even when it already sits later on the inherited path —
     an earlier conflicting gmsh module must not win in foreground mode."""
-    import importlib
-    import importlib.util as _ilu92b
-    import os as _os92b
-    import sys as _sys92b
-    from airmesh import api as _api92b
 
     root = tmp_path / "airmesh-root"
     (root / "gmsh").mkdir(parents=True)
@@ -10137,15 +9965,12 @@ def test_local_gmsh_moves_to_front_over_conflicting_module(monkeypatch, tmp_path
 
 
 def test_stateless_nonce_single_use_and_replay(monkeypatch):
-    """r92/r96/r97 (judge B): shutdown nonces are STATELESS at issuance
+    """shutdown nonces are STATELESS at issuance
     (embedded monotonic-ms issue time + 96 random bits) — issuance stores
     nothing. Valid = fresh embedded timestamp (never future) and not
     already spent; the spent ledger only records HMAC-authenticated
     consumptions, is bounded, and prunes expired entries from the front.
     16 concurrent consumers of one fresh nonce: exactly one wins."""
-    import threading as _thr92c
-    from collections import OrderedDict as _OD96c
-    from airmesh import api as _api92c
 
     _clock = {"now": 100000.0}
     monkeypatch.setattr(_api92c.time, "monotonic", lambda: _clock["now"])
@@ -10199,12 +10024,9 @@ def test_stateless_nonce_single_use_and_replay(monkeypatch):
     assert results.count(True) == 1, results
     assert results.count(False) == 15, results
 def test_invalid_shutdown_proof_does_not_burn_nonce(client, monkeypatch):
-    """r93 (judge B): the HMAC is verified BEFORE the nonce is consumed —
+    """the HMAC is verified BEFORE the nonce is consumed —
     a format-valid request with a wrong proof must not burn a legitimate
     nonce."""
-    import hmac as _hmac93
-    import threading as _thr93
-    import pytest as _pt93
 
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
     monkeypatch.setattr(api, "_DRAINING", _thr93.Event())
@@ -10226,13 +10048,10 @@ def test_invalid_shutdown_proof_does_not_burn_nonce(client, monkeypatch):
 
 
 def test_repeated_native_launch_failures_bound_admission(monkeypatch):
-    """r93 (judge B): an unresolved start is identifiable (snapshot
+    """an unresolved start is identifiable (snapshot
     start_unresolved + busy) and further mesh/batch starts are refused
     with the job id named — repeated native-launch failures cannot
     accumulate unresolved jobs/payloads."""
-    import threading as _thr93b
-    import pytest as _pt93b
-    from airmesh import runner as _R93b
 
     _real = getattr(_thr93b, "_start_new_thread")
 
@@ -10273,12 +10092,10 @@ def test_repeated_native_launch_failures_bound_admission(monkeypatch):
 
 
 def test_local_native_gmsh_requires_execute_bit_on_posix(monkeypatch, tmp_path):
-    """r93 (judge B): on POSIX a non-executable project-local gmsh file
+    """on POSIX a non-executable project-local gmsh file
     must NOT shadow a working executable on PATH; an executable local
     file is selected."""
-    from airmesh import gmsh_open as _G93
 
-    import os as _os93g
     exe_name = "gmsh.exe" if _os93g.name == "nt" else "gmsh"
     root = tmp_path / "airmesh"
     gdir = root / "gmsh"
@@ -10303,15 +10120,11 @@ def test_local_native_gmsh_requires_execute_bit_on_posix(monkeypatch, tmp_path):
 
 # ---------------------------------------------------------------- r94
 def test_start_gate_serializes_admission_under_concurrency(monkeypatch):
-    """r94 (judge B): the shared start gate covers the unresolved check
+    """the shared start gate covers the unresolved check
     through publication of the launch outcome — a concurrent mesh+batch
     overlap where the first launch is HELD at the boundary cannot both
     register: once the first fails unresolved, the waiting starter is
     refused and registers no job."""
-    import threading as _thr94
-    import time as _t94
-    import pytest as _pt94
-    from airmesh import runner as _R94
 
     _real = getattr(_thr94, "_start_new_thread")
     _entered = _thr94.Event()
@@ -10345,7 +10158,7 @@ def test_start_gate_serializes_admission_under_concurrency(monkeypatch):
             _res["second"] = exc
 
     class _SpyGate:
-        """r95 (judge B): positively observes a waiter on the start gate —
+        """positively observes a waiter on the start gate —
         'still alive after 0.3s' is not proof the second starter reached
         admission."""
 
@@ -10394,13 +10207,10 @@ def test_start_gate_serializes_admission_under_concurrency(monkeypatch):
 
 
 def test_boundary_process_control_marks_unresolved_then_propagates(monkeypatch):
-    """r94 (judge B): a non-Exception (process-control) boundary failure is
+    """a non-Exception (process-control) boundary failure is
     published as unresolved BEFORE the original exception propagates, so
     the admission guard still sees the busy job; the SAME instance is
     re-raised."""
-    import threading as _thr94b
-    import pytest as _pt94b
-    from airmesh import runner as _R94b
 
     _real = getattr(_thr94b, "_start_new_thread")
     _ki = KeyboardInterrupt("injected boundary ctrl-c")
@@ -10438,12 +10248,10 @@ def test_boundary_process_control_marks_unresolved_then_propagates(monkeypatch):
 
 
 def test_boundary_failure_after_completion_never_remarks(monkeypatch):
-    """r94 (judge B): if the dispatched worker finishes BEFORE the starter
+    """if the dispatched worker finishes BEFORE the starter
     handles its boundary exception, the already-settled job must not be
     re-marked unresolved; the ambiguous error still names the job and a
     fresh start is admitted."""
-    import pytest as _pt94c
-    from airmesh import runner as _R94c
 
     payload = {"elements": [{"label": "m", "path": __file__, "chord_mm": 1}]}
     _real_maker = _R94c._make_worker_thread
@@ -10484,14 +10292,11 @@ def test_boundary_failure_after_completion_never_remarks(monkeypatch):
 
 
 def test_completion_in_check_to_write_window_is_not_remarked(monkeypatch):
-    """r95 (judge B): the worker finishing inside the check-to-write window
+    """the worker finishing inside the check-to-write window
     of the boundary-failure handler cannot be re-marked — the completion
     check + marker write share _LOCK with completion publication/clear.
     The settled snapshot is not start_unresolved and fresh admission
     succeeds."""
-    import threading as _thr95
-    import pytest as _pt95
-    from airmesh import runner as _R95
 
     payload = {"elements": [{"label": "m", "path": __file__, "chord_mm": 1}]}
     _real_wic = _R95.worker_is_complete
@@ -10561,15 +10366,11 @@ def test_completion_in_check_to_write_window_is_not_remarked(monkeypatch):
 
 # ---------------------------------------------------------------- r96
 def test_fresh_shutdown_succeeds_after_unauthenticated_health_pressure(client, monkeypatch):
-    """r97 (judge B): unauthenticated health traffic cannot exhaust
+    """unauthenticated health traffic cannot exhaust
     capacity needed by an authorised caller — issuance is stateless, so
     pressure is applied BEFORE the authorised exchange; the fresh
     shutdown still succeeds with a verified ack and replay of its spent
     nonce is rejected 403."""
-    import hmac as _hmac97
-    import threading as _thr97
-    from collections import OrderedDict as _OD97
-    from airmesh import api as _api97
 
     monkeypatch.setattr(_api97, "INSTANCE_TOKEN", "sekrit")
     monkeypatch.setattr(_api97, "_DRAINING", _thr97.Event())
@@ -10608,13 +10409,10 @@ def test_fresh_shutdown_succeeds_after_unauthenticated_health_pressure(client, m
 
 
 def test_token_bearing_host_without_controller_refuses_shutdown(client, monkeypatch):
-    """r97 (judge B): a token-bearing ASGI host with NO explicitly
+    """a token-bearing ASGI host with NO explicitly
     configured lifecycle controller (not started via airmesh.py and not
     reload-flagged) is refused 503 — no acknowledgement, no draining
     state and no process signal — and the nonce is not even consumed."""
-    import hmac as _hmac97b
-    import threading as _thr97b
-    from airmesh import api as _api97b
 
     monkeypatch.setattr(_api97b, "INSTANCE_TOKEN", "sekrit97b")
     monkeypatch.setattr(_api97b, "_DRAINING", _thr97b.Event())
@@ -10642,11 +10440,9 @@ def test_token_bearing_host_without_controller_refuses_shutdown(client, monkeypa
     assert scheduled == [] and signals == []
     assert _api97b._consume_nonce(nonce) is True   # not spent by the refusal
 def test_shutdown_refused_in_uncoordinated_reload_mode(client, monkeypatch):
-    """r96 (judge B): in a mode that cannot stop the instance cleanly
+    """in a mode that cannot stop the instance cleanly
     (--reload supervisor) authenticated shutdown is refused WITHOUT a
     signed stopping ack and without touching admission state."""
-    import hmac as _hmac96b
-    import threading as _thr96b
 
     monkeypatch.setattr(api, "INSTANCE_TOKEN", "sekrit")
     monkeypatch.setattr(api, "_DRAINING", _thr96b.Event())
@@ -10666,14 +10462,10 @@ def test_shutdown_refused_in_uncoordinated_reload_mode(client, monkeypatch):
 
 
 def test_foreground_launcher_wires_server_handle_and_reload_flag(monkeypatch):
-    """r96 (judge B): airmesh.py --foreground serves through an explicit
+    """airmesh.py --foreground serves through an explicit
     uvicorn.Server exposed as api._UVICORN_SERVER (so authenticated
     shutdown flips should_exit — graceful) instead of the os.kill
     fallback; --reload marks the mode uncoordinated for the API."""
-    import os
-    import importlib.util as _ilu96c
-    import sys as _sys96c
-    import types as _types96c
 
     launcher_path = Path(__file__).resolve().parent.parent / "airmesh.py"
     spec = _ilu96c.spec_from_file_location("_airmesh_launcher_r96", launcher_path)
@@ -10722,14 +10514,11 @@ def test_foreground_launcher_wires_server_handle_and_reload_flag(monkeypatch):
 
 # ---------------------------------------------------------------- r98
 def test_nonce_refused_across_32bit_wrap(monkeypatch):
-    """r98 (judge A): the embedded timestamp is a full-width (48-bit hex)
+    """the embedded timestamp is a full-width (48-bit hex)
     monotonic MILLISECOND value and the age is computed WITHOUT modulo. A
     nonce older than the old 2^32 ms wrap point (~49.7 days) therefore
     stays permanently expired — under a masked 32-bit counter its age
     would appear small again and the captured proof would be replayed."""
-    import time as _time
-    from collections import OrderedDict as _OD98
-    from airmesh import api as _api98
 
     mono = {"now": 1000.0}
     monkeypatch.setattr(_time, "monotonic", lambda: mono["now"])

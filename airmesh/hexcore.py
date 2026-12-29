@@ -20,11 +20,14 @@ without changing its topology or the boundary discretisation.
 from __future__ import annotations
 
 import math
+import time
 from collections import defaultdict
 
 import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp, minimize
 from scipy.sparse import csr_matrix, lil_matrix
+
+from . import quality
 
 # Boundary cells also contain their ring edge and the centers of the fan
 # triangles at its endpoints.  Requiring every boundary triangle option to be
@@ -32,7 +35,7 @@ from scipy.sparse import csr_matrix, lil_matrix
 # flat triangle where no interior center can make a clean convex corner.
 _GEOMETRY_TARGET_DEG = 20.0
 _OPT_TARGET_DEG = 18.0
-_MIN_GATE_SJ = 0.20
+_GATE_SJ_MARGIN = 1e-3
 _WALL_REG_WEIGHT = 30.0
 _HINGE_WEIGHT = 20.0
 _INTERIOR_ANGLE_WEIGHT = 4.0
@@ -51,6 +54,11 @@ _N_SAMPLES = 5
 _BARY = np.array([(i, j, _N_SAMPLES - i - j)
                   for i in range(_N_SAMPLES + 1)
                   for j in range(_N_SAMPLES + 1 - i)], dtype=float) / _N_SAMPLES
+
+
+def _gate_ok(angle_deg):
+    """True when a corner angle satisfies the mesh SJ floor with a safety margin."""
+    return math.sin(math.radians(angle_deg)) >= quality.SJ_FLOOR + _GATE_SJ_MARGIN
 
 
 def _area2(points, cycle):
@@ -580,27 +588,29 @@ def _solve_diagonals(points, quads, tris_in, bnext, allowed, forced=None):
                          _DEGREE_SMALL_PENALTY * weights)
         c[nq + 2 * ni + np.arange(ni)] = extra
         c[nq + 3 * ni + np.arange(ni)] = extra
-    # Try the original hard wall-plan pins first so every case that worked
-    # before keeps its exact diagonal choice (the penalty path below can pick a
-    # different equal-cost solution when it is scaled by a huge rank-1 term).
-    hard_lbv, hard_ubv = lbv.copy(), ubv.copy()
+    # Wall-plan diagonals are always a soft high-weight preference, and only
+    # when the geometry check allows the chosen option: a hard pin made a
+    # planned wall diagonal infeasible for a coarse C-grid's 4..8 range.
+    preferred_c = c.copy()
     for qi, opt in (forced or {}).items():
-        hard_lbv[qi] = hard_ubv[qi] = float(opt)
-    res = milp(c=c, integrality=np.ones(nv), bounds=Bounds(hard_lbv, hard_ubv),
+        if qi >= nq:
+            continue
+        opt = int(opt)
+        oks = allowed.get(qi, (True, True)) if allowed else (True, True)
+        if not oks[opt]:
+            continue
+        preferred_c[qi] += -_FORCE_PENALTY if opt == 1 else _FORCE_PENALTY
+    # Only the diagonal choices are integer; degree slacks stay continuous.
+    integrality = np.zeros(nv, dtype=float)
+    integrality[:nq] = 1.0
+    deadline = time.monotonic() + 45.0
+
+    def options():
+        return {"time_limit": max(0.1, deadline - time.monotonic()), "mip_rel_gap": 0.0}
+
+    res = milp(c=preferred_c, integrality=integrality, bounds=Bounds(lbv, ubv),
                constraints=LinearConstraint(csr_matrix(A), lb=lb, ub=ub),
-               options={"time_limit": 45.0, "mip_rel_gap": 0.0})
-    soft_c = None
-    if res.x is None and forced:
-        # A coarse C-grid wall (e.g. ~17 stations per surface) can have a
-        # planned wall diagonal that makes an interior node's hard 4..8 range
-        # infeasible.  Fall back to a high-weight preference, allowing the
-        # minimum needed deviation instead of making the whole MILP infeasible.
-        soft_c = c.copy()
-        for qi, opt in forced.items():
-            soft_c[qi] = -_FORCE_PENALTY if int(opt) == 1 else _FORCE_PENALTY
-        res = milp(c=soft_c, integrality=np.ones(nv), bounds=Bounds(lbv, ubv),
-                   constraints=LinearConstraint(csr_matrix(A), lb=lb, ub=ub),
-                   options={"time_limit": 45.0, "mip_rel_gap": 0.0})
+               options=options())
     if res.x is None:
         # Genuinely incompatible hard ranges (very coarse or degenerate raw
         # core): keep the polygon model alive and let the quality floor/sides
@@ -612,10 +622,9 @@ def _solve_diagonals(points, quads, tris_in, bnext, allowed, forced=None):
         rub[ni:2 * ni] = np.inf
         rlb[4 * ni:] = -np.inf
         rub[4 * ni:] = np.inf
-        relaxed_c = soft_c if soft_c is not None else c
-        res = milp(c=relaxed_c, integrality=np.ones(nv), bounds=Bounds(lbv, ubv),
+        res = milp(c=preferred_c, integrality=integrality, bounds=Bounds(lbv, ubv),
                    constraints=LinearConstraint(csr_matrix(A), lb=rlb, ub=rub),
-                   options={"time_limit": 45.0, "mip_rel_gap": 0.0})
+                   options=options())
     if res.x is None:
         raise RuntimeError("hexagonal core diagonal optimisation found no feasible solution")
     return np.round(res.x[:nq]).astype(int)
@@ -650,7 +659,6 @@ def _build_dual_topology(points, tris, bnext):
             tris_at[int(v)].append(ti)
     cen = np.array([(points[t[0]] + points[t[1]] + points[t[2]]) / 3.0 for t in tris])
     off = N
-    polys = []
     interior_orders = {}
     boundary_orders = {}
     # Interior vertices.  Sort by the angle of triangle centroids, which are
@@ -667,14 +675,10 @@ def _build_dual_topology(points, tris, bnext):
         if reverse:
             order.reverse()
         interior_orders[v] = order
-        polys.append(tuple(off + ti for ti in order))
+    prev_of = {v: u for u, v in bnd_directed.values()}
     for b in sorted(bverts):
         nxt = out_map[b]
-        prev = None
-        for u, v in bnd_directed.values():
-            if v == b:
-                prev = u
-                break
+        prev = prev_of.get(b)
         if prev is None:
             raise RuntimeError("hexagonal core boundary chain is not closed")
         # Find the triangle adjacent to the outgoing boundary edge.
@@ -707,11 +711,8 @@ def _build_dual_topology(points, tris, bnext):
             verts.reverse()
             order.reverse()
         boundary_orders[b] = (nxt, order, verts)
-        polys.append(tuple(verts))
-    # Rebuild interior polygons from the (possibly reversed) saved orders.
-    polys = []
-    for v, order in interior_orders.items():
-        polys.append(tuple(off + ti for ti in order))
+    # Build the polygon list once from the (possibly reversed) final orders.
+    polys = [tuple(off + ti for ti in order) for order in interior_orders.values()]
     for b in sorted(bverts):
         polys.append(tuple(boundary_orders[b][2]))
     return polys, interior_orders, boundary_orders, cen
@@ -1054,8 +1055,6 @@ def hexagonize(points, quads, tris=None, boundary=None, preserve=0, *, repair_wa
             if tuple(sorted((a, b))) in outer_edges:
                 wall_specs[pi] = i
                 break
-    gate_floor = math.degrees(math.asin(_MIN_GATE_SJ)) - 0.05
-
     def relax_candidate(specs, target):
         c, l, lg = _relax_centers(points, tris, polys, target, wall_specs=specs)
         p = np.vstack((points, c))
@@ -1065,18 +1064,18 @@ def hexagonize(points, quads, tris=None, boundary=None, preserve=0, *, repair_wa
     centers, pts, worst, loss, logits = relax_candidate(wall_specs, opt_target)
     # Wall-shape regularisation can pinch a tiny corner in a very shallow gap;
     # fall back to the plain convex relaxation there rather than failing the mesh.
-    if worst < gate_floor:
+    if not _gate_ok(worst):
         centers2, pts2, worst2, loss2, logits2 = relax_candidate({}, opt_target)
         if worst2 > worst:
             centers, pts, worst, loss, logits = centers2, pts2, worst2, loss2, logits2
     # If the optimizer stopped with an unacceptable corner, give it one longer
     # L-BFGS pass on the same topology (rare; only when the hinge is nonzero).
     if worst < 15.0:
-        specs2 = wall_specs if worst >= gate_floor else {}
+        specs2 = wall_specs if _gate_ok(worst) else {}
         centers2, pts2, worst2, loss2, logits2 = relax_candidate(specs2, max(12.0, opt_target - 2.0))
         if worst2 > worst:
             centers, pts, worst, loss, logits = centers2, pts2, worst2, loss2, logits2
-    if worst < gate_floor:
+    if not _gate_ok(worst):
         raise RuntimeError(f"hexagonal core could not reach the polygon quality floor (worst corner {worst:.2f} deg)")
     n_primal = len(points)
     wall_centers = {int(v) - n_primal for pi in wall_specs for v in polys[pi]
@@ -1107,7 +1106,7 @@ def hexagonize(points, quads, tris=None, boundary=None, preserve=0, *, repair_wa
                 logit_init=logits, interior_specs=True)
             p2 = np.vstack((points, c2))
             w2 = min(_min_corner_quality(p2, poly) for poly in polys)
-            if w2 >= gate_floor:
+            if _gate_ok(w2):
                 centers, pts, worst, loss, logits = c2, p2, w2, l2, lg2
                 break
     # Second pass for the cells around the inner inflation-layer interface.
@@ -1148,7 +1147,7 @@ def hexagonize(points, quads, tris=None, boundary=None, preserve=0, *, repair_wa
                     logit_init=logits)
                 p2 = np.vstack((points, c2))
                 w2 = min(_min_corner_quality(p2, poly) for poly in polys)
-                if w2 >= gate_floor:
+                if _gate_ok(w2):
                     centers, pts, worst, loss, logits = c2, p2, w2, l2, lg2
                     break
     # Compact nodes: preserve the structured prefix; keep only boundary/core

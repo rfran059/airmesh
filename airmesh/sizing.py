@@ -31,7 +31,26 @@ class Flow:
     chord_mm: float = 240.5    # reference chord (a single element)
 
     def viscosity(self) -> float:
-        return self.mu if self.mu is not None else sutherland(self.T_c + 273.15)
+        if self.mu is not None:
+            return self.mu
+        try:
+            t_k = float(self.T_c) + 273.15
+        except (TypeError, ValueError) as exc:
+            raise ValueError("air temperature must be a finite number") from exc
+        return sutherland(t_k)
+
+
+def _positive(name: str, value) -> float:
+    """Finite positive float or ValueError (bad types must not leak TypeError)."""
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a positive number")
+    try:
+        out = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a positive number") from exc
+    if not np.isfinite(out) or out <= 0:
+        raise ValueError(f"{name} must be a positive number")
+    return out
 
 
 def sutherland(T_k: float) -> float:
@@ -86,47 +105,58 @@ def solve(
     """
     # Reject non-physical inputs as ValueError (the API maps that to a 400): a zero
     # density used to surface as a ZeroDivisionError traceback, and a negative y+
-    # quietly produced a negative first-layer height.
-    if not (np.isfinite(flow.rho) and flow.rho > 0):
-        raise ValueError("density must be a positive number")
-    if not (np.isfinite(flow.chord_mm) and flow.chord_mm > 0):
-        raise ValueError("chord_mm must be a positive number")
-    if not (np.isfinite(flow.U) and flow.U > 0):
-        raise ValueError("freestream velocity must be a positive number")
-    mu = flow.viscosity()
-    if not (np.isfinite(mu) and mu > 0):
-        raise ValueError("viscosity must be a positive number")
-    nu = mu / flow.rho
-    chord_m = flow.chord_mm / 1000.0
-    u = flow.U
+    # quietly produced a negative first-layer height.  Non-numeric values (None,
+    # strings, bools) must also raise ValueError, never TypeError.
+    rho = _positive("density", flow.rho)
+    chord_mm = _positive("chord_mm", flow.chord_mm)
+    u = _positive("freestream velocity", flow.U)
+    mu = _positive("viscosity", flow.viscosity())
+    nu = mu / rho
+    chord_m = chord_mm / 1000.0
     re_chord = u * chord_m / nu
 
-    cf_used = skin_friction(re_chord) if cf is None else float(cf)
-    if not np.isfinite(cf_used) or cf_used <= 0:
-        raise ValueError("skin-friction coefficient must be finite and positive")
-    tau_w = 0.5 * flow.rho * u * u * cf_used
-    u_tau = float(np.sqrt(tau_w / flow.rho))
+    if cf is None:
+        cf_used = skin_friction(re_chord)
+    else:
+        if isinstance(cf, bool):
+            raise ValueError("skin-friction coefficient must be finite and positive")
+        try:
+            cf_used = float(cf)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "skin-friction coefficient must be finite and positive") from exc
+        if not np.isfinite(cf_used) or cf_used <= 0:
+            raise ValueError("skin-friction coefficient must be finite and positive")
+    tau_w = 0.5 * rho * u * u * cf_used
+    u_tau = float(np.sqrt(tau_w / rho))
     if u_tau <= 0:
         raise ValueError("u_tau is zero: check velocity/density")
 
     if mode == "yplus":
-        if not (np.isfinite(y_plus) and y_plus > 0):
-            raise ValueError("y_plus must be a positive number")
+        y_plus = _positive("y_plus", y_plus)
         dy1_m = y_plus * nu / u_tau
         yp = float(y_plus)
     elif mode == "height":
         if dy1_mm is None:
             raise ValueError("mode='height' requires dy1_mm")
-        if not (np.isfinite(dy1_mm) and dy1_mm > 0):
-            raise ValueError("first-layer height must be a positive number")
+        dy1_mm = _positive("first-layer height", dy1_mm)
         dy1_m = dy1_mm / 1000.0
         yp = dy1_m * u_tau / nu
     else:
         raise ValueError(f"unknown mode {mode!r}")
 
+    if isinstance(layers, bool) or not isinstance(layers, (int, np.integer)):
+        raise ValueError("layers must be an integer >= 1")
+    layers = int(layers)
     if layers < 1:
         raise ValueError("layers must be >= 1")
-    if not 1.0 < growth <= 3.0:
+    if isinstance(growth, bool):
+        raise ValueError("growth must be in (1, 3]")
+    try:
+        growth = float(growth)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("growth must be in (1, 3]") from exc
+    if not np.isfinite(growth) or not 1.0 < growth <= 3.0:
         raise ValueError("growth must be in (1, 3]")
 
     total_m = dy1_m * (growth ** layers - 1.0) / (growth - 1.0)
@@ -134,7 +164,8 @@ def solve(
 
     notes: list[str] = []
     aspect = None
-    if surface_spacing_mm:
+    if surface_spacing_mm is not None:
+        surface_spacing_mm = _positive("surface_spacing_mm", surface_spacing_mm)
         aspect = (surface_spacing_mm / 1000.0) / dy1_m
         # A y+ ~ 1 wall cell is ~100-300x longer than it is thick; that is correct, not a
         # defect. Only warn where the transition to the core actually gets hard.
@@ -173,7 +204,7 @@ def solve_elements(flow: Flow, chords_mm: list[float], **kwargs) -> list[Sizing]
     out = []
     for index, chord in enumerate(chords_mm):
         element_flow = Flow(U=flow.U, rho=flow.rho, T_c=flow.T_c, mu=flow.mu,
-                            chord_mm=float(chord))
+                            chord_mm=_positive("chord_mm", chord))
         call = dict(kwargs)
         if series:
             if dy1[index] is None:

@@ -15,7 +15,7 @@ def read_msh(path):
     xy, quads, tris, zones, polys = _read_msh(path)
     return xy, quads, tris, zones
 
-from test_cgrid import sharp_section
+from helpers import fixture, sharp_section
 
 
 def foils(offset_y=23.):
@@ -61,7 +61,7 @@ def test_gap_station_refinement_keeps_inflation_height_and_shrinks_shared_edges(
     dense, normals = cgrid._gap_stations(wall, outward, bands, p, .6, chord)
     assert len(dense) > len(wall)
     assert all(np.any(np.all(dense == point, axis=1)) for point in wall)
-    xy, _, _, _, _, _, _, _, outer, _ = cgrid._structured(dense, normals, downstream, p)
+    xy, _, _, _, _, _, _, _, outer, _nose_col = cgrid._structured(dense, normals, downstream, p)
     span = (xy[outer[:-1], 0] > 106.) & (xy[outer[:-1], 0] < 135.)
     facing = span & (normals[:-1, 1] < -.5)
     assert facing.sum() > 30
@@ -69,6 +69,7 @@ def test_gap_station_refinement_keeps_inflation_height_and_shrinks_shared_edges(
     np.testing.assert_allclose(np.linalg.norm(xy[len(dense)-1:2*len(dense)-1] - dense, axis=1), p.dy1_mm)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize('topology', ['quadrilateral'])
 def test_channel_cell_size_refines_the_gap_in_the_export(tmp_path, topology):
     """The knob must change real exported cells: this is the reported bug."""
@@ -94,6 +95,7 @@ def test_channel_cell_size_refines_the_gap_in_the_export(tmp_path, topology):
     assert np.median(fine) <= .55 * np.median(base), (np.median(base), np.median(fine))
 
 
+@pytest.mark.slow
 def test_channel_size_leaves_the_far_field_alone(tmp_path):
     walls = foils()
     payload = {'mesh': {'topology': 'quadrilateral', 'max_size_mm': 14,
@@ -157,6 +159,7 @@ def test_saved_channel_size_outside_min_max_is_clamped_by_runner():
     high.validate()
 
 
+@pytest.mark.slow
 def test_over_fine_channel_target_is_clamped_not_fatal():
     """A stale sub-min channel size is clamped, then the 150k corridor cap raises it."""
     payload = {'mesh': {'topology': 'quadrilateral', 'max_size_mm': 14,
@@ -169,6 +172,7 @@ def test_over_fine_channel_target_is_clamped_not_fatal():
     assert any("150,000-cell corridor budget" in w for w in result.warnings)
 
 
+@pytest.mark.slow
 def test_the_corridor_grades_into_the_core_instead_of_stepping(tmp_path):
     """The reported bug: cells leaving the layers into the refined channel were huge.
 
@@ -176,10 +180,7 @@ def test_the_corridor_grades_into_the_core_instead_of_stepping(tmp_path):
     0.2 mm it dropped min scaled J to 0.193, so the whole corridor was rebuilt away. The
     two-stage ramp holds the band and still passes the gates.
     """
-    foil = (Path.home() / 'Documents/Highlander Racing/26E-Aerodynamics/Wing Coords'
-            / 'xflr5/BE122 125.dat')
-    if not foil.is_file():
-        pytest.skip('local Highlander Racing section not available')
+    foil = fixture("be122_125.dat")
     spec = {'path': str(foil), 'n_per_surface': 90, 'pivot_frac': 0, 'chord_mm': 100}
     payload = {'elements': [spec, dict(spec, chord_mm=85, dx_c=.8, dy_c=.1, aoa_deg=14,
                                              mode='absolute', anchor='front')],

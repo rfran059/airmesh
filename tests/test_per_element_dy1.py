@@ -14,10 +14,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from airmesh import cgrid, mesher, placement
+from airmesh import cgrid, mesher, placement, sizing
+from helpers import fixture
 
-FIXTURE = (Path.home() / "Documents/Highlander Racing/26E-Aerodynamics"
-           / "Wing Coords/xflr5/BE122 125.dat")
+FIXTURE = fixture("be122_125.dat")
 
 CHORD = 100.0
 LAYERS = 6
@@ -25,7 +25,6 @@ GROWTH = 1.15
 HEIGHTS = (0.010, 0.004)
 
 
-@pytest.mark.skipif(not FIXTURE.is_file(), reason="BE122 fixture not available")
 def _elements():
     """The section twice, the second one 8 chords of its own downstream."""
     specs = [placement.ElementSpec(str(FIXTURE), chord_mm=CHORD, aoa_deg=0.0,
@@ -45,7 +44,6 @@ def _first_layer(points, n_wall):
     return float(np.median(np.linalg.norm(row1 - row0, axis=1)))
 
 
-@pytest.mark.skipif(not FIXTURE.is_file(), reason="BE122 fixture not available")
 def test_each_cgrid_element_is_stacked_at_its_own_first_layer():
     """The C-grid path builds one element's strip and fan per call, so each strip is
     measured at the height it was actually built with."""
@@ -64,7 +62,6 @@ def test_each_cgrid_element_is_stacked_at_its_own_first_layer():
         assert got == pytest.approx(HEIGHTS[index], rel=0.02), (index, got, HEIGHTS[index])
 
 
-@pytest.mark.skipif(not FIXTURE.is_file(), reason="BE122 fixture not available")
 def test_mesh_params_report_the_height_of_each_element():
     params = mesher.MeshParams(topology="cgrid_quad", dy1_mm=HEIGHTS[0], layers=LAYERS,
                               growth=GROWTH, max_size_mm=30.0,
@@ -78,11 +75,8 @@ def test_mesh_params_report_the_height_of_each_element():
     assert solo.dy1_for(0) == pytest.approx(0.012) and solo.dy1_for(3) == pytest.approx(0.012)
 
 
-@pytest.mark.skipif(not FIXTURE.is_file(), reason="BE122 fixture not available")
 def test_sizing_solves_one_first_layer_per_element():
     """In first-layer mode each element's y+ follows from its own height and chord."""
-    from airmesh import sizing
-
     flow = sizing.Flow(U=30.0, rho=1.225, T_c=15.0)
     out = sizing.solve_elements(flow, [100.0, 70.0], mode="height",
                                dy1_mm=[0.010, 0.004], layers=LAYERS, growth=GROWTH)
@@ -93,7 +87,6 @@ def test_sizing_solves_one_first_layer_per_element():
                               dy1_mm=[0.010], layers=LAYERS, growth=GROWTH)
 
 
-@pytest.mark.skipif(not FIXTURE.is_file(), reason="BE122 fixture not available")
 def test_the_upload_reports_the_files_own_wall_density(tmp_path):
     """Surface pts is imported from the file: 33 points, leading edge at index 16,
     means 17 stations per surface, not an invented 90."""
@@ -103,6 +96,7 @@ def test_the_upload_reports_the_files_own_wall_density(tmp_path):
 
     client = TestClient(api.app)
     upload = [("files", (FIXTURE.name, FIXTURE.read_bytes(), "text/plain"))]
-    out = client.post("/api/upload", files=upload).json()["files"][0]
+    out = client.post("/api/upload", files=upload,
+                      headers={"host": "127.0.0.1:8090"}).json()["files"][0]
     assert out["n_per_surface"] == 17
     assert out["n_per_surface"] == out["points"] // 2 + 1

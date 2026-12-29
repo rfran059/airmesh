@@ -48,8 +48,8 @@ def validate(length_c: float, start_c: float, wake_width_c: float = 0.25,
                 f"Wake start offset must be between -{MAX_WAKE_START_C:g} and {MAX_WAKE_START_C:g} main chords")
     if not math.isfinite(start_c):
         raise ValueError("Wake start offset must be finite")
-    if not math.isfinite(ratio) or ratio <= 0:
-        raise ValueError("Wake cell size ratio must be finite and positive")
+    if not math.isfinite(ratio) or not 0 < ratio <= 1:
+        raise ValueError("Wake cell size ratio must be finite and positive, at most 1")
     if not math.isfinite(shift_deg):
         raise ValueError("Wake shift angle must be finite")
     w0, w1 = resolve_widths(length_c, wake_width_c, width_start_c, width_end_c)

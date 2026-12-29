@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from airmesh import api, mesher, runner
-from test_cgrid import sharp_section
+from helpers import sharp_section
 
 LOCAL = "http://127.0.0.1:8090"
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -26,6 +26,7 @@ def test_ui_offers_one_run_path_per_job_kind() -> None:
     assert 'id="sweepFluent"' not in html
 
 
+@pytest.mark.slow
 def test_a_normal_build_does_not_write_a_fluent_copy(tmp_path):
     out = tmp_path / "plain.msh"
     p = mesher.MeshParams(topology="quadrilateral", dy1_mm=0.01, layers=8, growth=1.2,
@@ -64,6 +65,7 @@ def job(tmp_path, monkeypatch):
         runner.JOBS.pop(j.id, None)
 
 
+@pytest.mark.slow
 def test_export_writes_the_fluent_file_for_a_done_job(job):
     r = job.post("/api/export-fluent/fluentdone")
     assert r.status_code == 200, r.text
@@ -83,12 +85,14 @@ def test_export_writes_the_fluent_file_for_a_done_job(job):
     assert again["cached"] is True
 
 
+@pytest.mark.slow
 def test_running_and_batch_jobs_are_refused(job):
     assert job.post("/api/export-fluent/fluentrun").status_code == 409
     assert job.post("/api/export-fluent/fluentbatch").status_code == 409
     assert job.post("/api/export-fluent/nosuchjob").status_code == 404
 
 
+@pytest.mark.slow
 def test_foreign_origin_is_refused(job):
     r = job.post("/api/export-fluent/fluentdone", headers={"origin": "https://evil.example"})
     assert r.status_code == 403

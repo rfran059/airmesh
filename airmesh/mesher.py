@@ -9,7 +9,7 @@ Topologies
 ``hexagonal``     : C-grid geometry layers + hexagon-dominant dual polygon core
                     of the recombined quad core (MSH 4.2 polygons)
 
-Every topology builds the wall strips, tail fans and nose guides as geometry
+Every topology builds the wall strips and tail fans as geometry
 (:mod:`airmesh.cgrid`); there is no gmsh BoundaryLayer field path any more.
 
 Zones written to the MSH are Fluent-safe: ``inlet``, ``outlet``, ``top``,
@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import cgrid, channel_size, export_fluent, export_msh, quality, topology, wake
+from . import cgrid, cgrid_aspect, channel_size, export_fluent, export_msh, quality, topology, wake
 
 TOPOLOGIES = topology.TOPOLOGIES
 DOMAINS = ("rect",)
@@ -81,7 +81,7 @@ class MeshParams:
     # "ground_effect": no-slip moving floor, symmetry top (layers on bottom only).
     # "wind_tunnel": no-slip ceiling and floor (layers on both).
     boundary_mode: str = "free_air"
-    msh_version: str = "2.2"
+    msh_version: str | None = None
 
     def wake_widths_c(self) -> tuple[float, float]:
         """(start, end) half-widths of the wake band in main chords."""
@@ -98,15 +98,22 @@ class MeshParams:
     def normalised(self) -> "MeshParams":
         """Canonical topology name and the MSH version it writes.
 
-        Direct callers may construct ``MeshParams(topology="polyhedral")``
-        without knowing that polygons need MSH 4.2; payload validation in
-        ``runner.mesh_params``/``validate()`` still rejects an explicitly
-        mismatched ``msh_version`` token.
+        Direct callers may construct ``MeshParams(topology="polyhedral")`` with
+        no explicit version (``msh_version is None``) and get MSH 4.2 filled in;
+        an explicitly supplied mismatched token is rejected before coercion so
+        a saved payload cannot be silently rewritten to a different format.
         """
         mode = topology.canonical(self.topology)
         version = "4.2" if mode in ("polyhedral", "hexagonal", "hex_penta") else "2.2"
-        if mode == self.topology and version == self.msh_version:
-            return self
+        if self.msh_version is not None:
+            if self.msh_version not in MSH_VERSIONS:
+                raise ValueError("msh_version must be '2.2' or '4.2' (it is interpolated "
+                                 "into generated case scripts, so it must be an allowlisted token)")
+            if self.msh_version != version:
+                raise ValueError(
+                    f"{mode} writes MSH {version}; got msh_version {self.msh_version!r}")
+            if mode == self.topology:
+                return self
         return dataclasses.replace(self, topology=mode, msh_version=version)
 
     def validate(self) -> None:
@@ -118,13 +125,18 @@ class MeshParams:
             raise ValueError(f"domain must be one of {DOMAINS}")
         if self.boundary_mode not in ("free_air", "ground_effect", "wind_tunnel"):
             raise ValueError("boundary_mode must be 'free_air', 'ground_effect' or 'wind_tunnel'")
-        if self.msh_version not in MSH_VERSIONS:
-            raise ValueError("msh_version must be '2.2' or '4.2' (it is interpolated "
-                             "into generated case scripts, so it must be an allowlisted token)")
         expected_msh = "4.2" if mode in ("polyhedral", "hexagonal", "hex_penta") else "2.2"
-        if self.msh_version != expected_msh:
-            raise ValueError(
-                f"{mode} writes MSH {expected_msh}; got msh_version {self.msh_version!r}")
+        if self.msh_version is not None:
+            if self.msh_version not in MSH_VERSIONS:
+                raise ValueError("msh_version must be '2.2' or '4.2' (it is interpolated "
+                                 "into generated case scripts, so it must be an allowlisted token)")
+            if self.msh_version != expected_msh:
+                raise ValueError(
+                    f"{mode} writes MSH {expected_msh}; got msh_version {self.msh_version!r}")
+        if not np.isfinite(self.wake_thickness_c) or self.wake_thickness_c <= 0:
+            raise ValueError("wake thickness must be finite and positive")
+        if not np.isfinite(self.wake_ratio) or not 0 < self.wake_ratio <= 1:
+            raise ValueError("Wake cell size ratio must be finite and in (0, 1]")
         if self.dy1_mm <= 0 or self.layers < 1:
             raise ValueError("dy1_mm and layers must be positive")
         if not np.isfinite(self.dy1_mm) or not np.isfinite(self.max_size_mm):
@@ -287,16 +299,6 @@ def _wake_size_fields(gmsh, elements, params, main_chord):
     return bg_fields
 
 
-def _set_background(gmsh, fields):
-    """Register the size fields as the background mesh (single or Min-combined)."""
-    if not fields:
-        return
-    background = fields[0] if len(fields) == 1 else gmsh.model.mesh.field.add("Min")
-    if len(fields) > 1:
-        gmsh.model.mesh.field.setNumbers(background, "FieldsList", fields)
-    gmsh.model.mesh.field.setAsBackgroundMesh(background)
-
-
 def _build_cgrid(elements, params, msh_path, fluent=False):
     params = params.normalised()
     params.validate()
@@ -316,6 +318,9 @@ def _build_cgrid(elements, params, msh_path, fluent=False):
     if clamped_channel and abs(clamped_channel - params.channel_size_mm) > 1e-12:
         notes.append(f"channel cell size {params.channel_size_mm:g} mm would exceed the "
                      f"150,000-cell corridor budget; sized at {clamped_channel:g} mm instead")
+    channel_warning = getattr(params, "channel_size_warning", None)
+    if channel_warning:
+        notes.append(str(channel_warning))
     metrics = quality.metrics(xy, quads, tris, polys)
     # An embedded wake guide is good for a triangular core but the quad recombiner can
     # leave thin quads along it (measured core sj 0.108 with a guide vs 0.299 without).
@@ -342,7 +347,37 @@ def _build_cgrid(elements, params, msh_path, fluent=False):
                          f"(core sj {alt_sj:.3f} vs {core_sj:.3f}, floor {quality.SJ_FLOOR})")
     if metrics["inverted"]:
         raise ValueError("C-grid generated inverted cells; check the geometry or reduce layer depth")
-    last_layer = params.dy1_mm * params.growth ** (params.layers - 1)
+    if params.topology == "quadrilateral" and len(quads) and params.aspect_cap > 0:
+        boundary_nodes = set()
+        for edges in boundary.values():
+            for a, b in edges:
+                boundary_nodes.add(int(a))
+                boundary_nodes.add(int(b))
+        free = np.ones(len(xy), dtype=bool)
+        if boundary_nodes:
+            free[np.fromiter(boundary_nodes, dtype=int)] = False
+        moved, aspect_info = cgrid_aspect.cap_aspect(
+            xy, quads, free, cap=params.aspect_cap, sj_floor=quality.SJ_FLOOR)
+        if aspect_info.get("ok"):
+            xy = moved
+            metrics = quality.metrics(xy, quads, tris, polys)
+            n_core = int(blocks.get("cgrid_core_quads") or 0)
+            if n_core and len(quads) >= n_core:
+                blocks["cgrid_core_sj"] = float(quality.quad_sj(xy, quads[-n_core:]).min())
+            notes.append(
+                f"aspect cap {params.aspect_cap:g}: max aspect "
+                f"{aspect_info.get('max_before'):.2f} -> {aspect_info.get('max_after'):.2f} "
+                f"(min sj {aspect_info.get('sj_after'):.3f})")
+            if metrics["inverted"]:
+                raise ValueError("C-grid aspect cap produced inverted cells")
+        else:
+            notes.append(
+                f"aspect cap {params.aspect_cap:g} not applied: could not reach the cap "
+                f"with the SJ floor intact (max aspect {aspect_info.get('max_before')} -> "
+                f"{aspect_info.get('max_after')}, min sj {aspect_info.get('sj_after')})")
+    last_layers = [params.dy1_for(i) * params.growth ** (params.layers - 1)
+                   for i in range(len(elements))]
+    last_layer = min(last_layers) if last_layers else params.dy1_mm * params.growth ** (params.layers - 1)
     if params.cgrid_wake_guides and blocks.get("cgrid_wake_guides", 0) < params.cgrid_wake_guides:
         notes.append("wake guide dropped: the domain has no room for it to reach the "
                      "far field with a full far-field cell of clearance")

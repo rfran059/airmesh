@@ -12,6 +12,7 @@ and ``fluent/`` trees or omit the layout for the legacy flat directory.
 from __future__ import annotations
 
 import os
+import math
 import shutil
 import tempfile
 import uuid
@@ -43,9 +44,19 @@ def _safe(segment: str) -> str:
 
 
 def _number(value: float) -> str:
-    """0.0 -> 0p0, -2.5 -> m2p5: readable and safe on every filesystem."""
-    text = f"{float(value):g}".replace("-", "m").replace(".", "p")
-    return text
+    """Lossless filesystem-safe float text: 0.0 -> 0, -1.0 -> m1, 2.5 -> 2p5.
+
+    Uses ``repr`` (shortest round-tripping decimal) so distinct sweep values
+    cannot collapse onto the same folder/case name, then maps ``-``/``.``.
+    Integral values drop the trailing ``.0`` to keep the historical names.
+    """
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("sweep values must be finite numbers")
+    text = repr(number)
+    if text.endswith(".0"):
+        text = text[:-2]
+    return text.replace("-", "m").replace(".", "p")
 
 
 def layout(root: str | Path, kind: str = "mesh") -> Path:
@@ -58,7 +69,7 @@ def layout(root: str | Path, kind: str = "mesh") -> Path:
 
 
 def sweep_label(knob: str, start: float, stop: float, step: float) -> str:
-    """``sweep_stack_aoa_0p0_to_10p0_step2p5`` — obvious in a file browser."""
+    """``sweep_stack_aoa_0_to_10_step2p5`` — obvious in a file browser."""
     return _safe(f"sweep_{knob}_{_number(start)}_to_{_number(stop)}_step{_number(step)}")
 
 
@@ -103,13 +114,19 @@ def case_name(base: str, index: int, knob: str, value: float) -> str:
     """``BE122_case03_stack_aoa_p2p5`` — the case's file stem inside a sweep.
 
     The case index/knob/value suffix is what makes the file unique, so it is
-    reserved room first: a 90-character base used to be truncated *after* the
-    suffix and every case in the sweep collapsed onto the same name.
+    reserved room first and never truncated: a 90-character base used to be
+    truncated *after* the suffix and every case in the sweep collapsed onto the
+    same name. A long knob is trimmed while the indexed value suffix survives.
     """
-    suffix = f"_case{index + 1:02d}_{_safe(knob)}_{_number(value)}"
+    head = f"_case{index + 1:02d}_"
+    tail = f"_{_number(value)}"
+    knob_text = _safe(knob)
+    # Keep at least one character for the base stem; trim the knob if needed.
+    knob_room = max(1, MAX_SEGMENT - len(head) - len(tail) - 1)
+    suffix = f"{head}{knob_text[:knob_room]}{tail}"
     room = max(1, MAX_SEGMENT - len(suffix))
     stem = _safe(base)[:room]
-    return _safe(f"{stem}{suffix}")
+    return f"{stem}{suffix}"
 
 
 def fluent_name(stem: str) -> str:
@@ -779,7 +796,6 @@ def install_shared(src: str | Path, dest: str | Path, roots: list[Path],
             raise ValueError(f"shared destination leaf drifted: {d.name} != {_intended_leaf}")
         return d
 
-    dest = _bind(dest)
     dest = _bind(dest)
     ensure_dir_durable(dest.parent)   # durable ancestor chain before any claim
     dest = _bind(dest)

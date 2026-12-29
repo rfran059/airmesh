@@ -95,7 +95,63 @@ def _clean(stations, lows, highs, chord: float):
     return x[a:b + 1], low[a:b + 1], high[a:b + 1]
 
 
+def _chord_frame(poly: np.ndarray):
+    """Chord frame of one element: LE origin, unit chord, normal and chord length."""
+    poly = np.asarray(poly, dtype=float)
+    if len(poly) < 3:
+        return np.zeros(2), np.array([1.0, 0.0]), np.array([0.0, 1.0]), 0.0
+    le = poly[int(np.argmin(poly[:, 0]))]
+    span = float(np.ptp(poly[:, 0]))
+    if float(np.linalg.norm(poly[0] - poly[-1])) <= 1e-9 * max(1.0, span):
+        te = poly[0]
+    else:
+        te = 0.5 * (poly[0] + poly[-1])
+    d = te - le
+    chord = float(np.hypot(d[0], d[1]))
+    if chord <= 0:
+        far = poly[int(np.argmax(np.sum((poly - le) ** 2, axis=1)))]
+        d = far - le
+        chord = float(np.hypot(d[0], d[1]))
+    if chord <= 0:
+        return le, np.array([1.0, 0.0]), np.array([0.0, 1.0]), 0.0
+    u = d / chord
+    n = np.array([-u[1], u[0]])
+    return le, u, n, chord
+
+
+def _to_local(poly: np.ndarray, le, u, n) -> np.ndarray:
+    d = np.asarray(poly, dtype=float) - le
+    return np.column_stack((d @ u, d @ n))
+
+
+def _global_band(band: Corridor, le, u, n) -> Corridor | None:
+    """Rotate a corridor from chord-frame (u, v) back to global y(x) stations."""
+    low_pts = le + band.x[:, None] * u + band.low[:, None] * n
+    high_pts = le + band.x[:, None] * u + band.high[:, None] * n
+
+    def monotone(pts):
+        order = np.argsort(pts[:, 0], kind="stable")
+        x, y = pts[order, 0], pts[order, 1]
+        scale = max(1.0, float(np.ptp(x))) if len(x) else 1.0
+        keep = np.r_[True, np.diff(x) > 1e-9 * scale]
+        return x[keep], y[keep]
+
+    lx, ly = monotone(low_pts)
+    hx, hy = monotone(high_pts)
+    if len(lx) < 2 or len(hx) < 2:
+        return None
+    lo_x, hi_x = max(lx[0], hx[0]), min(lx[-1], hx[-1])
+    if hi_x <= lo_x:
+        return None
+    xs = np.unique(np.concatenate((lx[(lx >= lo_x) & (lx <= hi_x)],
+                                   hx[(hx >= lo_x) & (hx <= hi_x)])))
+    if len(xs) < 2:
+        xs = np.linspace(lo_x, hi_x, max(len(band.x) * 4, 9))
+    return Corridor(xs, np.interp(xs, lx, ly), np.interp(xs, hx, hy))
+
+
 def _pair(fore: np.ndarray, aft: np.ndarray, chord: float, finish: float) -> Corridor | None:
+    """Fit a corridor between two elements already expressed in the fore chord frame."""
     start = float(aft[:, 0].min())
     end = float(fore[:, 0].max())
     aft_end = float(aft[:, 0].max())
@@ -173,17 +229,39 @@ def corridors(elements, box, length_c: float) -> list[Corridor]:
     """Cover neighbouring gaps and extend along the facing side of the aft foil."""
     if len(elements) < 2:
         return []
-    chord = float(np.ptp(elements[0][:, 0]))
+    main_le, main_u, _main_n, chord = _chord_frame(elements[0])
     if not chord > 0:
         return []
-    ordered = sorted(elements, key=lambda e: float(e[:, 0].min()))
+
+    def order_key(element):
+        le, _u, _n, _chord = _chord_frame(element)
+        return float((le - main_le) @ main_u)
+
+    ordered = sorted(elements, key=order_key)
     result = []
     for fore, aft in zip(ordered, ordered[1:]):
-        end = float(fore[:, 0].max())
-        finish = min(end + length_c * chord, float(aft[:, 0].max()), box[2] - .02 * chord)
-        band = _pair(fore, aft, chord, finish)
-        if band is not None and len(band.x) >= 2 and band_is_clear(band, elements):
-            result.append(band)
+        le, u, n, L = _chord_frame(fore)
+        if not L > 0:
+            continue
+        fore_local = _to_local(fore, le, u, n)
+        aft_local = _to_local(aft, le, u, n)
+        end = float(fore_local[:, 0].max())
+        aft_end = float(aft_local[:, 0].max())
+        finish = min(end + length_c * L, aft_end)
+        if box is not None and abs(u[0]) > 1e-6:
+            # Keep the corridor inside the right domain wall in global x.
+            vmax = float(np.max(np.abs(aft_local[:, 1]))) if len(aft_local) else 0.0
+            v_worst = vmax if n[0] >= 0 else -vmax
+            box_local = (box[2] - le[0] - n[0] * v_worst) / u[0]
+            finish = min(finish, box_local - .02 * L)
+        band = _pair(fore_local, aft_local, L, finish)
+        if band is None or len(band.x) < 2:
+            continue
+        band_global = _global_band(band, le, u, n)
+        if band_global is None or len(band_global.x) < 2:
+            continue
+        if band_is_clear(band_global, elements):
+            result.append(band_global)
     return result
 
 
@@ -202,7 +280,17 @@ def _field_expression(band: Corridor) -> str:
     return parts[0]
 
 
-def add_fields(gmsh, bands: list[Corridor], p, chord: float) -> list[int]:
+def clamped_target(bands: list[Corridor], target: float, max_size_mm: float) -> float:
+    """Raise a too-fine channel target to the 150,000-cell corridor budget."""
+    if not target or not bands:
+        return target
+    area = sum(float(np.trapezoid(b.high - b.low, b.x)) for b in bands)
+    if area / target ** 2 > 150_000:
+        return min(max_size_mm, float(np.sqrt(area / 150_000)))
+    return target
+
+
+def add_fields(gmsh, bands: list[Corridor], p, chord: float, target: float | None = None) -> list[int]:
     """Constrain a target size inside each corridor and grade back to the far-field size.
 
     A Threshold interpolates SizeMin..SizeMax linearly in distance, and ``s(d) = target +
@@ -217,15 +305,21 @@ def add_fields(gmsh, bands: list[Corridor], p, chord: float) -> list[int]:
     MathEval carrying the piecewise size itself. Chosen so the first rows off the band grow
     at ~1.3 per cell and the far field takes the rest at ~1.8.
     """
-    target = p.channel_size_mm
-    if not target or not bands:
+    if not p.channel_size_mm:
         return []
-    area = sum(float(np.trapezoid(b.high - b.low, b.x)) for b in bands)
-    if area / target ** 2 > 150_000:
-        # Rather than killing the worker on a stale/very fine saved target, raise it to
-        # the finest size the 150,000-cell corridor budget allows and tell the user.
-        target = min(p.max_size_mm, float(np.sqrt(area / 150_000)))
-        p.channel_size_clamped_mm = target
+    if not bands:
+        p.channel_size_bands = 0
+        p.channel_size_warning = (
+            "channel cell size requested but no refinement corridor was built "
+            "(needs two separated elements with a clear gap)")
+        return []
+    if target is None:
+        target = clamped_target(bands, p.channel_size_mm, p.max_size_mm)
+        if target != p.channel_size_mm:
+            # Rather than killing the worker on a stale/very fine saved target, raise it to
+            # the finest size the 150,000-cell corridor budget allows and tell the user.
+            p.channel_size_clamped_mm = target
+    p.channel_size_bands = len(bands)
     k1, k2 = 0.30, 0.80
     mid = min(p.max_size_mm, 4. * target)
     d1 = max((mid - target) / k1, 1e-6)

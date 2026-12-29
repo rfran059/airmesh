@@ -22,10 +22,11 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import _winsec
 from . import gmsh_open, io_airfoil as io
 from . import export_fluent as _export_fluent
 from . import output as _output
-from . import runner, sizing, wake
+from . import runner, sizing
 from . import fluent_journal
 from .processes import headless_kwargs
 from .topology import MAX_ELEMENTS
@@ -37,6 +38,13 @@ UPLOADS = RUNS / "uploads"
 # A crop render is a gmsh read + matplotlib draw on a small mesh: 30 s is already
 # generous, and without a timeout a wedged child pinned an entire server thread.
 PREVIEW_TIMEOUT_S = 30
+# Uploads are streamed to disk in bounded chunks: one coordinate file may not
+# exceed this many bytes (413), and stale batch directories are pruned.
+MAX_UPLOAD_BYTES = 4 * 1024 * 1024
+UPLOAD_CHUNK_BYTES = 64 * 1024
+UPLOAD_MAX_AGE_S = 24 * 3600.0
+UPLOAD_PRUNE_INTERVAL_S = 3600.0
+_LAST_UPLOAD_PRUNE = 0.0
 for d in (RUNS, UPLOADS):
     d.mkdir(parents=True, exist_ok=True)
 
@@ -140,11 +148,44 @@ INSTANCE_FINGERPRINT: str = (
 runner.load_history()
 
 
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)})
+
+
+def _is_windows_reserved_name(name: str) -> bool:
+    """Windows device names are reserved with or without an extension."""
+    stem = str(name).split(".", 1)[0].strip().upper()
+    return stem in _WINDOWS_RESERVED_NAMES
+
+
+def _is_unc_or_device_path(raw: str) -> bool:
+    """True for UNC shares (\\\\server\\share), Win32 device namespaces
+    (\\\\?\\..., \\\\.\\...) and paths containing a reserved device component."""
+    if not raw:
+        return False
+    text = raw.replace("/", "\\")
+    if text.startswith("\\\\"):
+        return True
+    parts = [part for part in re.split(r"[\\/]+", raw) if part]
+    return any(_is_windows_reserved_name(part) for part in parts)
+
+
 def _safe_filename(name: str | None, fallback: str = "airfoil.txt") -> str:
-    """Basename only: a browser-supplied name must not escape the upload folder."""
-    base = Path(name or fallback).name
+    """Basename only: a browser-supplied name must not escape the upload folder
+    or name a Windows device. Raises ValueError for reserved device names."""
+    raw = name or fallback
+    base = Path(raw.replace("\\", "/")).name
+    if _is_windows_reserved_name(base):
+        raise ValueError(f"reserved Windows device name: {base!r}")
     base = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")
-    return base[:120] or fallback
+    if _is_windows_reserved_name(base):
+        raise ValueError(f"reserved Windows device name: {base!r}")
+    base = base[:120].strip("._") or fallback
+    if _is_windows_reserved_name(base):
+        raise ValueError(f"reserved Windows device name: {base!r}")
+    return base
 
 
 def _store_upload(batch: Path, filename: str | None, data: bytes,
@@ -168,6 +209,125 @@ def _store_upload(batch: Path, filename: str | None, data: bytes,
         except FileExistsError:
             dest = batch / f"{dest.stem}_{uuid.uuid4().hex[:8]}{dest.suffix}"
     raise FileExistsError(f"could not allocate a unique upload name for {display!r}")
+
+
+async def _store_upload_stream(batch: Path, filename: str | None, upload: UploadFile,
+                               fallback: str = "airfoil.txt") -> tuple[Path, str]:
+    """Stream one UploadFile to disk in bounded chunks under ``batch``.
+
+    The displayed name is sanitised (Windows device names refused with 400), a
+    size cap stops an oversized body with 413 before the whole file is held in
+    memory, and a partial file is removed on every failure path.
+    """
+    try:
+        display = _safe_filename(filename, fallback)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    dest = batch / display
+    for _attempt in range(8):
+        fh = None
+        try:
+            try:
+                fh = open(dest, "xb")
+            except FileExistsError:
+                dest = batch / f"{dest.stem}_{uuid.uuid4().hex[:8]}{dest.suffix}"
+                continue
+            total = 0
+            while True:
+                chunk = await upload.read(UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_UPLOAD_BYTES:
+                    raise HTTPException(
+                        413, f"{display}: file exceeds the {MAX_UPLOAD_BYTES}-byte upload limit")
+                fh.write(chunk)
+            fh.close()
+            fh = None
+            return dest, display
+        except BaseException:
+            if fh is not None:
+                try:
+                    fh.close()
+                except OSError:
+                    pass
+            _remove_quietly(dest)
+            raise
+    raise FileExistsError(f"could not allocate a unique upload name for {display!r}")
+
+
+def _public_upload_path(dest: Path) -> str:
+    """Upload path as handed to the browser: relative to RUNS, never an
+    absolute server path. _resolve_upload_paths maps it back on use."""
+    try:
+        return dest.relative_to(RUNS).as_posix()
+    except ValueError:
+        return dest.name
+
+
+def _resolve_upload_paths(payload: dict) -> None:
+    """Rewrite upload-relative artifact paths (as returned by /api/upload and
+    /api/upload-outline) back to absolute paths under RUNS/uploads."""
+    def _fix(value):
+        if not isinstance(value, str) or not value or os.path.isabs(value):
+            return value
+        rel = value.replace("\\", "/")
+        if not rel.startswith("uploads/"):
+            return value
+        try:
+            cand = (RUNS / rel).resolve()
+            if cand.is_relative_to(UPLOADS.resolve()):
+                return str(cand)
+        except (OSError, ValueError, RuntimeError):
+            return value
+        return value
+
+    elements = payload.get("elements")
+    if isinstance(elements, list):
+        for el in elements:
+            if isinstance(el, dict) and "path" in el:
+                el["path"] = _fix(el["path"])
+    outline = payload.get("outline")
+    if isinstance(outline, dict) and "path" in outline:
+        outline["path"] = _fix(outline["path"])
+
+
+def _prune_uploads(now: float | None = None, max_age_s: float | None = None) -> int:
+    """Delete upload batch directories older than the retention window.
+
+    Called at import (startup) and periodically on upload; never raises and
+    only removes real directories directly under UPLOADS.
+    """
+    cutoff = ((time.time() if now is None else now)
+              - (UPLOAD_MAX_AGE_S if max_age_s is None else max_age_s))
+    removed = 0
+    try:
+        entries = list(UPLOADS.iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        try:
+            if entry.is_symlink() or not entry.is_dir():
+                continue
+            if entry.stat().st_mtime <= cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+                removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def _prune_uploads_if_due() -> None:
+    global _LAST_UPLOAD_PRUNE
+    now = time.monotonic()
+    if _LAST_UPLOAD_PRUNE and now - _LAST_UPLOAD_PRUNE < UPLOAD_PRUNE_INTERVAL_S:
+        return
+    _LAST_UPLOAD_PRUNE = now
+    _prune_uploads()
+
+
+_LAST_UPLOAD_PRUNE = time.monotonic()
+_prune_uploads()
 
 
 # --------------------------------------------------------------------------
@@ -834,8 +994,9 @@ def health(request: Request) -> dict:
     gmsh_path = _selected_gmsh_path()
     # A server left running across an edit hands the new code old kwargs, which surfaces
     # to the user as "MeshParams.__init__() got an unexpected keyword argument".
-    stale = sorted(p.name for p in Path(__file__).resolve().parent.glob("*.py")
-                   if p.stat().st_mtime > STARTED)
+    # The freshness set covers every server-side source file: the package, the
+    # root entry point and static/**; a file vanishing mid-scan is skipped, not a 500.
+    stale = sorted(_stale_sources())
     # Readiness separates possession from usability (r44, judge B):
     # while draining (especially after an ambiguous start that
     # scheduled nothing) the instance cannot accept work or confirm
@@ -873,14 +1034,34 @@ def health(request: Request) -> dict:
     return body
 
 
+def _stale_sources() -> list[str]:
+    """Relative names of server-side sources newer than process start."""
+    candidates = list((ROOT / "airmesh").glob("*.py"))
+    candidates.append(ROOT / "airmesh.py")
+    static_root = ROOT / "static"
+    try:
+        candidates.extend(p for p in static_root.rglob("*") if p.is_file())
+    except OSError:
+        pass
+    names = []
+    for path in candidates:
+        try:
+            if not path.is_file() or path.stat().st_mtime <= STARTED:
+                continue
+            names.append(path.relative_to(ROOT).as_posix())
+        except (OSError, ValueError):
+            continue
+    return names
+
+
 _SPENT_NONCES: "OrderedDict[str, float]" = OrderedDict()  # spent nonce -> expiry monotonic
 _NONCE_LOCK = threading.Lock()
 NONCE_TTL_S = 30.0
 SPENT_NONCE_MAX_LIVE = 1024
 
 
-def _hmac_hex(secret: str, message: str) -> str:
-    return hmac.new(secret.encode(), message.encode(), "sha256").hexdigest()
+# One HMAC implementation shared with the launcher (airmesh/_winsec.py).
+_hmac_hex = _winsec.hmac_hex
 
 
 NONCE_TS_HEX = 12   # 48-bit monotonic milliseconds (~8925 years, no wrap)
@@ -946,33 +1127,41 @@ def _consume_nonce(nonce: str) -> bool:
 
 
 @app.post("/api/upload")
-async def upload(files: list[UploadFile] = File(...)) -> dict:
+async def upload(request: Request, files: list[UploadFile] = File(...)) -> dict:
+    _require_local(request, action="file upload")
     if not 1 <= len(files) <= MAX_ELEMENTS:
         raise HTTPException(400, f"upload 1 to {MAX_ELEMENTS} coordinate files")
+    _prune_uploads_if_due()
     batch = Path(tempfile.mkdtemp(dir=UPLOADS))
     out = []
-    for f in files:
-        dest, display = _store_upload(batch, f.filename, await f.read())
-        try:
-            foil = io.load(dest, name=Path(display).stem)
-        except Exception as exc:
-            raise HTTPException(400, f"{display}: {exc}") from exc
-        t, xc = io.max_thickness(foil)
-        # The wall density the operator should start from is the file's own: one station
-        # per imported point on the denser of the two surfaces. The loaded contour is
-        # rotated TE-first, so the leading-edge index splits it into upper (TE->LE) and
-        # lower (LE->TE) and the nose point is shared by both.
-        le = foil._leading_index()
-        n_per_surface = max(4, le + 1, len(foil.coords) - le)
-        out.append({
-            "name": foil.name, "upload_name": display, "path": str(dest),
-            "chord": round(foil.chord, 4),
-            "points": int(len(foil.coords)), "points_in": foil.points_in,
-            "n_per_surface": n_per_surface,
-            "closed_te": foil.closed_te, "te_gap": round(foil.te_gap, 5),
-            "thickness_pct": round(100 * t / foil.chord, 2), "thickness_x": round(xc, 3),
-            "notes": foil.notes,
-        })
+    try:
+        for f in files:
+            dest, display = await _store_upload_stream(batch, f.filename, f)
+            try:
+                foil = io.load(dest, name=Path(display).stem)
+            except Exception as exc:
+                raise HTTPException(400, f"{display}: {exc}") from exc
+            t, xc = io.max_thickness(foil)
+            # The wall density the operator should start from is the file's own: one station
+            # per imported point on the denser of the two surfaces. The loaded contour is
+            # rotated TE-first, so the leading-edge index splits it into upper (TE->LE) and
+            # lower (LE->TE) and the nose point is shared by both.
+            le = foil._leading_index()
+            n_per_surface = max(4, le + 1, len(foil.coords) - le)
+            out.append({
+                "name": foil.name, "upload_name": display,
+                "path": _public_upload_path(dest),
+                "chord": round(foil.chord, 4),
+                "points": int(len(foil.coords)), "points_in": foil.points_in,
+                "n_per_surface": n_per_surface,
+                "closed_te": foil.closed_te, "te_gap": round(foil.te_gap, 5),
+                "thickness_pct": round(100 * t / foil.chord, 2), "thickness_x": round(xc, 3),
+                "notes": foil.notes,
+            })
+    except BaseException:
+        # Parse failure (or 413/400) must not leave an orphaned batch behind.
+        shutil.rmtree(batch, ignore_errors=True)
+        raise
     return {"files": out}
 
 
@@ -1024,6 +1213,7 @@ def post_mesh(payload: dict[str, Any]) -> dict:
         _validate_payload_blocks(payload)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    _resolve_upload_paths(payload)
     with _admit_work():   # reservation held until the job is registered
         try:
             return {"job": runner.start_mesh(payload).id}
@@ -1062,6 +1252,7 @@ def _validate_payload_blocks(payload: dict) -> None:
         _cfg_block(payload, _key)   # raises ValueError on non-mappings
         if payload.get(_key) is None:
             payload[_key] = {}
+    _validate_elements_outline(payload)
     try:
         _export_fluent.normalize_mode(payload["mesh"].get("boundary_mode"))
     except ValueError as exc:
@@ -1071,67 +1262,67 @@ def _validate_payload_blocks(payload: dict) -> None:
     fluent_journal.parse_turbulence(payload["flow"])
 
 
+def _validate_elements_outline(payload: dict) -> None:
+    """elements must be a list of objects and outline an object or null:
+    a non-dict entry is a named client error (400), never an AttributeError
+    500 deep inside placement."""
+    elements = payload.get("elements")
+    if elements is not None:
+        if not isinstance(elements, list):
+            raise ValueError(
+                f'"elements" must be a list of objects, got {type(elements).__name__}')
+        for index, entry in enumerate(elements):
+            if not isinstance(entry, dict):
+                raise ValueError(
+                    f'"elements[{index}]" must be an object, got {type(entry).__name__}')
+    outline = payload.get("outline")
+    if outline is not None and not isinstance(outline, dict):
+        raise ValueError(
+            f'"outline" must be an object, got {type(outline).__name__}')
+
+
 @app.post("/api/sizemap")
-def post_sizemap(payload: dict[str, Any],
-                 request: Request = None) -> FileResponse:
-    """Render the background-size field for the payload, without meshing it.
-
-    Admission-tracked like preview (r47, judge B): the reservation is
-    held through render+streaming and released by the owned response
-    (or immediately on any earlier failure); the request-unique temp
-    directory is removed by that same ownership."""
-    _reservation = _admit_work().__enter__()
-    try:
-        return _sizemap_locked(payload, _reservation,
-                               _request_disposals(request))
-    except BaseException:
-        _reservation.release()
-        raise
-
-
-def _sizemap_locked(payload: dict[str, Any], _reservation,
-                    _disposals=None) -> FileResponse:
-    from . import placement
-
+def post_sizemap(payload: dict[str, Any], request: Request = None) -> dict:
+    """Retired endpoint: every topology builds its C-grid layers as geometry,
+    so there is no size-field image to render. Rejects immediately (no
+    placement work, no admission reservation); bad blocks still 400 first."""
     try:
         _validate_payload_blocks(payload)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    if not payload.get("elements"):
-        raise HTTPException(400, "no elements")
-    try:
-        specs = runner.build_elements(payload)
-        elements = placement.place(specs)
-        s = runner.resolve_dy1(payload)
-    except (ValueError, FileNotFoundError, KeyError, TypeError, OSError) as exc:
-        raise HTTPException(400, str(exc)) from exc
-
-    # Every topology builds the C-grid layers as geometry now (5.0): the old
-    # gmsh BoundaryLayer-field size preview has nothing left to show.
     raise HTTPException(400, "every topology builds its layers as C-grid geometry; "
                              "generate the mesh to inspect them")
 
+
 @app.post("/api/upload-outline")
-async def upload_outline(file: UploadFile = File(...)) -> dict:
+async def upload_outline(request: Request, file: UploadFile = File(...)) -> dict:
     """Parse one optional outline file for the visual-only placement overlay.
 
     Kept separate from /api/upload: an outline is never appended to the meshed
     element list, so it cannot affect placement, the domain or a sweep.
     """
+    _require_local(request, action="file upload")
+    _prune_uploads_if_due()
     batch = Path(tempfile.mkdtemp(dir=UPLOADS))
-    dest, display = _store_upload(batch, file.filename, await file.read(), "outline.txt")
     try:
-        foil = io.load(dest, name=Path(display).stem)
-    except Exception as exc:
-        raise HTTPException(400, f"{display}: {exc}") from exc
-    return {"name": foil.name, "upload_name": display, "path": str(dest),
+        dest, display = await _store_upload_stream(
+            batch, file.filename, file, "outline.txt")
+        try:
+            foil = io.load(dest, name=Path(display).stem)
+        except Exception as exc:
+            raise HTTPException(400, f"{display}: {exc}") from exc
+    except BaseException:
+        shutil.rmtree(batch, ignore_errors=True)
+        raise
+    return {"name": foil.name, "upload_name": display,
+            "path": _public_upload_path(dest),
             "chord": round(foil.chord, 4),
             "points": int(len(foil.coords)), "points_in": foil.points_in,
             "closed_te": foil.closed_te}
 
 
 @app.post("/api/placement-preview")
-def post_placement_preview(payload: dict[str, Any]) -> FileResponse:
+def post_placement_preview(payload: dict[str, Any]) -> dict:
     """Coordinate-only placement preview: same placement + domain rule as the
     mesher, no gmsh build. An optional outline is drawn by itself and only here;
     with no elements it is the whole preview, so a reference section can be
@@ -1143,6 +1334,7 @@ def post_placement_preview(payload: dict[str, Any]) -> FileResponse:
         _validate_payload_blocks(payload)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    _resolve_upload_paths(payload)
     specs = []
     try:
         # build_elements reads the coordinate files: inside the try so a bad
@@ -1185,6 +1377,7 @@ def post_batch(payload: dict[str, Any]) -> dict:
         _cfg_block(payload, "batch")
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    _resolve_upload_paths(payload)
     with _admit_work():   # reservation held until the job is registered
         if not payload.get("batch"):
             raise HTTPException(400, "batch settings missing")
@@ -1356,56 +1549,6 @@ class _OwnedTempResponse(FileResponse):
             pass
 
 
-class _OwnedDirResponse(FileResponse):
-    """FileResponse owning a whole request-unique temp DIRECTORY
-    (sizemap): removes the directory tree in its finally, and holds
-    the transferred admission reservation until then (r47). The
-    __del__ backstop covers the never-invoked (cancelled) case."""
-
-    def __init__(self, path: Path, owned_dir: Path, reservation=None,
-                 disposals=None):
-        super().__init__(path, media_type="image/png")
-        self._owned_dir = owned_dir
-        self._reservation = reservation
-        self._disposed = False
-        # r68 (judge B): same deterministic request-lifecycle ownership.
-        self._disposals = disposals
-        if disposals is not None:
-            disposals.add(self._dispose_once)
-
-    def _dispose_once(self):
-        if getattr(self, "_disposed", True):
-            return
-        self._disposed = True
-        _disp, self._disposals = getattr(self, "_disposals", None), None
-        if _disp is not None:
-            try:
-                _disp.discard(self._dispose_once)
-            except Exception:
-                pass
-        _res, self._reservation = self._reservation, None
-        try:
-            import shutil as _shutil
-            _shutil.rmtree(self._owned_dir, ignore_errors=True)
-        except Exception:
-            pass
-        finally:
-            if _res is not None:
-                _res.release()
-
-    async def __call__(self, scope, receive, send):
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            self._dispose_once()
-
-    def __del__(self):
-        try:
-            self._dispose_once()
-        except Exception:
-            pass
-
-
 @app.get("/api/preview/{jid}")
 def get_preview(jid: str, station: float = 1.0, window: float = 0.0,
                 element: int = 0, request: Request = None) -> FileResponse:
@@ -1430,9 +1573,10 @@ def get_preview(jid: str, station: float = 1.0, window: float = 0.0,
 def _preview_locked(jid: str, station: float, window: float, element: int,
                     _reservation, _disposals=None) -> FileResponse:
     job = runner.JOBS.get(jid)
-    if job is None or not job.result.get("msh"):
+    _msh_entry = _authorized_artifacts(job).get("msh") if job is not None else None
+    if _msh_entry is None:
         raise HTTPException(404, "no mesh for this job")
-    msh = Path(job.result["msh"])
+    msh = _msh_entry[0]
     meta = job.result.get("_meta")
     if not meta:
         # _finish records _meta on every completed result; its absence means
@@ -1636,24 +1780,34 @@ def post_open_gmsh(jid: str, request: Request) -> dict:
         raise HTTPException(404, "unknown job")
     if job.kind != "mesh" or job.status != "done" or job.error:
         raise HTTPException(409, "open in Gmsh needs a finished mesh job")
-    if job.outdir is None or not job.result.get("msh"):
+    if job.outdir is None:
         raise HTTPException(409, "this job has no mesh artifact")
-
-    root = job.outdir.resolve()
-    target = Path(job.result["msh"]).resolve()
-    if target.suffix.lower() != ".msh" or not target.is_relative_to(root) or not target.is_file():
+    # Authorization comes from the artifact registry (registered + identity
+    # checked + contained in this job's output root), never from job.result.
+    if "msh" not in _job_artifacts(job):
+        raise HTTPException(409, "this job has no mesh artifact")
+    _entry = _authorized_artifacts(job).get("msh")
+    if _entry is None:
+        raise HTTPException(404, "no such artifact")
+    target = _entry[0]
+    if target.suffix.lower() != ".msh" or not target.is_file():
         raise HTTPException(404, "no such artifact")
 
     now = time.monotonic()
+    _GLOBAL_OPEN_KEY = "__all__"
     with _OPEN_LOCK:
-        if now - _LAST_OPEN.get(jid, 0.0) < gmsh_open.MIN_INTERVAL_S:
-            raise HTTPException(429, "Gmsh is already opening for this job")
+        if (now - _LAST_OPEN.get(jid, 0.0) < gmsh_open.MIN_INTERVAL_S
+                or now - _LAST_OPEN.get(_GLOBAL_OPEN_KEY, 0.0) < gmsh_open.MIN_INTERVAL_S):
+            raise HTTPException(429, "Gmsh is already opening; close it or wait a moment")
         _LAST_OPEN[jid] = now
+        _LAST_OPEN[_GLOBAL_OPEN_KEY] = now
     try:
         info = gmsh_open.launch(target)
     except (OSError, ValueError, RuntimeError) as exc:
         with _OPEN_LOCK:
             _LAST_OPEN.pop(jid, None)
+            if _LAST_OPEN.get(_GLOBAL_OPEN_KEY) == now:
+                _LAST_OPEN.pop(_GLOBAL_OPEN_KEY, None)
         raise HTTPException(503, f"could not start Gmsh: {exc}") from exc
     return {"ok": True, "job": jid, "artifact": target.name, "launcher": info["method"]}
 
@@ -2300,21 +2454,28 @@ def _export_fluent_txn(job, jid, msh, trusted, owned_dir, owned_out, shared_out,
 
 
 @app.get("/api/fs")
-def list_dir(path: str | None = None) -> dict:
+def list_dir(request: Request = None, path: str | None = None) -> dict:
+    """Browse one server-side folder for the output-folder picker.
+
+    Local-only (loopback Host required), UNC/device paths rejected, and
+    strictly READ-ONLY: no directory is created, no writability probe writes
+    a throwaway file.
+    """
+    _require_local(request, action="folder browsing")
+    raw = (path or "").strip()
+    if raw and _is_unc_or_device_path(raw):
+        raise HTTPException(400, "UNC and device paths are not allowed")
     try:
         # HEAD-compatible default (r37): no path -> <home>/hermes workspace,
-        # preserving the HEAD client's boot derivation. The project-root
-        # default + default_output field ship atomically with the UI
-        # client in the following slice.
-        base = Path(path).expanduser() if path else Path.home() / "hermes workspace"
+        # preserving the HEAD client's boot derivation.
+        base = Path(raw).expanduser() if raw else Path.home() / "hermes workspace"
     except (OSError, ValueError) as exc:
         raise HTTPException(400, f"invalid path: {exc}") from exc
     if not base.exists():
-        if path:
+        if raw:
             # HEAD contract (r38): an explicitly supplied nonexistent
             # folder is a client error — never silently substitute a
-            # different directory. Ancestor fallback ships with the UI
-            # slice that consumes it.
+            # different directory.
             raise HTTPException(400, f"no such folder: {base}")
         base = Path.home()
     # It must be a directory: opening a file as a folder used to raise NotADirectoryError
@@ -2326,22 +2487,57 @@ def list_dir(path: str | None = None) -> dict:
                       if p.is_dir() and not p.name.startswith("."))
     except OSError as exc:
         raise HTTPException(400, f"cannot read {base}: {exc}") from exc
-    # Only create the default root here. Named run folders are created by
-    # the worker; browsing alone must not populate a legacy output tree.
     default_output = str(ROOT / "output")
-    default_output_available = True
-    default_output_error = None
-    try:
-        _output.ensure_root(default_output)
-    except OSError as exc:
-        default_output_available = False
-        default_output_error = (
-            f"default output folder unavailable: {default_output}: {exc}")
+    default_output_available, default_output_error = _default_output_status(default_output)
     return {"path": str(base), "parent": str(base.parent), "dirs": dirs,
-            "writable": _writable(base), "sep": os.sep,
+            "writable": _non_creating_writable(base), "sep": os.sep,
             "default_output": default_output,
             "default_output_available": default_output_available,
             "default_output_error": default_output_error}
+
+
+def _default_output_status(root: str) -> tuple[bool, str | None]:
+    """Read-only availability verdict for the default output root.
+
+    GET /api/fs must not create the folder or probe it with throwaway files:
+    existence and the nearest existing ancestor's type decide, plus the
+    resolver's own validation (symlink loops etc. are reported, not raised).
+    """
+    try:
+        base = _output._resolved_base(root)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return False, f"default output folder unavailable: {root}: {exc}"
+    try:
+        if base.exists():
+            if base.is_dir():
+                return True, None
+            return False, f"default output folder unavailable: {root}: not a folder"
+        probe = base.parent
+        while True:
+            if probe.exists():
+                if probe.is_dir():
+                    return True, None
+                return False, (f"default output folder unavailable: {root}: "
+                               f"{probe} is not a folder")
+            if probe.parent == probe:
+                break
+            probe = probe.parent
+        return False, f"default output folder unavailable: {root}: no existing parent folder"
+    except OSError as exc:
+        return False, f"default output folder unavailable: {root}: {exc}"
+
+
+def _non_creating_writable(p: Path) -> bool:
+    """Writability verdict for the browse listing that never creates files.
+
+    POSIX consults effective access; Windows os.access is only a heuristic
+    (never a probe), so an ACL-restricted folder may read writable until the
+    server actually tries to write there.
+    """
+    try:
+        return bool(os.access(p, os.W_OK if os.name == "nt" else (os.W_OK | os.X_OK)))
+    except (OSError, TypeError, ValueError):
+        return False
 
 
 def _root_writable(p: Path) -> bool:

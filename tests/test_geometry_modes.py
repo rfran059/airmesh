@@ -1,15 +1,10 @@
-import os
-from pathlib import Path
-
 import numpy as np
 import pytest
 
-from airmesh import io_airfoil as io, placement, mesher
+from airmesh import io_airfoil as io, mesher, placement, preview, sizing
+from helpers import fixture
 
-DL = Path(os.path.expanduser("~")) / "Downloads"
-MAIN = DL / "naca2405.txt"
-
-pytestmark = pytest.mark.skipif(not MAIN.exists(), reason="sample file missing")
+MAIN = fixture("naca2405.txt")
 
 
 def test_normalized_gives_unit_chord_with_le_at_origin():
@@ -55,8 +50,6 @@ def test_curve_mode_validation_and_removed_wall_controls():
 @pytest.mark.slow
 def test_single_element_mesh_end_to_end(tmp_path):
     """Real gmsh run: zones present, no inverted cells, MSH round-trips."""
-    from airmesh import sizing
-
     pts = placement.place([placement.ElementSpec(path=str(MAIN), chord_mm=240.5,
                                                  aoa_deg=4.0, n_per_surface=90)])
     s = sizing.solve(sizing.Flow(U=30.0, chord_mm=240.5), y_plus=1.0, layers=16, growth=1.2)
@@ -69,9 +62,6 @@ def test_single_element_mesh_end_to_end(tmp_path):
     assert r.metrics["min_sj"] > 0.1          # recombined core floor (quality.SJ_FLOOR)
 
     # the product guarantee: the first cell row really is dy1 thick
-    import numpy as np
-    from airmesh import preview
-
     conns, kinds, xyz, walls, _wall_edges = preview._read(str(out))
     wall = np.vstack(walls)
     probe = wall[np.argsort(np.abs(wall[:, 0] - 0.3 * 240.5))][:5]

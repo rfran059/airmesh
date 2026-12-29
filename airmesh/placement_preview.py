@@ -13,11 +13,14 @@ collision checks or meshing.
 
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 
 import numpy as np
 
 from . import io_airfoil as io
+
+_RENDER_IDS = itertools.count(1)
 
 BG = "var(--place-bg,#0d1117)"
 PANEL = "var(--place-panel,#111820)"
@@ -33,9 +36,9 @@ ELEMENT_COLORS = tuple(f"var(--place-el{i},{color})" for i, color in enumerate(
 
 def _mean_camber(foil: io.Airfoil) -> np.ndarray:
     """Interpolate both sides at common chord stations, in the input frame."""
-    first, second = foil.split()
+    first, second = foil.full_split()
     le = foil.le
-    chord = (first[0] + second[-1]) / 2 - le
+    chord = foil.te_mid - le
     length = float(np.linalg.norm(chord))
     along = chord / length
     normal = np.array([-along[1], along[0]])
@@ -76,9 +79,10 @@ def reference_geometry(path: str | Path, *, chord_mm: float | None = None,
                        dx_mm: float = 0, dy_mm: float = 0, aoa_deg: float = 0,
                        mirror: bool | str | None = "auto") -> tuple[np.ndarray, np.ndarray]:
     """Place the reference outline and its mean camber in the same frame."""
-    from .placement import camber_sign
+    from .placement import camber_sign, normalise_mirror
 
     foil = io.load(path)
+    mirror = normalise_mirror(mirror)
     flip = mirror is True or (mirror == "auto" and camber_sign(foil) > 0)
     foil = foil.normalized()
     if chord_mm:
@@ -188,7 +192,9 @@ def svg(elements: list[np.ndarray], *, mesh: dict | None = None,
     larger type — the client selects it when the preview column is narrow,
     where side-by-side panels would shrink axis text below legibility.
     """
-    shapes_from = elements or ([outline] if outline is not None else [])
+    shapes_from = list(elements)
+    if outline is not None and len(outline):
+        shapes_from = shapes_from + [np.asarray(outline, dtype=float)]
     if not shapes_from:
         raise ValueError("no elements to preview")
     if elements:
@@ -237,9 +243,15 @@ def svg(elements: list[np.ndarray], *, mesh: dict | None = None,
             f'<text x="{left}" y="16" fill="{FG}" font-size="{head_fs}">'
             f'placement preview · coordinates only, no mesh</text>')
 
-    p1, px1, py1 = _panel("p_full", left, top, pw, ph, full,
+    # Every render gets its own clip-path ids: a page can hold several previews
+    # (reattached fragments, side-by-side comparisons), and duplicate SVG ids
+    # make each clip resolve to whichever <clipPath> the browser saw first.
+    token = next(_RENDER_IDS)
+    full_id = f"p_full_{token}"
+    zoom_id = f"p_zoom_{token}"
+    p1, px1, py1 = _panel(full_id, left, top, pw, ph, full,
                           "full domain · axes in mm", fs=fs)
-    p2, px2, py2 = _panel("p_zoom", p2_ox, p2_oy, pw, ph, zoom,
+    p2, px2, py2 = _panel(zoom_id, p2_ox, p2_oy, pw, ph, zoom,
                           "stack region", fs=fs)
 
     # far-field rectangle, clipped to the full-domain panel's plot area
@@ -265,7 +277,7 @@ def svg(elements: list[np.ndarray], *, mesh: dict | None = None,
         shapes.append(f'<text x="{px1(lead[0]) + 5:.1f}" y="{py1(lead[1]) + 11:.1f}" '
                       f'fill="{OUTLINE}" font-size="{el_fs - 0.5:.1f}">outline (visual only)</text>')
         shapes.append("</g>")
-    marker = '<g clip-path="url(#p_full_clip)">'
+    marker = f'<g clip-path="url(#{full_id}_clip)">'
     p1 = p1.replace(marker, marker + "\n" + "\n".join(shapes), 1)
 
     zshapes = []
@@ -279,7 +291,7 @@ def svg(elements: list[np.ndarray], *, mesh: dict | None = None,
                        f'fill="{color}" font-size="{el_fs}">E{i + 1}</text>')
     if outline is not None and len(outline):
         zshapes.append(_polyline(outline, px2, py2, OUTLINE, dash="4 3", sw=1.2))
-    marker2 = '<g clip-path="url(#p_zoom_clip)">'
+    marker2 = f'<g clip-path="url(#{zoom_id}_clip)">'
     p2 = p2.replace(marker2, marker2 + "\n" + "\n".join(zshapes), 1)
 
     meta = {

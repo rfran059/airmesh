@@ -13,6 +13,7 @@
   const artifacts = document.getElementById("artifacts");
   const shared = window.airmesh;
   const RESTING = "Open in Gmsh";
+  const OPEN_TIMEOUT_MS = 15000;
   let busy = false;
 
   function currentJob() {
@@ -35,18 +36,32 @@
     busy = true;
     btn.disabled = true;
     btn.textContent = "opening…";
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), OPEN_TIMEOUT_MS);
+    let ok = false;
     try {
       const body = await shared.api(`/api/open-gmsh/${encodeURIComponent(target)}`, {
         method: "POST",
         headers: { accept: "application/json" },
+        signal: controller.signal,
       });
+      ok = true;
       btn.textContent = "opened";
-      shared.log(`opened ${body.artifact || "mesh"} in Gmsh (${body.launcher || "gui"})`);
-      setTimeout(() => { btn.textContent = RESTING; busy = false; refresh(); }, 1400);
+      const msg = `opened ${body.artifact || "mesh"} in Gmsh (${body.launcher || "gui"})`;
+      shared.log(msg);
+      if (shared.announce) shared.announce(msg);
     } catch (e) {
+      const aborted = e && e.name === "AbortError";
+      const msg = aborted
+        ? `open in Gmsh timed out after ${Math.round(OPEN_TIMEOUT_MS / 1000)} s`
+        : `open in Gmsh failed: ${e && e.message ? e.message : e}`;
       btn.textContent = "failed";
-      shared.log(`open in Gmsh failed: ${e.message}`);
-      setTimeout(() => { btn.textContent = RESTING; busy = false; refresh(); }, 1800);
+      shared.log(msg);
+      if (shared.announce) shared.announce(msg);
+    } finally {
+      clearTimeout(timer);
+      busy = false;
+      setTimeout(() => { btn.textContent = RESTING; refresh(); }, ok ? 1400 : 1800);
     }
   });
 

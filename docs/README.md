@@ -43,35 +43,24 @@ python -m pip install numpy scipy fastapi "uvicorn[standard]" matplotlib python-
 
 | | |
 |---|---|
-| Python | 3.12 — `C:\Users\rbf70\AppData\Local\Programs\Python\Python312\python.exe` |
+| Python | 3.12 — install from python.org (Windows: `%LOCALAPPDATA%\Programs\Python\Python312\python.exe`); use the same interpreter for airmesh and `pip` |
 | Packages | `numpy`, `scipy`, `fastapi`, `uvicorn`, `matplotlib`, `python-multipart`, `pytest` — Gmsh is **not bundled**; see below |
 | Fluent | not required to build meshes; exported `.msh` is Fluent 2D binary/ASCII format (mixed quad/tri section, or polygon cells in MSH 4.2 for polyhedral/hexagonal) |
 | Gmsh | **5.0.0** Python package (`pip install gmsh==5.0.0`) or a project-local `gmsh/` 5.0 folder |
 
-```bash
-python -m pip install numpy scipy fastapi "uvicorn[standard]" matplotlib python-multipart pytest
-```
-
 ### Gmsh 5.0 is required
 
-The mesher targets **Gmsh 5.0.0**: polygons are written with
-`gmsh.model.mesh.addPolygons` (element type 34) and MSH 4.2. Install it into the
-Python 3.12 interpreter that runs airmesh:
-
-```bash
-python -m pip install gmsh==5.0.0
-```
-
-You can instead place a Gmsh 5.0 installation folder in the project as `gmsh/`
-(`gmsh.py` plus the native library beside it); a project-local `gmsh/` folder takes
-precedence over the pip package. The **Open in Gmsh** button also accepts a Gmsh 5
-download unpacked in the project root (`gmsh-5.0.0-Windows64/gmsh.exe`). `/api/health`
-reports the selected Python module's version.
+The mesher targets **Gmsh 5.0.0**: polygons use `gmsh.model.mesh.addPolygons`
+(element type 34) and MSH 4.2, so the Python package must be 5.0.0 and `/api/health`
+reports the selected module version. A project-local `gmsh/` folder (`gmsh.py` plus
+the native library) takes precedence over the pip package, and **Open in Gmsh**
+also accepts a Gmsh 5 download unpacked in the project root
+(`gmsh-5.0.0-Windows64/gmsh.exe`).
 
 ## Run
 
 ```bash
-cd "C:\Users\rbf70\hermes workspace\projects\airmesh"
+cd path/to/airmesh
 python airmesh.py                      # http://127.0.0.9:8090/
 python airmesh.py --port 9000          # or any port
 python airmesh.py --host 127.0.0.1     # loopback alias -> the usual 127.0.0.1
@@ -357,7 +346,12 @@ core outside the interface rings is meshed with Gmsh 5.0 and differs by topology
   stretched polygons across several rows. It checks corner-angle spread, face
   non-orthogonality and area grading in rows 2–4 rather than straightening one
   row at the expense of the next. Corner quads can remain; in narrow domains an
-  unsafe edit is skipped.
+  unsafe edit is skipped. At each airfoil's C-grid seam a separate pass keeps
+  the last inflation row fixed and shortens the first polygons perpendicular to
+  their base, aiming for a height close to the last inflation quad. The height
+  target is relaxed for long fixed bases. The surrounding rows are graded
+  together, and a change that would fold cells or degrade the transition beyond
+  its skew and area-ratio limits is rejected.
   On Be 123-125 (100 Surface pts), the outlet went from 11 pentagons and one
   hexagon to 12 pentagons, with both corner-transition quads unchanged. No wall
   edit is kept if it fails the corner floor or exceeds the core aspect-ratio budget.
@@ -367,9 +361,18 @@ core outside the interface rings is meshed with Gmsh 5.0 and differs by topology
   report includes core edge-aspect percentiles and maximum. Gmsh MSH 4.2 and native
   Fluent exports are the same formats as Hexagonal.
 
-Old payload names `quad`, `tri`, `cgrid`, `cgrid_quad`, `hex`, `cgrid_hex` are accepted as aliases mapping
-onto the four C-grid modes above. The structured `cgrid_blocks` topology and the old
-unstructured `quad`/`tri` gmsh BoundaryLayer-field construction were removed in 5.0.
+All five modes and all eight old payload aliases are supported:
+
+| Mode | Aliases |
+|---|---|
+| `triangular` | `cgrid`, `tri` |
+| `quadrilateral` | `cgrid_quad`, `quad` |
+| `hexagonal` | `cgrid_hex`, `hex` |
+| `polyhedral` | `cgrid_poly`, `poly` |
+| `hex_penta` | (none) |
+
+The structured `cgrid_blocks` topology and the old
+unstructured gmsh BoundaryLayer-field construction were removed in 5.0.
 There are deliberately **no embedded structure lines**: an inlet-to-leading-edge line
 and a wake line were both built and measured and did not order the core.
 
@@ -603,6 +606,11 @@ geometry, inverted cells, and unstitched meshes are rejected before export.
   initialized, ran 300 iterations, and saved reopenable case/data for free air,
   ground effect, and wind tunnel. The ground-effect case used a moving lower
   wall at the inlet speed. These are replay checks, not convergence checks.
+- Launcher instance locking is covered per OS family: POSIX tests exercise `flock`,
+  descriptor-bound legacy leaves and directory-swap resistance; Windows tests
+  exercise `msvcrt` byte-range marker locks and refusal of reparse-point and
+  directory-junction lock leaves. Windows ACL cleanup tests skip where the
+  `icacls` fixture is unavailable.
 
 ## Known limits
 
@@ -657,9 +665,12 @@ airmesh/mesher.py             gmsh 5.0 model, C-grid build, MSH 2.2/4.2 export
 airmesh/cgrid*.py             C-grid wall strips, fans, guides, relaxation, aspect cap
 airmesh/polycore.py           triangular core → convex 4–8 sided polygons
 airmesh/hexcore.py            recombined quad core → hexagon-dominant dual polygons
+airmesh/hexpenta.py           Hex–Penta shared-vertex quality pass
+airmesh/hexjunction.py        primal triangle flip repair for wall junctions
 airmesh/channel_size.py       inter-element channel size field
 airmesh/quality.py            signed Jacobian, polygon metrics, gates
-airmesh/topology.py           triangular / quadrilateral / hexagonal / polyhedral
+airmesh/topology.py           triangular / quadrilateral / hexagonal / polyhedral / hex_penta
+airmesh/settings_doc.py       per-case settings Markdown report
 
 airmesh/export_msh.py         MSH 2.2 and 4.2 (polygon) writer/readers
 airmesh/export_fluent.py      native Fluent MSH writer
@@ -671,6 +682,8 @@ airmesh/preview.py            crop/overview rendering
 airmesh/preview_cli.py        preview subprocess entry
 airmesh/processes.py          subprocess/headless helpers
 static/                       single-page UI (no build step)
-tests/                        pytest suite (unit + gmsh integration + hardening);
-                              its package.json/pytest.ini and browser harness live here
+tests/                        pytest suite (unit + gmsh integration + hardening),
+                              hermetic tests/fixtures/, and the Node/Playwright
+                              browser harness (scripts in tests/package.json)
+pytest.ini                    root pytest config: testpaths=tests, slow marker
 ```

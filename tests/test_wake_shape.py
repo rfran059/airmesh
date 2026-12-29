@@ -4,6 +4,13 @@ import pytest
 from airmesh import mesher, runner, sizefield, wake
 
 
+def _set_background(gmsh, fields):
+    background = fields[0] if len(fields) == 1 else gmsh.model.mesh.field.add("Min")
+    if len(fields) > 1:
+        gmsh.model.mesh.field.setNumbers(background, "FieldsList", fields)
+    gmsh.model.mesh.field.setAsBackgroundMesh(background)
+
+
 def _element():
     # Closed outline, TE midpoint at (100, 0), LE at (0, 0).
     return np.array([[100.0, 0.0], [50.0, 10.0], [0.0, 0.0],
@@ -254,7 +261,7 @@ def test_real_gmsh_wake_refines_shifted_tapered_band():
         geo.synchronize()
         gmsh.option.setNumber("Mesh.MeshSizeMax", 20.0)
         fields = mesher._wake_size_fields(gmsh, [el], p, 100.0)
-        mesher._set_background(gmsh, fields)
+        _set_background(gmsh, fields)
         gmsh.model.mesh.generate(2)
         _, coords, _ = gmsh.model.mesh.getNodes()
     finally:
@@ -317,7 +324,7 @@ def test_real_gmsh_wake_refines_shifted_tapered_band():
         geo.synchronize()
         gmsh.option.setNumber("Mesh.MeshSizeMax", 20.0)
         fields = mesher._wake_size_fields(gmsh, [el], p2, 100.0)
-        mesher._set_background(gmsh, fields)
+        _set_background(gmsh, fields)
         gmsh.model.mesh.generate(2)
         _, coords2, _ = gmsh.model.mesh.getNodes()
     finally:
